@@ -6,7 +6,6 @@ data
 .env
 .env.*
 !.env.example
-tests
 docs/screenshots
 *.log
 .DS_Store
