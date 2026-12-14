@@ -1,0 +1,442 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { Vec2, Weather, WorldSnapshot } from '../../shared/types';
+import { Sky, computeTimeStyle, type TimeStyle } from './sky';
+import { Environment } from './environment';
+import { Creature } from './creature';
+import { buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
+import { disposeObject3D } from './utils';
+import { localHourFloat } from '../lib/format';
+
+export interface WorldSceneCallbacks {
+  onSelectNote: (id: number) => void;
+  onSelectOffering: (id: number) => void;
+}
+
+interface PointerDown {
+  x: number;
+  y: number;
+  button: number;
+}
+
+function creatureSignature(snapshot: WorldSnapshot): string {
+  if (!snapshot.creature) return '';
+  const c = snapshot.creature;
+  return JSON.stringify([c.name, c.species, c.body, c.palette, c.favoritePlace]);
+}
+
+export class WorldScene {
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene = new THREE.Scene();
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly controls: OrbitControls;
+  private readonly sky: Sky;
+  private readonly env: Environment;
+  private readonly hemi: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
+  private readonly fillLight: THREE.DirectionalLight;
+  private readonly clock = new THREE.Clock();
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly resizeObserver: ResizeObserver;
+
+  private creature: Creature | null = null;
+  private creatureSig = '';
+  private nest: THREE.Group | null = null;
+  private notesGroup: THREE.Group | null = null;
+  private notesSig = '';
+  private offeringsGroup: THREE.Group | null = null;
+  private offeringsSig = '';
+  private projectsGroup: THREE.Group | null = null;
+  private projectsSig = '';
+  private clickables: THREE.Object3D[] = [];
+  private lastArtifactId: number | null | undefined = undefined;
+
+  private actType: string | null = null;
+  private target: Vec2 | null = null;
+  private current: Vec2 = { x: 0, z: 0 };
+  private facing = 0;
+  private follow = false;
+
+  private timezone = 'America/Chicago';
+  private weather: Weather = 'clear';
+  private hour = 12;
+  private hourAccumulator = 1;
+  private elapsed = 0;
+  private raf = 0;
+  private disposed = false;
+  private pointerDown: PointerDown | null = null;
+  private hoverQueued = false;
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly callbacks: WorldSceneCallbacks,
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.14;
+    this.renderer.domElement.style.touchAction = 'none';
+    this.renderer.domElement.classList.add('world-canvas');
+    this.container.appendChild(this.renderer.domElement);
+
+    this.scene.fog = new THREE.Fog(0xcfdde0, 38, 135);
+
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+    this.camera.position.set(2.2, 14.2, 25.4);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.set(2.2, 1.3, 0.4);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.06;
+    this.controls.enablePan = false;
+    this.controls.minDistance = 11;
+    this.controls.maxDistance = 40;
+    this.controls.minPolarAngle = 0.45;
+    this.controls.maxPolarAngle = 1.46;
+    this.controls.rotateSpeed = 0.7;
+    this.controls.zoomSpeed = 0.8;
+    this.controls.update();
+
+    this.hemi = new THREE.HemisphereLight(0xdfefff, 0x53603f, 0.8);
+    this.scene.add(this.hemi);
+
+    this.sunLight = new THREE.DirectionalLight(0xfff1cf, 2.4);
+    this.sunLight.position.set(-12, 21, 14);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.camera.left = -17;
+    this.sunLight.shadow.camera.right = 17;
+    this.sunLight.shadow.camera.top = 17;
+    this.sunLight.shadow.camera.bottom = -17;
+    this.sunLight.shadow.camera.near = 1;
+    this.sunLight.shadow.camera.far = 65;
+    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.normalBias = 0.035;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.fillLight = new THREE.DirectionalLight(0xaec9ff, 0.35);
+    this.fillLight.position.set(10, 8, -12);
+    this.scene.add(this.fillLight);
+
+    this.sky = new Sky(this.scene);
+    this.env = new Environment(this.scene);
+
+    this.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
+    this.hour = localHourFloat(new Date(), this.timezone);
+
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(this.container);
+    this.resize();
+
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', this.handlePointerDown);
+    dom.addEventListener('pointerup', this.handlePointerUp);
+    dom.addEventListener('pointermove', this.handlePointerMove);
+    dom.addEventListener('pointerleave', this.handlePointerLeave);
+
+    this.applyTimeStyle();
+    this.loop();
+  }
+
+  // -------------------------------------------------------------------------
+  // public API
+
+  applySnapshot(snapshot: WorldSnapshot): void {
+    this.timezone = snapshot.timezone;
+    this.weather = snapshot.weather;
+    this.actType = snapshot.act?.type ?? null;
+
+    // Creature + nest.
+    const sig = creatureSignature(snapshot);
+    if (sig !== this.creatureSig) {
+      this.creatureSig = sig;
+      if (this.creature) {
+        this.scene.remove(this.creature.root);
+        disposeObject3D(this.creature.root);
+        this.creature = null;
+      }
+      if (this.nest) {
+        this.scene.remove(this.nest);
+        disposeObject3D(this.nest);
+        this.nest = null;
+      }
+      if (snapshot.creature) {
+        this.creature = new Creature(snapshot.creature);
+        this.scene.add(this.creature.root);
+        this.creature.root.position.set(this.current.x, 0, this.current.z);
+        this.creature.setAct(this.actType);
+        this.nest = buildNest(snapshot.creature.favoritePlace, snapshot.creature.palette);
+        this.scene.add(this.nest);
+      }
+    }
+    if (this.creature) this.creature.setAct(this.actType);
+
+    // Live position frames own the target once streaming has started. Only use the snapshot
+    // position as a first-resort fallback (the snapshot's position field is not updated by
+    // position frames, so re-applying it on every act/thought update would yank the creature back).
+    if (!this.target && snapshot.position) {
+      this.setTargetPosition(snapshot.position);
+    }
+
+    // Notes pinned to the board.
+    const notesSig = JSON.stringify(snapshot.notes.slice(-10).map((n) => [n.id, n.visitorName, n.body]));
+    if (notesSig !== this.notesSig) {
+      this.notesSig = notesSig;
+      if (this.notesGroup) {
+        this.scene.remove(this.notesGroup);
+        disposeObject3D(this.notesGroup);
+      }
+      this.notesGroup = buildNotesGroup(snapshot.notes);
+      this.scene.add(this.notesGroup);
+      this.rebuildClickables();
+    }
+
+    // Offerings on the stone.
+    const offeringsSig = JSON.stringify(snapshot.offerings.slice(-24).map((o) => [o.id, o.item]));
+    if (offeringsSig !== this.offeringsSig) {
+      this.offeringsSig = offeringsSig;
+      if (this.offeringsGroup) {
+        this.scene.remove(this.offeringsGroup);
+        disposeObject3D(this.offeringsGroup);
+      }
+      this.offeringsGroup = buildOfferingsGroup(snapshot.offerings);
+      this.scene.add(this.offeringsGroup);
+      this.rebuildClickables();
+    }
+
+    // Projects in the clearing.
+    const palette = snapshot.creature?.palette ?? [];
+    const projectsSig = JSON.stringify(
+      snapshot.projects.map((p) => [p.id, p.kind, p.currentStage, p.status, p.title, p.intention, p.stages]),
+    );
+    if (projectsSig !== this.projectsSig) {
+      this.projectsSig = projectsSig;
+      if (this.projectsGroup) {
+        this.scene.remove(this.projectsGroup);
+        disposeObject3D(this.projectsGroup);
+      }
+      this.projectsGroup = buildProjectsGroup(snapshot.projects, palette);
+      this.scene.add(this.projectsGroup);
+    }
+
+    // The latest painting lives on the easel.
+    const latestArtifactId = snapshot.artifacts[0]?.id ?? null;
+    if (latestArtifactId !== this.lastArtifactId) {
+      this.lastArtifactId = latestArtifactId;
+      const artifact = snapshot.artifacts[0];
+      this.env.setEaselPainting(artifact ? artifact.imageUrl : null);
+    }
+
+    // Force a time recompute on the next frame if the timezone changed.
+    this.hourAccumulator = 1;
+  }
+
+  setFollow(follow: boolean): void {
+    this.follow = follow;
+  }
+
+  setTargetPosition(position: Vec2 | null): void {
+    if (!position) return;
+    if (!this.target) {
+      this.target = { x: position.x, z: position.z };
+      this.current = { x: position.x, z: position.z };
+    } else {
+      this.target = { x: position.x, z: position.z };
+    }
+    if (Math.hypot(this.current.x - position.x, this.current.z - position.z) > 16) {
+      this.current = { x: position.x, z: position.z };
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // frame loop
+
+  private applyTimeStyle(): void {
+    const style: TimeStyle = computeTimeStyle(this.hour, this.weather);
+    this.hemi.color.copy(style.top).lerp(new THREE.Color('#ffffff'), 0.5);
+    this.hemi.groundColor.copy(style.bottom).lerp(new THREE.Color('#4d583d'), 0.55);
+    this.hemi.intensity = 0.24 + style.ambient * 1.12;
+    this.sunLight.color.copy(style.light);
+    this.sunLight.intensity = style.lightIntensity * 0.9;
+    this.fillLight.intensity = 0.14 + style.ambient * 0.35;
+    if (this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.color.copy(style.bottom).lerp(new THREE.Color('#d6e3e5'), 0.35);
+    }
+  }
+
+  private loop = (): void => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.loop);
+    const dt = Math.min(0.06, this.clock.getDelta());
+    this.elapsed += dt;
+
+    this.hourAccumulator += dt;
+    if (this.hourAccumulator >= 1) {
+      this.hourAccumulator = 0;
+      this.hour = localHourFloat(new Date(), this.timezone);
+    }
+    this.applyTimeStyle();
+    const style = computeTimeStyle(this.hour, this.weather);
+    this.sky.update(style, this.hour, this.weather, this.elapsed, dt);
+    this.env.update(this.elapsed, style.night, this.weather);
+
+    if (this.target && this.creature) {
+      const dx = this.target.x - this.current.x;
+      const dz = this.target.z - this.current.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.002) {
+        const factor = Math.min(1, dt * 5.5);
+        const stepX = dx * factor;
+        const stepZ = dz * factor;
+        this.current.x += stepX;
+        this.current.z += stepZ;
+        if (Math.hypot(stepX, stepZ) > 0.0006) {
+          const targetFacing = Math.atan2(stepX, stepZ);
+          let diff = ((targetFacing - this.facing + Math.PI) % (Math.PI * 2)) - Math.PI;
+          if (diff < -Math.PI) diff += Math.PI * 2;
+          this.facing += diff * Math.min(1, dt * 7);
+        }
+      }
+      this.creature.root.position.set(this.current.x, 0, this.current.z);
+      this.creature.root.rotation.y = this.facing;
+    }
+    this.creature?.update(this.elapsed, dt);
+
+    if (this.follow && this.creature) {
+      const desired = new THREE.Vector3(this.current.x, 1.0, this.current.z);
+      const shift = desired.sub(this.controls.target).multiplyScalar(Math.min(1, dt * 2.4));
+      this.controls.target.add(shift);
+      this.camera.position.add(shift);
+    }
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private resize(): void {
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.renderer.setSize(width, height, false);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // -------------------------------------------------------------------------
+  // picking
+
+  private rebuildClickables(): void {
+    const list: THREE.Object3D[] = [];
+    if (this.notesGroup) list.push(this.notesGroup);
+    if (this.offeringsGroup) list.push(this.offeringsGroup);
+    this.clickables = list;
+  }
+
+  private findInteractive(object: THREE.Object3D | null): { kind: string; id: number } | null {
+    let cursor: THREE.Object3D | null = object;
+    while (cursor) {
+      const data = cursor.userData as { kind?: unknown; id?: unknown };
+      if ((data.kind === 'note' || data.kind === 'offering') && typeof data.id === 'number') {
+        return { kind: data.kind, id: data.id };
+      }
+      cursor = cursor.parent;
+    }
+    return null;
+  }
+
+  private pickAt(clientX: number, clientY: number): void {
+    if (this.clickables.length === 0) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.clickables, true);
+    for (const hit of hits) {
+      const interactive = this.findInteractive(hit.object);
+      if (!interactive) continue;
+      if (interactive.kind === 'note') this.callbacks.onSelectNote(interactive.id);
+      else this.callbacks.onSelectOffering(interactive.id);
+      return;
+    }
+  }
+
+  private isPointerOverInteractive(clientX: number, clientY: number): boolean {
+    if (this.clickables.length === 0) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.clickables, true);
+    return hits.some((hit) => this.findInteractive(hit.object) !== null);
+  }
+
+  private handlePointerDown = (event: PointerEvent): void => {
+    this.pointerDown = { x: event.clientX, y: event.clientY, button: event.button };
+  };
+
+  private handlePointerUp = (event: PointerEvent): void => {
+    const down = this.pointerDown;
+    this.pointerDown = null;
+    if (!down || down.button !== 0 || event.button !== 0) return;
+    if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
+    this.pickAt(event.clientX, event.clientY);
+  };
+
+  private handlePointerMove = (event: PointerEvent): void => {
+    if (event.buttons !== 0) {
+      this.renderer.domElement.style.cursor = 'grabbing';
+      return;
+    }
+    if (this.hoverQueued) return;
+    this.hoverQueued = true;
+    const { clientX, clientY } = event;
+    requestAnimationFrame(() => {
+      this.hoverQueued = false;
+      if (this.disposed) return;
+      this.renderer.domElement.style.cursor = this.isPointerOverInteractive(clientX, clientY) ? 'pointer' : 'grab';
+    });
+  };
+
+  private handlePointerLeave = (): void => {
+    this.renderer.domElement.style.cursor = 'grab';
+  };
+
+  // -------------------------------------------------------------------------
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    this.resizeObserver.disconnect();
+    const dom = this.renderer.domElement;
+    dom.removeEventListener('pointerdown', this.handlePointerDown);
+    dom.removeEventListener('pointerup', this.handlePointerUp);
+    dom.removeEventListener('pointermove', this.handlePointerMove);
+    dom.removeEventListener('pointerleave', this.handlePointerLeave);
+    this.controls.dispose();
+    this.sky.dispose();
+    this.env.dispose();
+    this.scene.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.geometry) mesh.geometry.dispose();
+      const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
+      if (!material) return;
+      const mats = Array.isArray(material) ? material : [material];
+      for (const mat of mats) {
+        const m = mat as THREE.Material & Record<string, unknown>;
+        for (const key of Object.keys(m)) {
+          const value = m[key];
+          if (value instanceof THREE.Texture) value.dispose();
+        }
+        mat.dispose();
+      }
+    });
+    this.renderer.dispose();
+    dom.remove();
+  }
+}

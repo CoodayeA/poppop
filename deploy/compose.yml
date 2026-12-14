@@ -1,0 +1,33 @@
+# Production setup for buffalo / poppop.itsmecody.com.
+# Clone the repo to /srv/poppop, put the production .env in /srv/poppop/.env,
+# then run: docker compose -f deploy/compose.yml up -d --build
+services:
+  poppop:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: poppop:latest
+    restart: unless-stopped
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      DATA_DIR: /app/data
+      TRUST_PROXY: "1"
+    volumes:
+      - ../data:/app/data
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - poppop
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../data/caddy:/data
+      - ../data/caddy-config:/config

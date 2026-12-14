@@ -1,0 +1,66 @@
+import { useEffect, useRef, useState } from 'react';
+import type { WorldSnapshot } from '../../shared/types';
+import type { LiveState } from '../lib/live';
+import { WorldScene } from '../scene/WorldScene';
+
+interface WorldCanvasProps {
+  snapshot: WorldSnapshot | null;
+  live: LiveState;
+  follow: boolean;
+  onSelectNote: (id: number) => void;
+  onSelectOffering: (id: number) => void;
+}
+
+export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffering }: WorldCanvasProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const sceneRef = useRef<WorldScene | null>(null);
+  const callbacksRef = useRef({ onSelectNote, onSelectOffering });
+  callbacksRef.current = { onSelectNote, onSelectOffering };
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let scene: WorldScene | null = null;
+    let unsubscribe: (() => void) | null = null;
+    try {
+      scene = new WorldScene(container, {
+        onSelectNote: (id) => callbacksRef.current.onSelectNote(id),
+        onSelectOffering: (id) => callbacksRef.current.onSelectOffering(id),
+      });
+      sceneRef.current = scene;
+      if (live.position) scene.setTargetPosition(live.position);
+      unsubscribe = live.subscribe((position) => {
+        scene?.setTargetPosition(position);
+      });
+    } catch (error) {
+      console.error('[poppop] could not start the 3D scene', error);
+      setFailed(true);
+    }
+    return () => {
+      unsubscribe?.();
+      sceneRef.current = null;
+      scene?.dispose();
+    };
+  }, [live]);
+
+  useEffect(() => {
+    if (snapshot) sceneRef.current?.applySnapshot(snapshot);
+  }, [snapshot]);
+
+  useEffect(() => {
+    sceneRef.current?.setFollow(follow);
+  }, [follow]);
+
+  if (failed) {
+    return (
+      <div className="world-fallback" aria-hidden="true">
+        <div className="world-fallback-moon" />
+        <div className="world-fallback-hill" />
+        <p>This browser could not show the 3D clearing. The story below still works.</p>
+      </div>
+    );
+  }
+
+  return <div ref={containerRef} className="world-wrap" aria-hidden="true" />;
+}

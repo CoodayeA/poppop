@@ -1,0 +1,59 @@
+import type { BrainUsage, CreatureRecord, Weather } from '../../shared/types';
+import type { Belief, JournalEntry, Note, Offering, Project } from '../../shared/types';
+import type { MemoryRow, EventRow } from '../repo';
+
+export interface BrainPrompts {
+  system: string;
+  user: string;
+}
+
+export interface WakeInput {
+  siteName: string;
+  timezone: string;
+  nowIso: string;
+  localTimeLabel: string;
+  phase: 'night' | 'dawn' | 'morning' | 'afternoon' | 'dusk';
+  weather: Weather;
+  watchers: number;
+  place: string | null;
+  mood: string | null;
+  creature: CreatureRecord;
+  selfStory: string | null;
+  beliefs: Belief[];
+  projects: Project[];
+  activeProjects: Project[];
+  unseenNotes: Note[];
+  unseenOfferings: Offering[];
+  memories: MemoryRow[];
+  events: EventRow[];
+  journal: JournalEntry[];
+  maxActiveProjects: number;
+  maxPlanSeconds: number;
+  maxSleepSeconds: number;
+}
+
+export interface ReflectionInput {
+  siteName: string;
+  timezone: string;
+  nowIso: string;
+  creature: CreatureRecord;
+  selfStory: string | null;
+  beliefs: Belief[];
+  memories: MemoryRow[];
+  events: EventRow[];
+  journal: JournalEntry[];
+}
+
+export interface BrainResult<T> {
+  data: T;
+  usage: BrainUsage;
+  raw?: string;
+}
+
+export interface Brain {
+  readonly mode: 'live' | 'mock';
+  readonly model: string;
+  genesis(): Promise<BrainResult<import('../../shared/types').Identity>>;
+  wake(input: WakeInput, prompts: BrainPrompts): Promise<BrainResult<import('../../shared/types').WakeResponse>>;
+  reflect(input: ReflectionInput, prompts: BrainPrompts): Promise<BrainResult<import('../../shared/types').ReflectionResponse>>;
+}

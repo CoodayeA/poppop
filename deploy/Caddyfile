@@ -1,0 +1,4 @@
+poppop.itsmecody.com {
+	encode zstd gzip
+	reverse_proxy poppop:3000
+}

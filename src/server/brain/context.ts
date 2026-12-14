@@ -1,0 +1,182 @@
+import { DateTime } from 'luxon';
+import type { Config } from '../config';
+import type { Db } from '../db';
+import * as repo from '../repo';
+import type { MemoryRow } from '../repo';
+import { MAX_ACTIVE_PROJECTS, PLACES, type PlaceId } from '../../shared/catalog';
+import type { CreatureRecord, Weather } from '../../shared/types';
+import {
+  buildReflectionSystemPrompt,
+  buildReflectionUserPrompt,
+  buildWakeSystemPrompt,
+  buildWakeUserPrompt,
+} from './prompts';
+import type { BrainPrompts, ReflectionInput, WakeInput } from './types';
+
+export interface WakeState {
+  place: PlaceId | null;
+  mood: string | null;
+  weather: Weather;
+  watchers: number;
+}
+
+export interface AssembledWake {
+  input: WakeInput;
+  prompts: BrainPrompts;
+  unseenNoteIds: number[];
+  unseenOfferingIds: number[];
+  selectedMemoryIds: number[];
+}
+
+export interface AssembledReflection {
+  input: ReflectionInput;
+  prompts: BrainPrompts;
+}
+
+export function worldPhase(hour: number): WakeInput['phase'] {
+  if (hour < 5) return 'night';
+  if (hour < 8) return 'dawn';
+  if (hour < 12) return 'morning';
+  if (hour < 17) return 'afternoon';
+  if (hour < 20) return 'dusk';
+  return 'night';
+}
+
+export function localMoment(now: Date, timezone: string): { label: string; phase: WakeInput['phase'] } {
+  const dt = DateTime.fromJSDate(now, { zone: timezone }).setLocale('en');
+  return {
+    label: dt.toFormat('cccc d LLLL yyyy, h:mm a'),
+    phase: worldPhase(dt.hour + dt.minute / 60),
+  };
+}
+
+function tokenize(text: string): string[] {
+  return text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
+}
+
+/** Salience-ranked recall: importance, recency, keyword overlap with what is on its mind, and novelty. */
+export function selectMemories(
+  memories: MemoryRow[],
+  focus: string,
+  nowMs: number,
+  limit = 10,
+): MemoryRow[] {
+  const focusTokens = new Set(tokenize(focus));
+  const scored = memories.map((memory) => {
+    const ts = Date.parse(memory.ts);
+    const ageDays = Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / 86_400_000) : 30;
+    const recency = Math.exp(-ageDays / 7);
+    const overlap = tokenize(memory.text).filter((t) => focusTokens.has(t)).length;
+    const novelty = memory.lastRecalledAt ? 0 : 0.25;
+    const score =
+      memory.importance * 2.5 + recency * 1.2 + Math.min(overlap, 4) * 0.35 + novelty;
+    return { memory, score };
+  });
+  scored.sort((a, b) => b.score - a.score || b.memory.importance - a.memory.importance);
+  return scored.slice(0, limit).map((s) => s.memory);
+}
+
+export function assembleWakeContext(params: {
+  db: Db;
+  config: Config;
+  creature: CreatureRecord;
+  state: WakeState;
+  now?: Date;
+}): AssembledWake {
+  const { db, config, creature, state } = params;
+  const now = params.now ?? new Date();
+  const nowIso = now.toISOString();
+
+  const selfStory = repo.getProfile(db)?.selfStory ?? null;
+  const beliefs = repo.getBeliefs(db);
+  const projects = repo.listProjects(db, 8);
+  const activeProjects = projects.filter((p) => p.status === 'active');
+  const unseenNotes = repo.unseenNotes(db, 20);
+  const unseenOfferings = repo.unseenOfferings(db, 20);
+  const journal = repo.listJournal(db, 3);
+  const events = repo.listRecentEvents(db, 24);
+
+  const placeDef = state.place ? PLACES[state.place] : null;
+  const focus = [
+    placeDef ? `${placeDef.name} ${placeDef.description}` : '',
+    ...projects.map((p) => `${p.title} ${p.intention} ${p.kind}`),
+    ...unseenNotes.map((n) => `${n.visitorName ?? ''} ${n.body}`),
+    ...unseenOfferings.map((o) => `${o.visitorName ?? ''} ${o.item} ${o.body ?? ''}`),
+  ].join(' ');
+
+  const memories = selectMemories(repo.listMemories(db), focus, now.getTime(), 10);
+  const moment = localMoment(now, config.worldTz);
+
+  const input: WakeInput = {
+    siteName: config.siteName,
+    timezone: config.worldTz,
+    nowIso,
+    localTimeLabel: moment.label,
+    phase: moment.phase,
+    weather: state.weather,
+    watchers: state.watchers,
+    place: state.place,
+    mood: state.mood,
+    creature,
+    selfStory,
+    beliefs,
+    projects,
+    activeProjects,
+    unseenNotes,
+    unseenOfferings,
+    memories,
+    events,
+    journal,
+    maxActiveProjects: MAX_ACTIVE_PROJECTS,
+    maxPlanSeconds: config.maxPlanMinutes * 60,
+    maxSleepSeconds: config.maxSleepSeconds,
+  };
+
+  return {
+    input,
+    prompts: {
+      system: buildWakeSystemPrompt(input),
+      user: buildWakeUserPrompt(input),
+    },
+    unseenNoteIds: unseenNotes.map((n) => n.id),
+    unseenOfferingIds: unseenOfferings.map((o) => o.id),
+    selectedMemoryIds: memories.map((m) => m.id),
+  };
+}
+
+export function assembleReflectionContext(params: {
+  db: Db;
+  config: Config;
+  creature: CreatureRecord;
+  now?: Date;
+}): AssembledReflection {
+  const { db, config, creature } = params;
+  const now = params.now ?? new Date();
+  const nowIso = now.toISOString();
+
+  const selfStory = repo.getProfile(db)?.selfStory ?? null;
+  const beliefs = repo.getBeliefs(db);
+  const journal = repo.listJournal(db, 5);
+  const events = repo.listRecentEvents(db, 30);
+  const memories = selectMemories(repo.listMemories(db), journal.map((j) => j.title).join(' '), now.getTime(), 12);
+
+  const input: ReflectionInput = {
+    siteName: config.siteName,
+    timezone: config.worldTz,
+    nowIso,
+    creature,
+    selfStory,
+    beliefs,
+    memories,
+    events,
+    journal,
+  };
+
+  return {
+    input,
+    prompts: {
+      system: buildReflectionSystemPrompt(input),
+      user: buildReflectionUserPrompt(input),
+    },
+  };
+}
