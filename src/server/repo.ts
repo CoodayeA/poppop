@@ -1160,6 +1160,10 @@ export function listGazeRecords(db: Db, limit = 20): GazeRecord[] {
   return rows.map(mapGazeRecord);
 }
 
+export function deleteGazeRecord(db: Db, id: number): void {
+  db.prepare('DELETE FROM gaze_frames WHERE id = ?').run(id);
+}
+
 export function listPublicGazeFrames(db: Db, limit = 8): import('../shared/types').GazeFrame[] {
   return listGazeRecords(db, limit).map((record) => ({
     id: record.id,

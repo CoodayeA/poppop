@@ -283,6 +283,7 @@ export const MAX_WEB_CREATION_BYTES = 48_000;
 export const MAX_CREATION_OFFSET = 4.5;
 export const MAX_ACTIVE_CREATIONS = 40;
 export const MAX_LIBRARY_ENTRIES = 80;
+export const MAX_GAZE_FRAMES = 120;
 
 export const SKILL_IDS = ['making', 'coding', 'noticing', 'learning', 'nature', 'expression'] as const;
 export type SkillId = (typeof SKILL_IDS)[number];

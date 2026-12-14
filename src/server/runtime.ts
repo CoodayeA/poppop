@@ -27,6 +27,7 @@ import { collectSourceFiles, normalizeProposalPath } from './proposal';
 import {
   MAX_ACTIVE_CREATIONS,
   MAX_CREATION_OFFSET,
+  MAX_GAZE_FRAMES,
   MAX_NOTE_LENGTH,
   MAX_OFFERING_MESSAGE,
   MAX_VISITOR_NAME,
@@ -937,6 +938,11 @@ export class Runtime {
           caption: capture.caption,
           ts,
         });
+      }
+      // Keep only the most recent frames; old screenshots would otherwise grow the data directory forever.
+      for (const frame of repo.listGazeRecords(this.db, 200).slice(MAX_GAZE_FRAMES)) {
+        repo.deleteGazeRecord(this.db, frame.id);
+        rmSync(path.join(this.config.dataDir, frame.filePath), { force: true });
       }
       this.broadcastSnapshot();
     } catch (error) {
