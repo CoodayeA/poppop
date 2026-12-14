@@ -4,7 +4,7 @@ import { OFFERINGS, PLACES, PROJECT_KINDS } from '../../shared/catalog';
 import { capitalize, formatAge, formatDateTime, formatRelative } from '../lib/format';
 import { CloseIcon } from './Icons';
 
-export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'visitors';
+export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'eyes' | 'visitors';
 
 interface SidePanelProps {
   snapshot: WorldSnapshot;
@@ -24,6 +24,7 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: 'projects', label: 'Projects' },
   { id: 'artifacts', label: 'Artifacts' },
   { id: 'atelier', label: 'Atelier' },
+  { id: 'eyes', label: 'Eyes' },
   { id: 'visitors', label: 'Visitors' },
 ];
 
@@ -493,6 +494,44 @@ function AtelierTab({
   );
 }
 
+function EyesTab({ snapshot }: { snapshot: WorldSnapshot }) {
+  return (
+    <div className="tab-content">
+      <section className="panel-section first">
+        <div className="studio-head">
+          <h2 className="eyebrow">Through its eyes</h2>
+          {snapshot.gaze[0] && <span className="studio-status done">{formatRelative(snapshot.gaze[0].createdAt)}</span>}
+        </div>
+        <p className="eyes-intro">
+          Real screenshots of the clearing, taken by a headless browser so Wick can look around and let what it sees
+          become thoughts, memories, and things to make.
+        </p>
+        {snapshot.gaze.length === 0 ? (
+          <Empty>Its eyes are closed for now. The first view arrives shortly after it wakes.</Empty>
+        ) : (
+          <div className="eyes-list">
+            {snapshot.gaze.map((frame) => (
+              <figure key={frame.id} className="eye-shot">
+                <img
+                  src={frame.imageUrl}
+                  alt={frame.caption}
+                  loading="lazy"
+                  width={1280}
+                  height={800}
+                />
+                <figcaption>
+                  <span className="eye-angle">{frame.angle}</span>
+                  <span>{frame.caption}</span>
+                </figcaption>
+              </figure>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export function SidePanel({
   snapshot,
   activeTab,
@@ -540,6 +579,7 @@ export function SidePanel({
         {activeTab === 'projects' && <ProjectsTab snapshot={snapshot} />}
         {activeTab === 'artifacts' && <ArtifactsTab snapshot={snapshot} onOpenArtifact={onOpenArtifact} />}
         {activeTab === 'atelier' && <AtelierTab snapshot={snapshot} onOpenCreation={onOpenCreation} />}
+        {activeTab === 'eyes' && <EyesTab snapshot={snapshot} />}
         {activeTab === 'visitors' && (
           <VisitorsTab snapshot={snapshot} onOpenNote={onOpenNote} onOpenOffering={onOpenOffering} />
         )}

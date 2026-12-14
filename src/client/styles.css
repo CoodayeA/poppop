@@ -2185,3 +2185,63 @@ textarea:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+
+/* The Eyes pipeline loads the world with ?gaze=wide|creature and hides every overlay. */
+.app.gaze-mode > :not(.world-wrap) {
+  display: none !important;
+}
+
+
+.eyes-intro {
+  margin: 0 0 14px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: #655e50;
+}
+
+.eyes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.eye-shot {
+  margin: 0;
+  padding: 9px;
+  border-radius: 16px;
+  border: 1px solid rgba(80, 64, 42, 0.12);
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.eye-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #d9c9ab;
+}
+
+.eye-shot figcaption {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  padding: 9px 2px 2px;
+  font-size: 0.71rem;
+  line-height: 1.4;
+  color: #585243;
+}
+
+.eye-angle {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(72, 99, 71, 0.11);
+  color: var(--moss);
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}

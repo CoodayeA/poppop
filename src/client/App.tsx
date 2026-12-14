@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Note, Offering, ServerMessage, WorldSnapshot } from '../shared/types';
 import { WorldCanvas } from './components/WorldCanvas';
 import { SidePanel, type PanelTab } from './components/SidePanel';
+import type { GazeMode } from './scene/WorldScene';
 import {
   ArtifactModal,
   CreationModal,
@@ -43,6 +44,10 @@ function activityText(snapshot: WorldSnapshot): string {
 
 export default function App() {
   const [snapshot, setSnapshot] = useState<WorldSnapshot | null>(null);
+  const gazeMode = useMemo<GazeMode | null>(() => {
+    const value = new URLSearchParams(window.location.search).get('gaze');
+    return value === 'wide' || value === 'creature' ? value : null;
+  }, []);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [follow, setFollow] = useState(false);
@@ -287,11 +292,12 @@ export default function App() {
   const visitorDetail = snapshot && selectedVisitor ? selectedVisitor : null;
 
   return (
-    <div className="app">
+    <div className={gazeMode ? 'app gaze-mode' : 'app'}>
       <WorldCanvas
         snapshot={snapshot}
         live={live}
         follow={follow}
+        gaze={gazeMode}
         onSelectNote={openNote}
         onSelectOffering={openOffering}
         onSelectCreation={openCreation}

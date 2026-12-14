@@ -248,6 +248,14 @@ export interface Creation {
   updatedAt: string;
 }
 
+export interface GazeFrame {
+  id: number;
+  createdAt: string;
+  angle: string;
+  caption: string;
+  imageUrl: string;
+}
+
 export interface LibraryEntry {
   id: number;
   createdAt: string;
@@ -353,6 +361,7 @@ export interface WorldSnapshot {
   liveAtelier: LiveAtelierState | null;
   library: LibraryEntry[];
   growth: GrowthInfo | null;
+  gaze: GazeFrame[];
 }
 
 export type ServerMessage =

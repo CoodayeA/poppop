@@ -1,7 +1,7 @@
 import Fastify, { type FastifyReply } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { Runtime } from './runtime';
@@ -80,6 +80,23 @@ export async function buildApp(runtime: Runtime) {
   });
 
   app.get('/api/projects', async () => repo.listProjects(runtime.db, 100));
+
+  app.get<{ Params: { id: string } }>('/api/gaze/:id/image', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
+    const record = repo.getGazeRecord(runtime.db, id);
+    if (!record) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
+    const root = path.resolve(runtime.config.dataDir);
+    const absolute = path.resolve(root, record.filePath);
+    if (!absolute.startsWith(root + path.sep)) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
+    try {
+      const image = readFileSync(absolute);
+      reply.header('cache-control', 'public, max-age=300');
+      return reply.type('image/jpeg').send(image);
+    } catch {
+      return reply.code(404).send({ error: { code: 'not_found', message: 'That gaze image is gone.' } });
+    }
+  });
 
   app.get('/api/creations', async () => repo.listPublicCreations(runtime.db, 100));
 

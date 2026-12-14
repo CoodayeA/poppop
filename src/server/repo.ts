@@ -1107,3 +1107,65 @@ export function getCreatureSkills(db: Db): Partial<Record<SkillId, number>> {
 export function saveCreatureSkills(db: Db, skills: Partial<Record<SkillId, number>>): void {
   db.prepare('UPDATE creature SET skills_json = ? WHERE id = 1').run(JSON.stringify(skills));
 }
+
+// ---------------------------------------------------------------------------
+// eyes (gaze frames)
+
+export interface GazeRecord {
+  id: number;
+  createdAt: string;
+  angle: string;
+  filePath: string;
+  caption: string;
+  seenAt: string | null;
+}
+
+type GazeDbRow = {
+  id: number;
+  ts: string;
+  angle: string;
+  file_path: string;
+  caption: string;
+  seen_at: string | null;
+};
+
+function mapGazeRecord(row: GazeDbRow): GazeRecord {
+  return {
+    id: row.id,
+    createdAt: row.ts,
+    angle: row.angle,
+    filePath: row.file_path,
+    caption: row.caption,
+    seenAt: row.seen_at,
+  };
+}
+
+export function addGazeFrame(db: Db, input: { angle: string; filePath: string; caption: string; ts?: string }): GazeRecord {
+  const ts = input.ts ?? new Date().toISOString();
+  const result = db
+    .prepare('INSERT INTO gaze_frames (ts, angle, file_path, caption) VALUES (?, ?, ?, ?)')
+    .run(ts, input.angle, input.filePath, input.caption);
+  return getGazeRecord(db, idOf(result))!;
+}
+
+export function getGazeRecord(db: Db, id: number): GazeRecord | null {
+  const row = db.prepare('SELECT * FROM gaze_frames WHERE id = ?').get(id) as GazeDbRow | undefined;
+  return row ? mapGazeRecord(row) : null;
+}
+
+export function listGazeRecords(db: Db, limit = 20): GazeRecord[] {
+  const rows = db
+    .prepare('SELECT * FROM gaze_frames ORDER BY id DESC LIMIT ?')
+    .all(Math.min(200, Math.max(1, limit))) as unknown as GazeDbRow[];
+  return rows.map(mapGazeRecord);
+}
+
+export function listPublicGazeFrames(db: Db, limit = 8): import('../shared/types').GazeFrame[] {
+  return listGazeRecords(db, limit).map((record) => ({
+    id: record.id,
+    createdAt: record.createdAt,
+    angle: record.angle,
+    caption: record.caption,
+    imageUrl: `/api/gaze/${record.id}/image`,
+  }));
+}

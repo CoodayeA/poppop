@@ -204,7 +204,12 @@ export function buildWakeUserPrompt(input: WakeInput): string {
 
   const untrusted = JSON.stringify({ notes, offerings }, null, 2);
 
+  const gazeNote = input.gazeFrames.length > 0
+    ? `You just opened your eyes. The attached pictures, in order, are: ${input.gazeFrames.map((frame) => `${frame.angle} — ${frame.caption}`).join('; ')}. Things you notice in them can become memories, worries, ideas, or things to make.`
+    : 'You have not opened your eyes this waking; you are working from memory and description.';
+
   return `Current moment: ${input.localTimeLabel} (${input.phase}); weather: ${input.weather}; visitors watching: ${input.watchers}. You are at: ${input.place ?? 'the middle of the clearing'}. Your current mood: ${input.mood ?? 'unsettled but alive'}.
+${gazeNote}
 
 Who you have become lately:
 ${input.selfStory ?? '(still figuring that out)'}

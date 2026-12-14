@@ -34,6 +34,7 @@ export interface WakeInput {
   creations: Creation[];
   library: LibraryEntry[];
   growth: GrowthInfo | null;
+  gazeFrames: { angle: string; caption: string; createdAt: string; filePath: string }[];
 }
 
 export interface ReflectionInput {

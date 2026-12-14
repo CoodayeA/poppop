@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { DateTime } from 'luxon';
 import type { Config } from '../config';
 import type { Db } from '../db';
@@ -99,6 +100,17 @@ export function assembleWakeContext(params: {
   const creations = repo.listPublicCreations(db, 12);
   const library = repo.listPublicLibrary(db, 10);
   const growth = getGrowthInfo(db, now);
+  const recentGaze = repo.listGazeRecords(db, 4);
+  const latestGazeAt = recentGaze[0]?.createdAt;
+  const gazeFrames = recentGaze
+    .filter((frame) => frame.createdAt === latestGazeAt)
+    .reverse()
+    .map((frame) => ({
+      angle: frame.angle,
+      caption: frame.caption,
+      createdAt: frame.createdAt,
+      filePath: path.resolve(config.dataDir, frame.filePath),
+    }));
 
   const placeDef = state.place ? PLACES[state.place] : null;
   const focus = [
@@ -139,6 +151,7 @@ export function assembleWakeContext(params: {
     creations,
     library,
     growth,
+    gazeFrames,
   };
 
   return {

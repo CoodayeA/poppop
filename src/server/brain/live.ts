@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import type { ZodType } from 'zod';
 import type { Config } from '../config';
 import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, ReflectionInput, WakeInput } from './types';
@@ -30,10 +31,19 @@ export class LiveBrain implements Brain {
   }
 
   async wake(
-    _input: WakeInput,
+    input: WakeInput,
     prompts: BrainPrompts,
   ): Promise<BrainResult<import('../../shared/types').WakeResponse>> {
-    return this.requestWithRepair(prompts, wakeResponseSchema, 8192);
+    const images: string[] = [];
+    for (const frame of input.gazeFrames ?? []) {
+      try {
+        const bytes = readFileSync(frame.filePath);
+        images.push(`data:image/jpeg;base64,${bytes.toString('base64')}`);
+      } catch {
+        // If a frame file is missing, the creature simply wakes without that picture.
+      }
+    }
+    return this.requestWithRepair(prompts, wakeResponseSchema, 8192, images);
   }
 
   async reflect(
@@ -75,10 +85,27 @@ export class LiveBrain implements Brain {
     prompts: BrainPrompts,
     schema: ZodType<T>,
     maxTokens: number,
+    images: string[] = [],
   ): Promise<BrainResult<T>> {
     const messages: ChatMessage[] = [
       { role: 'system', content: prompts.system },
-      { role: 'user', content: prompts.user },
+      {
+        role: 'user',
+        content:
+          images.length > 0
+            ? [
+                { type: 'text' as const, text: prompts.user },
+                {
+                  type: 'text' as const,
+                  text: 'The attached pictures were taken in your clearing just before this waking. They are what your eyes see; use them but remember a picture can miss small things.',
+                },
+                ...images.map((url) => ({
+                  type: 'image_url' as const,
+                  image_url: { url, detail: 'low' as const },
+                })),
+              ]
+            : prompts.user,
+      },
     ];
     const usage: BrainUsage = { inputTokens: 0, outputTokens: 0 };
     let raw = '';

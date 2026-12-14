@@ -1,23 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WorldSnapshot } from '../../shared/types';
 import type { LiveState } from '../lib/live';
-import { WorldScene } from '../scene/WorldScene';
+import { WorldScene, type GazeMode } from '../scene/WorldScene';
 
 interface WorldCanvasProps {
   snapshot: WorldSnapshot | null;
   live: LiveState;
   follow: boolean;
+  gaze?: GazeMode | null;
   onSelectNote: (id: number) => void;
   onSelectOffering: (id: number) => void;
   onSelectCreation: (id: number) => void;
 }
 
-export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffering, onSelectCreation }: WorldCanvasProps) {
+export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote, onSelectOffering, onSelectCreation }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
   const callbacksRef = useRef({ onSelectNote, onSelectOffering, onSelectCreation });
   callbacksRef.current = { onSelectNote, onSelectOffering, onSelectCreation };
   const [failed, setFailed] = useState(false);
+  const gazeRef = useRef<GazeMode | null>(gaze);
+  gazeRef.current = gaze;
 
   useEffect(() => {
     const container = containerRef.current;
@@ -31,6 +34,7 @@ export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffe
         onSelectCreation: (id) => callbacksRef.current.onSelectCreation(id),
       });
       sceneRef.current = scene;
+      scene.setGazeMode(gazeRef.current);
       if (live.position) scene.setTargetPosition(live.position);
       unsubscribe = live.subscribe((position) => {
         scene?.setTargetPosition(position);
@@ -54,6 +58,10 @@ export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffe
     sceneRef.current?.setFollow(follow);
   }, [follow]);
 
+  useEffect(() => {
+    sceneRef.current?.setGazeMode(gaze);
+  }, [gaze]);
+
   if (failed) {
     return (
       <div className="world-fallback" aria-hidden="true">
@@ -64,5 +72,5 @@ export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffe
     );
   }
 
-  return <div ref={containerRef} className="world-wrap" aria-hidden="true" />;
+  return <div ref={containerRef} className="world-wrap" aria-hidden="true" data-ready={snapshot?.creature ? 'true' : 'false'} />;
 }

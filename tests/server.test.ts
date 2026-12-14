@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/server';
 import { makeRuntime } from './helpers';
 import * as repo from '../src/server/repo';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 afterEach(() => {
   // no globals to restore; each test closes its own app/runtime
@@ -91,6 +94,30 @@ describe('HTTP API', () => {
       await app.close();
       runtime.stop();
       db.close();
+    }
+  });
+
+  it('serves gaze screenshots from the data directory', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'poppop-gaze-'));
+    mkdirSync(path.join(dir, 'gaze'));
+    writeFileSync(path.join(dir, 'gaze', 'one.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    const { runtime, db } = makeRuntime({ dataDir: dir });
+    const app = await buildApp(runtime);
+    try {
+      const frame = repo.addGazeFrame(db, {
+        angle: 'wide',
+        filePath: 'gaze/one.jpg',
+        caption: 'A wide look.',
+      });
+      const response = await app.inject({ method: 'GET', url: `/api/gaze/${frame.id}/image` });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['content-type']).toContain('image/jpeg');
+      expect(response.rawPayload[0]).toBe(0xff);
+    } finally {
+      await app.close();
+      runtime.stop();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

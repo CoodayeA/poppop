@@ -20,6 +20,7 @@ FROM node:24-bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 ENV DATA_DIR=/app/data
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist/client ./dist/client
 COPY --from=build /app/src ./src
@@ -30,6 +31,9 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/pnpm-lock.yaml ./pnpm-lock.yaml
 COPY --from=build /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
 RUN mkdir -p /app/data && chown -R node:node /app/data
+# Chromium powers the creature's eyes (headless screenshots for vision).
+RUN ./node_modules/.bin/playwright install --with-deps chromium \
+  && chmod -R a+rX /ms-playwright
 USER node
 EXPOSE 3000
 VOLUME ["/app/data"]

@@ -19,6 +19,7 @@ import { HttpError } from './errors';
 import { awardSkills, getGrowthInfo, normalizeSkills } from './growth';
 import { runResearch } from './research';
 import { validateCreation, placeDisplayName } from './atelier';
+import { GazeService } from './gaze';
 import {
   MAX_ACTIVE_CREATIONS,
   MAX_CREATION_OFFSET,
@@ -179,6 +180,7 @@ export class Runtime {
   private readonly budget: BudgetGuard;
   private readonly limiter = new RateLimiter();
   private readonly sim: Simulation;
+  private readonly gazeService: GazeService | null;
 
   private status: WorldStatus = 'awake';
   private weather: Weather = 'clear';
@@ -197,6 +199,9 @@ export class Runtime {
   private wakeTimer: NodeJS.Timeout | null = null;
   private budgetTimer: NodeJS.Timeout | null = null;
   private genesisRetryTimer: NodeJS.Timeout | null = null;
+  private gazeTimer: NodeJS.Timeout | null = null;
+  private gazeBootTimer: NodeJS.Timeout | null = null;
+  private gazeBusy = false;
 
   constructor(
     readonly config: Config,
@@ -205,6 +210,7 @@ export class Runtime {
     brain?: Brain,
   ) {
     this.brain = brain ?? createBrain(config);
+    this.gazeService = config.eyesEnabled ? new GazeService(config) : null;
     this.budget = new BudgetGuard(db, config);
     this.sim = new Simulation({
       onActChange: (act) => {
@@ -240,6 +246,15 @@ export class Runtime {
       this.ensureWeather(new Date(), true);
     }, 60_000);
 
+    if (this.gazeService) {
+      // Open the creature's eyes shortly after boot and then at a steady, unhurried cadence.
+      this.gazeBootTimer = setTimeout(() => void this.captureGaze(), 6_000);
+      this.gazeTimer = setInterval(
+        () => void this.captureGaze(),
+        Math.max(30, this.config.gazeMinIntervalSeconds) * 1000,
+      );
+    }
+
     const creature = repo.getCreature(this.db);
     if (!creature) {
       this.status = 'genesis';
@@ -265,7 +280,15 @@ export class Runtime {
 
   stop(): void {
     this.started = false;
-    for (const timer of [this.tickTimer, this.weatherTimer, this.wakeTimer, this.budgetTimer, this.genesisRetryTimer]) {
+    for (const timer of [
+      this.tickTimer,
+      this.weatherTimer,
+      this.wakeTimer,
+      this.budgetTimer,
+      this.genesisRetryTimer,
+      this.gazeTimer,
+      this.gazeBootTimer,
+    ]) {
       if (timer) clearTimeout(timer);
     }
     this.tickTimer = null;
@@ -273,6 +296,9 @@ export class Runtime {
     this.wakeTimer = null;
     this.budgetTimer = null;
     this.genesisRetryTimer = null;
+    this.gazeTimer = null;
+    this.gazeBootTimer = null;
+    void this.gazeService?.close();
   }
 
   getStatus(): WorldStatus {
@@ -338,6 +364,7 @@ export class Runtime {
       liveAtelier: this.liveAtelier,
       library: repo.listPublicLibrary(this.db, 24),
       growth: null,
+      gaze: repo.listPublicGazeFrames(this.db, 8),
     };
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
@@ -849,6 +876,34 @@ export class Runtime {
 
 
   // -------------------------------------------------------------------------
+  // eyes
+
+  /** Captures fresh screenshots of the clearing from Wick's viewpoint(s) and makes them public. */
+  private async captureGaze(): Promise<void> {
+    if (!this.gazeService || this.gazeBusy) return;
+    if (!repo.getCreature(this.db)) return;
+    this.gazeBusy = true;
+    try {
+      const captures = await this.gazeService.capture();
+      if (captures.length === 0) return;
+      const ts = new Date().toISOString();
+      for (const capture of captures) {
+        repo.addGazeFrame(this.db, {
+          angle: capture.angle,
+          filePath: capture.filePath,
+          caption: capture.caption,
+          ts,
+        });
+      }
+      this.broadcastSnapshot();
+    } catch (error) {
+      this.warn('eyes failed:', errorMessage(error));
+    } finally {
+      this.gazeBusy = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
   // atelier (creation studio) & research
 
   private broadcastAtelier(): void {
@@ -1115,6 +1170,7 @@ export class Runtime {
     session.finishedAt = new Date().toISOString();
     publish();
     this.broadcastSnapshot();
+    if (this.gazeService) void this.captureGaze();
   }
 
   private enqueueResearch(request: ResearchRequest): void {

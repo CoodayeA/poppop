@@ -14,6 +14,8 @@ export interface WorldSceneCallbacks {
   onSelectCreation: (id: number) => void;
 }
 
+export type GazeMode = 'wide' | 'creature';
+
 interface PointerDown {
   x: number;
   y: number;
@@ -60,6 +62,7 @@ export class WorldScene {
   private current: Vec2 = { x: 0, z: 0 };
   private facing = 0;
   private follow = false;
+  private gazeMode: GazeMode | null = null;
 
   private timezone = 'America/Chicago';
   private weather: Weather = 'clear';
@@ -269,6 +272,17 @@ export class WorldScene {
     this.follow = follow;
   }
 
+  /** Used by the headless screenshot pipeline. In gaze mode the camera is fixed and the UI is hidden. */
+  setGazeMode(mode: GazeMode | null): void {
+    this.gazeMode = mode;
+    this.controls.enabled = mode === null;
+    if (mode === 'wide') {
+      this.camera.position.set(2.2, 14.2, 25.4);
+      this.controls.target.set(2.2, 1.3, 0.4);
+      this.controls.update();
+    }
+  }
+
   setTargetPosition(position: Vec2 | null): void {
     if (!position) return;
     if (!this.target) {
@@ -337,7 +351,13 @@ export class WorldScene {
     }
     this.creature?.update(this.elapsed, dt);
 
-    if (this.follow && this.creature) {
+    if (this.gazeMode === 'creature' && this.creature) {
+      const desiredTarget = new THREE.Vector3(this.current.x, 1.1, this.current.z);
+      const desiredCamera = new THREE.Vector3(this.current.x + 1.25, 5.2, this.current.z + 9.7);
+      const settle = Math.min(1, dt * 2.6);
+      this.controls.target.lerp(desiredTarget, settle);
+      this.camera.position.lerp(desiredCamera, settle);
+    } else if (this.gazeMode === null && this.follow && this.creature) {
       const desired = new THREE.Vector3(this.current.x, 1.0, this.current.z);
       const shift = desired.sub(this.controls.target).multiplyScalar(Math.min(1, dt * 2.4));
       this.controls.target.add(shift);

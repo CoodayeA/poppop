@@ -25,6 +25,8 @@ export interface Config {
   contextTokenBudget: number;
   trustProxy: boolean;
   clientDist: string;
+  eyesEnabled: boolean;
+  gazeMinIntervalSeconds: number;
 }
 
 const envSchema = z.object({
@@ -49,6 +51,8 @@ const envSchema = z.object({
   CONTEXT_TOKEN_BUDGET: z.coerce.number().int().min(1000).default(12_000),
   TRUST_PROXY: z.enum(['0', '1', 'true', 'false']).default('0'),
   CLIENT_DIST: z.string().default('dist/client'),
+  EYES_ENABLED: z.enum(['0', '1', 'true', 'false']).default('1'),
+  GAZE_MIN_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(3600).default(240),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -92,5 +96,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     contextTokenBudget: e.CONTEXT_TOKEN_BUDGET,
     trustProxy: e.TRUST_PROXY === '1' || e.TRUST_PROXY === 'true',
     clientDist: e.CLIENT_DIST,
+    eyesEnabled: e.EYES_ENABLED === '1' || e.EYES_ENABLED === 'true',
+    gazeMinIntervalSeconds: e.GAZE_MIN_INTERVAL_SECONDS,
   };
 }

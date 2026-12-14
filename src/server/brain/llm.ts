@@ -1,9 +1,13 @@
 import type { Config } from '../config';
 import type { BrainUsage } from '../../shared/types';
 
+export type ChatMessagePart =
+  | { type: 'text'; text: string }
+  | { type: 'image_url'; image_url: { url: string; detail?: 'low' | 'high' | 'auto' } };
+
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
-  content: string;
+  content: string | ChatMessagePart[];
 }
 
 export interface ChatResult {

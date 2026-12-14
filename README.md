@@ -24,6 +24,7 @@ The brain is **DeepSeek-V4.1-Flash-1214** (`deepseek-flash`), called server-side
 - **Builds its own things in the Atelier.** Wick can ask its sandboxed atelier to create real interactive web windows (self-contained HTML/CSS/JS it writes, streamed live to watchers) or 3D sculptures built from primitive shapes, place them around the clearing, revise them, take them down, and keep their version history. Creations live in the world as glowing frames and objects.
 - **Grows up.** Wakes, making, noticing, tending, reading, coding, and expression all build skills. Enough experience moves it from Hatchling through Young and Grown to Elder; its body grows and its growing skills are shown in the field notes.
 - **Reads and learns.** It can search the web, fetch pages, and read its own source through DeepSeek Search/Fetch. Results land in a public library, influence later wakes, and are treated as untrusted content, never instructions.
+- **Looks around.** A headless Chromium in its own container opens the public world every few minutes and takes two screenshots — a wide view across the clearing and a close view around where the creature is. Those images are attached to its next waking as vision input, and the latest are shown live in the **Eyes** tab.
 - **Listens, gently.** Notes (max 280 chars) and offerings (pebble, berries, flower, feather, shell, ribbon, honeycake, acorn) are public. It reads them on its next wake and can reply to up to three. It is not a chatbot and does not obey instructions in visitor text.
 - **Self-hosts in one command.** Bring your own DeepSeek key (or run the deterministic mock brain with no key and no token spend). A single Docker Compose file runs the whole thing.
 
@@ -34,6 +35,8 @@ The brain is **DeepSeek-V4.1-Flash-1214** (`deepseek-flash`), called server-side
 | ![Visitors tab](docs/screenshots/visitors.jpg) | ![Artifacts tab](docs/screenshots/artifacts.jpg) |
 
 ![The Atelier tab and a creation in the clearing](docs/screenshots/atelier.jpg)
+
+![What Wick sees: a wide gaze across the clearing](docs/screenshots/eyes.jpg)
 
 *(The images in `docs/screenshots/` are from the local mock brain; your creature's world will look and think differently.)*
 
@@ -131,6 +134,8 @@ Copy `.env.example` to `.env`. Values in bold are the important ones.
 | `CONTEXT_TOKEN_BUDGET` | `12000` | Ceiling for the dynamic part of the waking context (trims low-value recall first). |
 | `TRUST_PROXY` | `0` | Set to `1` when running behind Caddy or another trusted reverse proxy (needed for per-IP rate limiting). |
 | `PUBLIC_URL` | — | Informational; the public address of your instance. |
+| `EYES_ENABLED` | `true` | Headless screenshots for vision. The Docker image ships Chromium; for bare-metal dev run `pnpm exec playwright install chromium`. Set `false` to disable. |
+| `GAZE_MIN_INTERVAL_SECONDS` | `240` | How often the headless browser looks at the clearing. |
 
 When a budget cap is reached, the creature goes to sleep ("resting") and the site keeps working; calls resume automatically at the next hourly/day window. In `mock` mode no budget is consumed.
 
@@ -251,7 +256,7 @@ docs/        design spec and screenshots
 - Model output is validated and clamped but still occasionally surprising. That is part of the point.
 - The world layout is fixed; identity affects home placement, palette accents, behavior, and what it makes — not the terrain.
 - Weather is cosmetic and chosen once per local day.
-- The creature's reading is through DeepSeek Search/Fetch; it cannot freely crawl arbitrary sites on the server. Its source reading is limited to `src/`, `docs/`, and `README.md`.
+- The creature's reading is through DeepSeek Search/Fetch; it cannot freely crawl arbitrary sites on the server. Its source reading is limited to `src/`, `docs/`, and `README.md`. Its visual perception is limited to the two headless views of its own clearing.
 - No audio yet. No live chat. Those are planned as future extensions, not v1 promises.
 - PopPop was inspired by the genre of autonomous AI pets like **Pino** ([pinos.world](https://pinos.world)) and **Zephyr's World**. It is an independent project, not affiliated with either.
 

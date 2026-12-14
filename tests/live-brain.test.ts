@@ -4,7 +4,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LiveBrain } from '../src/server/brain/live';
 import { testConfig } from './helpers';
 import { validIdentity, validWake } from './helpers';
-import type { AtelierBuildInput } from '../src/server/brain/types';
+import type { AtelierBuildInput, WakeInput } from '../src/server/brain/types';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 interface Captured {
   url: string;
@@ -72,6 +75,35 @@ describe('live brain', () => {
     const messages = request.body.messages as { role: string; content: string }[];
     expect(messages[0].role).toBe('system');
     expect(messages[0].content.toLowerCase()).toContain('json');
+  });
+
+  it('attaches gaze screenshots as vision image blocks', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'poppop-vision-'));
+    const file = path.join(dir, 'wide.jpg');
+    writeFileSync(file, Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+    const api = await startFakeApi(() => JSON.stringify(validWake()));
+    servers.push(api);
+    try {
+      const config = testConfig({
+        brainMode: 'live',
+        deepseekApiKey: 'test-key',
+        deepseekBaseUrl: api.baseUrl,
+      });
+      const brain = new LiveBrain(config);
+      const input = {
+        gazeFrames: [{ angle: 'wide', caption: 'A wide look.', createdAt: new Date().toISOString(), filePath: file }],
+      } as unknown as WakeInput;
+      const result = await brain.wake(input, { system: 'system', user: 'user' });
+      expect(result.data.mood).toBe(validWake().mood);
+      const messages = api.requests[0].body.messages as { role: string; content: unknown }[];
+      expect(messages[0]).toEqual({ role: 'system', content: 'system' });
+      expect(Array.isArray(messages[1].content)).toBe(true);
+      const parts = messages[1].content as { type: string; text?: string; image_url?: { url: string } }[];
+      expect(parts[0]).toMatchObject({ type: 'text', text: 'user' });
+      expect(parts.some((part) => part.type === 'image_url' && part.image_url?.url.startsWith('data:image/jpeg;base64,'))).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('repairs one invalid response and sums usage across attempts', async () => {
