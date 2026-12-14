@@ -24,9 +24,11 @@ services:
     restart: unless-stopped
     depends_on:
       - poppop
+    # Bind only on the public IPv4 address: tailscaled already holds port 443 on the tailnet IP.
+    # Change these IPs (and the Caddyfile domain) when deploying elsewhere.
     ports:
-      - "80:80"
-      - "443:443"
+      - "107.173.143.40:80:80"
+      - "107.173.143.40:443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../data/caddy:/data
