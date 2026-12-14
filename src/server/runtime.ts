@@ -19,7 +19,7 @@ import { FALLBACK_IDENTITY, fallbackWakeResponse } from './brain/fallback';
 import { normalizePalette } from './brain/schema';
 import { renderPainting } from './painting';
 import { HttpError } from './errors';
-import { awardSkills, getGrowthInfo, normalizeSkills } from './growth';
+import { awardSkills, getGrowthInfo, normalizeSkills, totalSkillXp } from './growth';
 import { runResearch } from './research';
 import { validateCreation, placeDisplayName } from './atelier';
 import { GazeService } from './gaze';
@@ -277,6 +277,8 @@ export class Runtime {
       return;
     }
 
+    this.backfillLegacySkills(creature);
+
     this.status = 'awake';
     const active = repo.getActivePlan(this.db, now.toISOString());
     if (active && active.resolved && active.resolved.length > 0) {
@@ -327,6 +329,30 @@ export class Runtime {
 
   private warn(...args: unknown[]): void {
     console.warn('[poppop]', ...args);
+  }
+
+  /** Older worlds predate the growth system; let their existing history count once. */
+  private backfillLegacySkills(creature: CreatureRecord): void {
+    const current = normalizeSkills(repo.getCreatureSkills(this.db));
+    if (totalSkillXp(current) > 0) return;
+    const rows = this.db
+      .prepare('SELECT kind, COUNT(*) AS count FROM events GROUP BY kind')
+      .all() as { kind: string; count: number }[];
+    const counts = new Map(rows.map((row) => [row.kind, row.count]));
+    const award: Partial<Record<SkillId, number>> = {
+      noticing: counts.get('wake') ?? 0,
+      expression: 3 * (counts.get('journal') ?? 0) + (counts.get('reply') ?? 0),
+      making: 3 * (counts.get('project') ?? 0),
+      learning: counts.get('note') ?? 0,
+      nature: counts.get('offering') ?? 0,
+    };
+    if (totalSkillXp(normalizeSkills(award)) === 0) return;
+    const events: { kind: string; summary: string; data?: unknown }[] = [];
+    const result = awardSkills(this.db, creature, award, new Date().toISOString(), events);
+    for (const event of events) {
+      repo.addEvent(this.db, { ...event, source: 'system', ts: new Date().toISOString() });
+    }
+    this.log(`growth backfilled from history: ${result.totalXp} xp, ${result.stage}`);
   }
 
   // -------------------------------------------------------------------------

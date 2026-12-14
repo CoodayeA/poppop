@@ -121,6 +121,35 @@ describe('HTTP API', () => {
     }
   });
 
+  it('offers a complete proposed file for human review', async () => {
+    const { runtime, db } = makeRuntime();
+    const app = await buildApp(runtime);
+    try {
+      const proposal = repo.createProposalRecord(db, {
+        title: 'A change',
+        summary: 'Changes a thing.',
+        idea: 'idea',
+        filePath: 'src/server/example.ts',
+        baseContent: 'old',
+        proposedContent: 'new content\n',
+        diff: '--- a\n+++ b\n',
+        status: 'ready',
+        testStatus: 'passed',
+      });
+      const response = await app.inject({ method: 'GET', url: `/api/proposals/${proposal.id}/file` });
+      expect(response.statusCode).toBe(200);
+      expect(response.body).toBe('new content\n');
+      expect(response.headers['content-disposition']).toContain('attachment');
+      expect(response.headers['content-disposition']).toContain('example.ts');
+      const missing = await app.inject({ method: 'GET', url: '/api/proposals/999/file' });
+      expect(missing.statusCode).toBe(404);
+    } finally {
+      await app.close();
+      runtime.stop();
+      db.close();
+    }
+  });
+
   it('returns 404 for unknown artifacts and API paths', async () => {
     const { runtime, db } = makeRuntime();
     const app = await buildApp(runtime);

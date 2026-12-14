@@ -499,6 +499,9 @@ function AtelierTab({
                     <details className="proposal-details">
                       <summary>See the proposed change</summary>
                       <pre className="proposal-diff">{proposal.diff}</pre>
+                      <a className="proposal-download" href={`/api/proposals/${proposal.id}/file`} download>
+                        Download the complete proposed file
+                      </a>
                       {proposal.testOutput && (
                         <>
                           <h4>Test output</h4>

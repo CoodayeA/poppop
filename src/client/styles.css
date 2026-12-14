@@ -2356,3 +2356,14 @@ textarea:focus-visible {
   max-height: 200px;
   color: #c6d8c0;
 }
+
+
+.proposal-download {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 0.68rem;
+  font-weight: 650;
+  color: var(--moss);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

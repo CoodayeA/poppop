@@ -81,6 +81,17 @@ export async function buildApp(runtime: Runtime) {
 
   app.get('/api/projects', async () => repo.listProjects(runtime.db, 100));
 
+  app.get<{ Params: { id: string } }>('/api/proposals/:id/file', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) return reply.code(404).type('text/plain').send('No such proposal.');
+    const proposal = repo.getProposalRecord(runtime.db, id);
+    if (!proposal || !proposal.proposedContent) return reply.code(404).type('text/plain').send('No proposed file yet.');
+    const fileName = path.basename(proposal.filePath || `proposal-${id}.txt`).replace(/["\\\r\n]/g, '_');
+    reply.header('content-disposition', `attachment; filename="${fileName}"`);
+    reply.header('cache-control', 'no-store');
+    return reply.type('text/plain; charset=utf-8').send(proposal.proposedContent);
+  });
+
   app.get<{ Params: { id: string } }>('/api/gaze/:id/image', async (request, reply) => {
     const id = Number(request.params.id);
     if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
