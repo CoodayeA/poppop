@@ -5,7 +5,8 @@ import type { Identity, ReflectionResponse, WakeResponse } from '../src/shared/t
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
 import { MockBrain } from '../src/server/brain/mock';
 import * as repo from '../src/server/repo';
-import { makeRuntime } from './helpers';
+import { initialSelfStory } from '../src/server/runtime';
+import { makeRuntime, validIdentity } from './helpers';
 
 const flush = async (ms = 0) => {
   await vi.advanceTimersByTimeAsync(ms);
@@ -126,6 +127,20 @@ class SteadyBrain implements Brain {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe('initial self story', () => {
+  it('is first-person and avoids duplicated "I long I want" phrasing', () => {
+    const story = initialSelfStory(validIdentity());
+    expect(story).toContain('Juniper');
+    expect(story).toContain('hearth moth');
+    expect(story).toContain('patient, nosy, and kind');
+    expect(story).toContain('I long to keep a light on for whoever arrives late');
+    const other = initialSelfStory({ ...validIdentity(), longing: 'I want to see the sea.', fear: 'I fear being forgotten.' });
+    expect(other).not.toContain('I long I want');
+    expect(other).toContain('I want to see the sea.');
+    expect(other).toContain('I fear being forgotten.');
+  });
 });
 
 describe('runtime', () => {

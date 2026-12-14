@@ -90,14 +90,20 @@ function joinTraits(traits: string[]): string {
 }
 
 /** A first, faithful self-story built from the identity the creature chose at genesis. */
+function sentenceFrom(text: string, fallbackPrefix: string): string {
+  const clean = text.trim().replace(/[.!?]+$/, '');
+  if (!clean) return '';
+  const sentence = /^i\b/i.test(clean) ? clean.charAt(0).toUpperCase() + clean.slice(1) : `${fallbackPrefix} ${clean}`;
+  return `${sentence}.`;
+}
+
 export function initialSelfStory(identity: Identity): string {
-  const longing = identity.longing.trim().replace(/[.!?]+$/, '');
-  const fear = identity.fear.trim().replace(/[.!?]+$/, '');
   return [
     `I am ${identity.name}, ${withArticle(identity.species)}.`,
     identity.birth_note.trim(),
     `I am ${joinTraits(identity.traits)}.`,
-    `I long ${longing}, and I fear ${fear}.`,
+    sentenceFrom(identity.longing, 'I long'),
+    sentenceFrom(identity.fear, 'I fear'),
   ]
     .filter(Boolean)
     .join(' ');

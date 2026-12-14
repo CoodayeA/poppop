@@ -45,9 +45,10 @@ export class RateLimiter {
     }
     existing.push(now);
     this.hits.set(mapKey, existing);
-    if (this.hits.size > 5000) {
+    if (this.hits.size > 2000) {
+      const cutoff = now - 600_000;
       for (const [k, times] of this.hits) {
-        if (times.length === 0) this.hits.delete(k);
+        if (!times.length || times[times.length - 1] < cutoff) this.hits.delete(k);
       }
     }
     return result;
