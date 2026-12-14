@@ -3,6 +3,7 @@ import { openMemoryDb, type Db } from '../src/server/db';
 import { Hub } from '../src/server/hub';
 import { Runtime } from '../src/server/runtime';
 import type { Brain } from '../src/server/brain/types';
+import type { Identity } from '../src/shared/types';
 
 export function testConfig(overrides: Partial<Config> = {}): Config {
   const base = loadConfig({
@@ -38,7 +39,7 @@ export function validWake() {
   };
 }
 
-export function validIdentity() {
+export function validIdentity(): Identity {
   return {
     name: 'Juniper',
     species: 'hearth moth',
