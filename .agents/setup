@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Prepares a fresh Amp orb: toolchain check, dependencies, Playwright's headless Chromium, and a local .env.
+# Safe to rerun; a warm orb only confirms that everything is already present.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+step() {
+  local label="$1"
+  shift
+  local start=$SECONDS
+  echo "==> $label"
+  "$@"
+  echo "    $label took $((SECONDS - start))s"
+}
+
+check_node() {
+  local major
+  major="$(node -p 'process.versions.node.split(".")[0]')"
+  if ((major < 24)); then
+    echo "Node $(node --version) is too old; PopPop needs Node 24+ for node:sqlite." >&2
+    exit 1
+  fi
+  node --version
+}
+
+ensure_pnpm() {
+  local want
+  want="$(node -p 'require("./package.json").packageManager.split("@")[1]')"
+  if [[ "$(pnpm --version 2>/dev/null || true)" != "$want" ]]; then
+    local sudo=""
+    [[ -w "$(npm prefix -g)/lib" ]] || sudo="sudo"
+    $sudo npm install -g --no-fund --no-audit "pnpm@$want"
+  fi
+  pnpm --version
+}
+
+install_deps() {
+  CI=1 pnpm install --frozen-lockfile
+}
+
+# The creature's "eyes" launch headless Chromium through Playwright; the install is skipped when present.
+install_chromium() {
+  pnpm exec playwright install --only-shell chromium
+}
+
+# Mock brain: the dev server starts without a DeepSeek key and spends no tokens.
+write_env() {
+  if [[ -f .env ]]; then
+    echo ".env already exists; leaving it alone"
+    return
+  fi
+  sed 's/^BRAIN_MODE=.*/BRAIN_MODE=mock/' .env.example >.env
+  echo "wrote .env with BRAIN_MODE=mock"
+}
+
+step "Node" check_node
+step "pnpm" ensure_pnpm
+step "Dependencies" install_deps
+step "Playwright Chromium" install_chromium
+step ".env" write_env

@@ -9,3 +9,4 @@ data
 coverage
 test-results
 playwright-report
+.amp/portals/*
