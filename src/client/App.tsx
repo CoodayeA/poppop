@@ -4,6 +4,7 @@ import { WorldCanvas } from './components/WorldCanvas';
 import { SidePanel, type PanelTab } from './components/SidePanel';
 import {
   ArtifactModal,
+  CreationModal,
   IntroOverlay,
   NoteComposerModal,
   OfferingComposerModal,
@@ -13,7 +14,7 @@ import {
 import { EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, SunIcon } from './components/Icons';
 import { LiveState } from './lib/live';
 import { getWorld } from './lib/api';
-import { capitalize, formatClock, getLocalHour, phaseLabel, phaseOfHour } from './lib/format';
+import { capitalize, formatAge, formatClock, getLocalHour, phaseLabel, phaseOfHour } from './lib/format';
 
 const INTRO_KEY = 'poppop.intro.seen.v1';
 
@@ -51,6 +52,7 @@ export default function App() {
   const [offeringOpen, setOfferingOpen] = useState(false);
   const [selectedVisitor, setSelectedVisitor] = useState<SelectedVisitor>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(null);
+  const [selectedCreationId, setSelectedCreationId] = useState<number | null>(null);
   const [showIntro, setShowIntro] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => new Date());
@@ -135,6 +137,10 @@ export default function App() {
       }
       if (message.type === 'offering') {
         setSnapshot((prev) => (prev ? mergeOffering(prev, message.data) : prev));
+        return;
+      }
+      if (message.type === 'atelier') {
+        setSnapshot((prev) => (prev ? { ...prev, liveAtelier: message.data } : prev));
         return;
       }
       if (message.type === 'meta') {
@@ -255,10 +261,16 @@ export default function App() {
 
   const openNote = useCallback((id: number) => setSelectedVisitor({ kind: 'note', id }), []);
   const openOffering = useCallback((id: number) => setSelectedVisitor({ kind: 'offering', id }), []);
+  const openCreation = useCallback((id: number) => setSelectedCreationId(id), []);
 
   const artifact = useMemo(
     () => (selectedArtifactId === null ? null : snapshot?.artifacts.find((item) => item.id === selectedArtifactId) ?? null),
     [selectedArtifactId, snapshot],
+  );
+
+  const selectedCreation = useMemo(
+    () => (selectedCreationId === null ? null : snapshot?.creations.find((item) => item.id === selectedCreationId) ?? null),
+    [selectedCreationId, snapshot],
   );
 
   const phase = useMemo(() => {
@@ -282,6 +294,7 @@ export default function App() {
         follow={follow}
         onSelectNote={openNote}
         onSelectOffering={openOffering}
+        onSelectCreation={openCreation}
       />
       <div className="scene-vignette" aria-hidden="true" />
 
@@ -307,6 +320,14 @@ export default function App() {
                 <span className="dot-sep">·</span>
                 {phase === 'night' ? <MoonIcon width={13} height={13} /> : <SunIcon width={13} height={13} />}
                 {phaseLabel(phase)} {clockLabel}
+                {snapshot.growth && (
+                  <>
+                    <span className="dot-sep">·</span>
+                    <span className="growth-chip">
+                      {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
+                    </span>
+                  </>
+                )}
               </p>
               {!connected && snapshot.status !== 'genesis' && <p className="offline-line">reconnecting to the clearing…</p>}
             </>
@@ -344,6 +365,7 @@ export default function App() {
           onOpenNote={openNote}
           onOpenOffering={openOffering}
           onOpenArtifact={(id) => setSelectedArtifactId(id)}
+          onOpenCreation={openCreation}
         />
       )}
 
@@ -420,6 +442,9 @@ export default function App() {
         />
       )}
       {artifact && <ArtifactModal artifact={artifact} onClose={() => setSelectedArtifactId(null)} />}
+      {selectedCreation && (
+        <CreationModal creation={selectedCreation} onClose={() => setSelectedCreationId(null)} />
+      )}
       {showIntro && snapshot && hasCreature && <IntroOverlay snapshot={snapshot} onDismiss={dismissIntro} />}
       {toast && <Toast message={toast} />}
     </div>

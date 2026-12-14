@@ -9,13 +9,14 @@ interface WorldCanvasProps {
   follow: boolean;
   onSelectNote: (id: number) => void;
   onSelectOffering: (id: number) => void;
+  onSelectCreation: (id: number) => void;
 }
 
-export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffering }: WorldCanvasProps) {
+export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffering, onSelectCreation }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
-  const callbacksRef = useRef({ onSelectNote, onSelectOffering });
-  callbacksRef.current = { onSelectNote, onSelectOffering };
+  const callbacksRef = useRef({ onSelectNote, onSelectOffering, onSelectCreation });
+  callbacksRef.current = { onSelectNote, onSelectOffering, onSelectCreation };
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -27,6 +28,7 @@ export function WorldCanvas({ snapshot, live, follow, onSelectNote, onSelectOffe
       scene = new WorldScene(container, {
         onSelectNote: (id) => callbacksRef.current.onSelectNote(id),
         onSelectOffering: (id) => callbacksRef.current.onSelectOffering(id),
+        onSelectCreation: (id) => callbacksRef.current.onSelectCreation(id),
       });
       sceneRef.current = scene;
       if (live.position) scene.setTargetPosition(live.position);

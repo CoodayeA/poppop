@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { Artifact, Note, Offering, WorldSnapshot } from '../../shared/types';
-import { OFFERING_IDS, OFFERINGS, type OfferingId } from '../../shared/catalog';
+import type { Artifact, Creation, Note, Offering, WorldSnapshot } from '../../shared/types';
+import { OFFERING_IDS, OFFERINGS, PLACES, type OfferingId } from '../../shared/catalog';
 import { postNote, postOffering } from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
 import { CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
@@ -312,6 +312,47 @@ export function VisitorDetailModal({
           </p>
         )}
       </div>
+    </Modal>
+  );
+}
+
+export function CreationModal({ creation, onClose }: { creation: Creation; onClose: () => void }) {
+  const titleId = useId();
+  const placeName = PLACES[creation.anchor.place]?.name ?? creation.anchor.place;
+  return (
+    <Modal onClose={onClose} labelledBy={titleId} wide={creation.kind === 'web'}>
+      <p className="kicker">from the atelier</p>
+      <h2 id={titleId} className="modal-title">
+        {creation.title}
+      </h2>
+      <p className="modal-copy">{creation.description}</p>
+      {creation.kind === 'web' && creation.renderUrl ? (
+        <>
+          <div className="creation-frame-wrap">
+            <iframe
+              title={`${creation.title} — a window made by the creature`}
+              src={creation.renderUrl}
+              sandbox="allow-scripts allow-pointer-lock"
+              referrerPolicy="no-referrer"
+              className="creation-frame"
+            />
+          </div>
+          <p className="creation-frame-hint">
+            Made and maintained by the creature. Runs sandboxed with no access to the world outside its window.
+            {' '}Version {creation.version}.
+          </p>
+        </>
+      ) : (
+        <div className="creation-object-note">
+          <p>
+            A 3D object built by the creature from simple shapes. It stands near {placeName}. Go and find it in
+            the clearing.
+          </p>
+          <p className="detail-date">
+            Version {creation.version} · {formatDateTime(creation.updatedAt)}
+          </p>
+        </div>
+      )}
     </Modal>
   );
 }

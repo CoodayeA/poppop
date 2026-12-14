@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Artifact, Note, Offering, Project } from '../../shared/types';
+import type { Artifact, Creation, Note, ObjectCreationSpec, Offering, Project } from '../../shared/types';
 import { OFFERINGS, PLACES, PROJECT_KINDS, type PlaceId } from '../../shared/catalog';
 import { canvasTexture, flatStandard, mulberry32, pick } from './utils';
 
@@ -619,3 +619,186 @@ export function buildProjectsGroup(projects: Project[], palette: string[]): THRE
 // A few exported helpers for hover/labels in the future.
 export { PROJECT_KINDS };
 export type { Artifact };
+
+
+// ---------------------------------------------------------------------------
+// atelier creations
+
+interface CreationAnimationEntry {
+  mesh: THREE.Mesh;
+  type: 'spin' | 'bob' | 'pulse' | 'none';
+  speed: number;
+  phase: number;
+  basePosition: THREE.Vector3;
+  baseScale: THREE.Vector3;
+}
+
+function unitGeometry(type: string): THREE.BufferGeometry {
+  switch (type) {
+    case 'box':
+      return new THREE.BoxGeometry(1, 1, 1);
+    case 'sphere':
+      return new THREE.SphereGeometry(0.5, 18, 12);
+    case 'cone':
+      return new THREE.ConeGeometry(0.5, 1, 12);
+    case 'cylinder':
+      return new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
+    case 'torus':
+      return new THREE.TorusGeometry(0.5, 0.16, 8, 18);
+    case 'icosa':
+    default:
+      return new THREE.IcosahedronGeometry(0.5, 1);
+  }
+}
+
+function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, animations: CreationAnimationEntry[]): THREE.Group {
+  const group = new THREE.Group();
+  spec.shapes.forEach((shape, index) => {
+    const material = flatStandard(shape.color, {
+      emissive: shape.emissive ? new THREE.Color(shape.emissive) : new THREE.Color('#000000'),
+      emissiveIntensity: shape.emissiveIntensity ?? (shape.emissive ? 0.7 : 0),
+      transparent: (shape.opacity ?? 1) < 1,
+      opacity: shape.opacity ?? 1,
+      roughness: 0.82,
+      metalness: 0.03,
+    });
+    const mesh = new THREE.Mesh(unitGeometry(shape.type), material);
+    mesh.position.set(shape.position[0], shape.position[1], shape.position[2]);
+    const rotation = shape.rotation ?? [0, 0, 0];
+    mesh.rotation.set(rotation[0], rotation[1], rotation[2]);
+    mesh.scale.set(shape.scale[0], shape.scale[1], shape.scale[2]);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    if ((shape.animation && shape.animation !== 'none') || shape.emissive) {
+      animations.push({
+        mesh,
+        type: shape.animation && shape.animation !== 'none' ? shape.animation : 'none',
+        speed: shape.speed ?? 0.8,
+        phase: index * 1.37,
+        basePosition: mesh.position.clone(),
+        baseScale: mesh.scale.clone(),
+      });
+    }
+  });
+  if (spec.light) {
+    const light = new THREE.PointLight(spec.light.color, spec.light.intensity, spec.light.distance ?? 9, 2);
+    light.position.set(spec.light.position[0], spec.light.position[1], spec.light.position[2]);
+    group.add(light);
+  }
+  group.userData = { kind: 'creation', id: creation.id };
+  return group;
+}
+
+function buildWebInstallation(creation: Creation): THREE.Group {
+  const group = new THREE.Group();
+  const wood = flatStandard('#7e5c3d');
+  const woodDark = flatStandard('#5f462f');
+  const accent = flatStandard(creation.accent);
+  const screenMat = new THREE.MeshStandardMaterial({
+    color: '#16221f',
+    emissive: new THREE.Color(creation.accent),
+    emissiveIntensity: 0.35,
+    roughness: 0.4,
+    metalness: 0.25,
+  });
+  const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 1.1), woodDark);
+  base.position.y = 0.12;
+  base.castShadow = true;
+  base.receiveShadow = true;
+  group.add(base);
+  for (const x of [-1.05, 1.05]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.17, 2.35, 0.2), wood);
+    post.position.set(x, 1.25, 0);
+    post.castShadow = true;
+    group.add(post);
+  }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(2.45, 0.14, 0.25), woodDark);
+  beam.position.set(0, 2.48, 0);
+  beam.castShadow = true;
+  group.add(beam);
+  // A little gathered roof, like a shrine to the thing inside.
+  const roofMat = flatStandard(creation.accent, { roughness: 0.7 });
+  for (const side of [-1, 1]) {
+    const roofSide = new THREE.Mesh(new THREE.BoxGeometry(1.36, 0.1, 0.85), roofMat);
+    roofSide.position.set(side * 0.6, 2.72, 0);
+    roofSide.rotation.z = side * -0.38;
+    roofSide.castShadow = true;
+    group.add(roofSide);
+  }
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.66, 0.14), woodDark);
+  frame.position.set(0, 1.42, 0.02);
+  frame.castShadow = true;
+  group.add(frame);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.82, 1.48), screenMat);
+  screen.position.set(0, 1.42, 0.1);
+  group.add(screen);
+  // glowing corner studs
+  for (const x of [-0.91, 0.91]) {
+    for (const y of [0.72, 2.12]) {
+      const stud = new THREE.Mesh(new THREE.IcosahedronGeometry(0.055, 0), accent);
+      stud.position.set(x, y, 0.115);
+      group.add(stud);
+    }
+  }
+  // Title plaque.
+  const plaqueMat = new THREE.MeshStandardMaterial({
+    map: titleTexture(creation.title, [creation.accent, creation.accent, '#2a2338']),
+    roughness: 0.9,
+  });
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.42), plaqueMat);
+  plaque.position.set(0, 0.4, 0.12);
+  group.add(plaque);
+  // A small warm light inside the frame.
+  const glow = new THREE.PointLight(creation.accent, 1.2, 4.5, 2);
+  glow.position.set(0, 1.45, 0.5);
+  group.add(glow);
+  group.userData = { kind: 'creation', id: creation.id };
+  return group;
+}
+
+export function buildCreationsGroup(creations: Creation[]): {
+  group: THREE.Group;
+  animate: (elapsed: number, dt: number) => void;
+} {
+  const group = new THREE.Group();
+  const animations: CreationAnimationEntry[] = [];
+  for (const creation of creations) {
+    const place = PLACES[creation.anchor.place];
+    if (!place) continue;
+    const x = place.feature.x + creation.anchor.offsetX;
+    const z = place.feature.z + creation.anchor.offsetZ;
+    let entry: THREE.Group;
+    if (creation.kind === 'web') {
+      entry = buildWebInstallation(creation);
+      entry.position.set(x, 0, z);
+      entry.rotation.y = faceCenterRotation(x, z);
+    } else {
+      entry = creation.spec ? buildObjectCreation(creation.spec, creation, animations) : new THREE.Group();
+      entry.position.set(x, 0, z);
+    }
+    group.add(entry);
+  }
+  return {
+    group,
+    animate: (elapsed: number, _dt: number) => {
+      for (const anim of animations) {
+        if (anim.type === 'spin') anim.mesh.rotation.y += _dt * anim.speed * 0.8;
+        else if (anim.type === 'bob') anim.mesh.position.y = anim.basePosition.y + Math.sin(elapsed * anim.speed + anim.phase) * 0.15;
+        else if (anim.type === 'pulse') {
+          const factor = 1 + Math.sin(elapsed * anim.speed * 1.6 + anim.phase) * 0.06;
+          anim.mesh.scale.copy(anim.baseScale).multiplyScalar(factor);
+        }
+      }
+      // Subtle emissive shimmer for anything glowing, even if it has no explicit animation.
+      for (const anim of animations) {
+        if (anim.type === 'none') {
+          const material = anim.mesh.material as THREE.MeshStandardMaterial;
+          if (material.emissive && material.emissiveIntensity > 0) {
+            material.emissiveIntensity = 0.55 + Math.sin(elapsed * 1.2 + anim.phase) * 0.2;
+          }
+        }
+      }
+    },
+  };
+}

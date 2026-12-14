@@ -1,8 +1,12 @@
 import type {
   BodyType,
+  CreationAnimation,
+  CreationKind,
   EarType,
+  GrowthStage,
   HornType,
   LegType,
+  ObjectShapeType,
   OfferingId,
   PaintingMotif,
   PaintingStyle,
@@ -10,6 +14,7 @@ import type {
   PlaceId,
   ProjectKind,
   SizeType,
+  SkillId,
   TailType,
   WingType,
 } from './catalog';
@@ -106,6 +111,25 @@ export type ProjectDraft =
     }
   | { action: 'abandon'; project_id: number };
 
+export interface AtelierRequest {
+  action: 'create' | 'revise' | 'remove';
+  kind?: 'web' | 'object';
+  title?: string;
+  idea?: string;
+  creation_id?: number;
+  place?: PlaceId;
+  offset_x?: number;
+  offset_z?: number;
+  accent?: string;
+}
+
+export interface ResearchRequest {
+  question?: string;
+  query?: string;
+  url?: string;
+  source?: string;
+}
+
 export interface WakeResponse {
   mood: string;
   thought: string;
@@ -114,6 +138,8 @@ export interface WakeResponse {
   project?: ProjectDraft | null;
   replies?: ReplyDraft[];
   journal?: { title: string; body: string } | null;
+  atelier?: AtelierRequest | null;
+  research?: ResearchRequest | null;
 }
 
 export interface ReflectionResponse {
@@ -177,6 +203,95 @@ export interface Artifact {
   imageUrl: string;
 }
 
+export interface CreationAnchor {
+  place: PlaceId;
+  offsetX: number;
+  offsetZ: number;
+}
+
+export interface ObjectShapeSpec {
+  type: ObjectShapeType;
+  position: [number, number, number];
+  rotation?: [number, number, number];
+  scale: [number, number, number];
+  color: string;
+  emissive?: string;
+  emissiveIntensity?: number;
+  opacity?: number;
+  animation?: CreationAnimation;
+  speed?: number;
+}
+
+export interface ObjectCreationSpec {
+  shapes: ObjectShapeSpec[];
+  light?: {
+    color: string;
+    intensity: number;
+    distance?: number;
+    position: [number, number, number];
+  };
+}
+
+export interface Creation {
+  id: number;
+  kind: CreationKind;
+  title: string;
+  description: string;
+  accent: string;
+  anchor: CreationAnchor;
+  version: number;
+  /** Present for 3D object creations. */
+  spec: ObjectCreationSpec | null;
+  /** Present for interactive web installations. */
+  renderUrl: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LibraryEntry {
+  id: number;
+  createdAt: string;
+  kind: 'search' | 'page' | 'source';
+  title: string;
+  url: string | null;
+  summary: string;
+  query: string | null;
+  contentExcerpt: string;
+}
+
+export interface LiveAtelierState {
+  sessionId: string;
+  action: 'create' | 'revise' | 'remove';
+  kind: CreationKind;
+  title: string;
+  status: 'queued' | 'thinking' | 'writing' | 'validating' | 'done' | 'error';
+  message: string | null;
+  code: string;
+  creationId: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface SkillInfo {
+  id: SkillId;
+  label: string;
+  xp: number;
+  level: number;
+  nextLevelXp: number;
+}
+
+export interface GrowthInfo {
+  stage: GrowthStage;
+  stageLabel: string;
+  xp: number;
+  stageStartXp: number;
+  nextStageXp: number | null;
+  nextStageLabel: string | null;
+  ageHours: number;
+  createdAt: string;
+  skills: SkillInfo[];
+}
+
 export interface Thought {
   id: number;
   createdAt: string;
@@ -234,6 +349,10 @@ export interface WorldSnapshot {
   projects: Project[];
   artifacts: Artifact[];
   thoughts: Thought[];
+  creations: Creation[];
+  liveAtelier: LiveAtelierState | null;
+  library: LibraryEntry[];
+  growth: GrowthInfo | null;
 }
 
 export type ServerMessage =
@@ -244,6 +363,7 @@ export type ServerMessage =
   | { type: 'presence'; data: { count: number } }
   | { type: 'note'; data: Note }
   | { type: 'offering'; data: Offering }
+  | { type: 'atelier'; data: LiveAtelierState }
   | { type: 'meta'; data: { status: WorldStatus; mood: string | null; weather: Weather } };
 
 export interface NoteInput {

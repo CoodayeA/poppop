@@ -4,13 +4,14 @@ import type { Vec2, Weather, WorldSnapshot } from '../../shared/types';
 import { Sky, computeTimeStyle, type TimeStyle } from './sky';
 import { Environment } from './environment';
 import { Creature } from './creature';
-import { buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
+import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
 import { disposeObject3D } from './utils';
 import { localHourFloat } from '../lib/format';
 
 export interface WorldSceneCallbacks {
   onSelectNote: (id: number) => void;
   onSelectOffering: (id: number) => void;
+  onSelectCreation: (id: number) => void;
 }
 
 interface PointerDown {
@@ -48,6 +49,9 @@ export class WorldScene {
   private offeringsSig = '';
   private projectsGroup: THREE.Group | null = null;
   private projectsSig = '';
+  private creationsGroup: THREE.Group | null = null;
+  private creationsSig = '';
+  private creationAnimate: ((elapsed: number, dt: number) => void) | null = null;
   private clickables: THREE.Object3D[] = [];
   private lastArtifactId: number | null | undefined = undefined;
 
@@ -222,6 +226,33 @@ export class WorldScene {
       this.scene.add(this.projectsGroup);
     }
 
+    // Atelier creations: glowing frames for web pieces, primitive sculptures for 3D objects.
+    const creationsSig = JSON.stringify(
+      snapshot.creations.map((creation) => [
+        creation.id,
+        creation.version,
+        creation.kind,
+        creation.title,
+        creation.accent,
+        creation.anchor,
+        creation.spec,
+      ]),
+    );
+    if (creationsSig !== this.creationsSig) {
+      this.creationsSig = creationsSig;
+      if (this.creationsGroup) {
+        this.scene.remove(this.creationsGroup);
+        disposeObject3D(this.creationsGroup);
+        this.creationsGroup = null;
+        this.creationAnimate = null;
+      }
+      const built = buildCreationsGroup(snapshot.creations);
+      this.creationsGroup = built.group;
+      this.creationAnimate = built.animate;
+      this.scene.add(this.creationsGroup);
+      this.rebuildClickables();
+    }
+
     // The latest painting lives on the easel.
     const latestArtifactId = snapshot.artifacts[0]?.id ?? null;
     if (latestArtifactId !== this.lastArtifactId) {
@@ -282,6 +313,7 @@ export class WorldScene {
     const style = computeTimeStyle(this.hour, this.weather);
     this.sky.update(style, this.hour, this.weather, this.elapsed, dt);
     this.env.update(this.elapsed, style.night, this.weather);
+    this.creationAnimate?.(this.elapsed, dt);
 
     if (this.target && this.creature) {
       const dx = this.target.x - this.current.x;
@@ -330,6 +362,7 @@ export class WorldScene {
     const list: THREE.Object3D[] = [];
     if (this.notesGroup) list.push(this.notesGroup);
     if (this.offeringsGroup) list.push(this.offeringsGroup);
+    if (this.creationsGroup) list.push(this.creationsGroup);
     this.clickables = list;
   }
 
@@ -337,7 +370,7 @@ export class WorldScene {
     let cursor: THREE.Object3D | null = object;
     while (cursor) {
       const data = cursor.userData as { kind?: unknown; id?: unknown };
-      if ((data.kind === 'note' || data.kind === 'offering') && typeof data.id === 'number') {
+      if ((data.kind === 'note' || data.kind === 'offering' || data.kind === 'creation') && typeof data.id === 'number') {
         return { kind: data.kind, id: data.id };
       }
       cursor = cursor.parent;
@@ -358,7 +391,8 @@ export class WorldScene {
       const interactive = this.findInteractive(hit.object);
       if (!interactive) continue;
       if (interactive.kind === 'note') this.callbacks.onSelectNote(interactive.id);
-      else this.callbacks.onSelectOffering(interactive.id);
+      else if (interactive.kind === 'offering') this.callbacks.onSelectOffering(interactive.id);
+      else if (interactive.kind === 'creation') this.callbacks.onSelectCreation(interactive.id);
       return;
     }
   }

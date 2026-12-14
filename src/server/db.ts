@@ -160,6 +160,80 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_usage_ts ON usage(ts);
   `,
+  `
+  ALTER TABLE creature ADD COLUMN skills_json TEXT NOT NULL DEFAULT '{}';
+
+  CREATE TABLE creations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    accent TEXT NOT NULL,
+    anchor_place TEXT NOT NULL,
+    anchor_x REAL NOT NULL DEFAULT 0,
+    anchor_z REAL NOT NULL DEFAULT 0,
+    data TEXT NOT NULL,
+    version INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+  );
+  CREATE INDEX idx_creations_status ON creations(status);
+  CREATE INDEX idx_creations_updated ON creations(updated_at);
+
+  CREATE TABLE creation_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    creation_id INTEGER NOT NULL,
+    version INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL,
+    accent TEXT NOT NULL,
+    anchor_place TEXT NOT NULL,
+    anchor_x REAL NOT NULL DEFAULT 0,
+    anchor_z REAL NOT NULL DEFAULT 0,
+    data TEXT NOT NULL,
+    note TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_creation_versions_creation ON creation_versions(creation_id);
+
+  CREATE TABLE library_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    url TEXT,
+    summary TEXT NOT NULL,
+    content TEXT NOT NULL DEFAULT '',
+    query TEXT,
+    source_path TEXT
+  );
+  CREATE INDEX idx_library_ts ON library_entries(ts);
+
+  CREATE TABLE proposals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    diff TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'proposed',
+    test_status TEXT NOT NULL DEFAULT 'not_run',
+    test_output TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE gaze_frames (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    angle TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    caption TEXT NOT NULL DEFAULT '',
+    seen_at TEXT
+  );
+  CREATE INDEX idx_gaze_ts ON gaze_frames(ts);
+  `,
 ];
 
 export function migrate(db: Db): void {

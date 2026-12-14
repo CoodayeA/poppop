@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import {
   BODY_TYPES,
+  CREATION_ACTIONS,
+  CREATION_KINDS,
+  MAX_CREATION_OFFSET,
   EAR_TYPES,
   HORN_TYPES,
   LEG_TYPES,
@@ -126,6 +129,29 @@ const replySchema = z.object({
   text: z.string().trim().min(1).max(600),
 });
 
+const atelierRequestSchema = z.object({
+  action: z.enum(CREATION_ACTIONS),
+  kind: z.enum(CREATION_KINDS).optional(),
+  title: z.string().trim().min(1).max(80).optional(),
+  idea: z.string().trim().min(1).max(1400).optional(),
+  creation_id: z.coerce.number().int().positive().optional(),
+  place: placeSchema.optional(),
+  offset_x: z.number().min(-MAX_CREATION_OFFSET).max(MAX_CREATION_OFFSET).optional(),
+  offset_z: z.number().min(-MAX_CREATION_OFFSET).max(MAX_CREATION_OFFSET).optional(),
+  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+});
+
+const researchRequestSchema = z
+  .object({
+    question: z.string().trim().min(1).max(400).optional(),
+    query: z.string().trim().min(1).max(200).optional(),
+    url: z.string().trim().min(1).max(2048).optional(),
+    source: z.string().trim().min(1).max(200).optional(),
+  })
+  .refine((value) => Boolean(value.question || value.query || value.url || value.source), {
+    message: 'research needs at least one of question, query, url, or source',
+  });
+
 export const wakeResponseSchema = z.object({
   mood: z.string().trim().min(1).max(40),
   thought: z.string().trim().min(1).max(240),
@@ -137,6 +163,8 @@ export const wakeResponseSchema = z.object({
     .object({ title: z.string().trim().min(1).max(120), body: z.string().trim().min(1).max(1400) })
     .nullable()
     .optional(),
+  atelier: atelierRequestSchema.nullable().optional(),
+  research: researchRequestSchema.nullable().optional(),
 });
 
 export const reflectionResponseSchema = z.object({

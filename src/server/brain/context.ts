@@ -3,6 +3,7 @@ import type { Config } from '../config';
 import type { Db } from '../db';
 import * as repo from '../repo';
 import type { MemoryRow } from '../repo';
+import { getGrowthInfo } from '../growth';
 import { MAX_ACTIVE_PROJECTS, PLACES, type PlaceId } from '../../shared/catalog';
 import type { CreatureRecord, Weather } from '../../shared/types';
 import {
@@ -95,6 +96,9 @@ export function assembleWakeContext(params: {
   const unseenOfferings = repo.unseenOfferings(db, 20);
   const journal = repo.listJournal(db, 3);
   const events = repo.listRecentEvents(db, 24);
+  const creations = repo.listPublicCreations(db, 12);
+  const library = repo.listPublicLibrary(db, 10);
+  const growth = getGrowthInfo(db, now);
 
   const placeDef = state.place ? PLACES[state.place] : null;
   const focus = [
@@ -102,6 +106,8 @@ export function assembleWakeContext(params: {
     ...projects.map((p) => `${p.title} ${p.intention} ${p.kind}`),
     ...unseenNotes.map((n) => `${n.visitorName ?? ''} ${n.body}`),
     ...unseenOfferings.map((o) => `${o.visitorName ?? ''} ${o.item} ${o.body ?? ''}`),
+    ...creations.map((c) => `${c.title} ${c.description}`),
+    ...library.map((entry) => `${entry.title} ${entry.summary}`),
   ].join(' ');
 
   const memories = selectMemories(repo.listMemories(db), focus, now.getTime(), 10);
@@ -130,6 +136,9 @@ export function assembleWakeContext(params: {
     maxActiveProjects: MAX_ACTIVE_PROJECTS,
     maxPlanSeconds: config.maxPlanMinutes * 60,
     maxSleepSeconds: config.maxSleepSeconds,
+    creations,
+    library,
+    growth,
   };
 
   return {

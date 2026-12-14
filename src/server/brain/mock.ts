@@ -5,7 +5,7 @@ import {
   PROJECT_KINDS,
   type ProjectKind,
 } from '../../shared/catalog';
-import type { BrainResult, Brain, BrainPrompts, ReflectionInput, WakeInput } from './types';
+import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, ReflectionInput, WakeInput } from './types';
 import type { Identity, RawAct, WakeResponse } from '../../shared/types';
 import { FALLBACK_IDENTITY } from './fallback';
 
@@ -157,6 +157,27 @@ export class MockBrain implements Brain {
     if (offering) memories.push({ text: `Someone left me ${offering.item}.`, importance: 0.6 });
     if (memories.length === 0) memories.push({ text: `Spent a little time at the ${destination}.`, importance: 0.3 });
 
+    let atelier: WakeResponse['atelier'] = null;
+    if (
+      n % 6 === 4 &&
+      !input.creations.some((creation) => creation.title === 'A little observatory') &&
+      input.creations.length < 3
+    ) {
+      atelier = {
+        action: 'create',
+        kind: 'object',
+        title: 'A little observatory',
+        idea: 'A small brass dome on a crooked stand, with a warm eye that looks at the stars.',
+        place: 'garden',
+        offset_x: 2.5,
+        offset_z: 0.8,
+        accent: '#e7b85c',
+      };
+    }
+    const research: WakeResponse['research'] = input.library.length === 0 && n % 5 === 3
+      ? { question: 'Why do fireflies glow?', query: 'why do fireflies glow bioluminescence' }
+      : null;
+
     return {
       data: {
         mood,
@@ -166,9 +187,67 @@ export class MockBrain implements Brain {
         project: projectDraft ?? null,
         replies: replies.slice(0, 3),
         journal,
+        atelier,
+        research,
       },
       usage: { inputTokens: 0, outputTokens: 0 },
     };
+  }
+
+  async streamBuild(input: AtelierBuildInput, onDelta: (delta: string) => void): Promise<BrainResult<string>> {
+    let content: string;
+    if (input.kind === 'object') {
+      if (input.existing) {
+        content = input.existing.data;
+      } else {
+        const spec = {
+          shapes: [
+            { type: 'cylinder', position: [0, 0.7, 0], scale: [0.8, 1.4, 0.8], color: '#6d6f68' },
+            { type: 'sphere', position: [0, 1.7, 0], scale: [2.2, 1.5, 2.2], color: input.accent, emissive: input.accent, emissiveIntensity: 0.35 },
+            { type: 'torus', position: [0, 2.3, 0], scale: [1.0, 0.3, 1.0], color: '#e7d6b1', animation: 'spin', speed: 0.5 },
+            { type: 'sphere', position: [0, 1.55, 0.8], scale: [0.5, 0.5, 0.5], color: '#2b2a26' },
+          ],
+        };
+        content = JSON.stringify(spec);
+      }
+    } else {
+      const safeTitle = input.title.replace(/[<>&"]/g, '');
+      content =
+        '<!doctype html>\n' +
+        '<html lang="en">\n' +
+        '<head>\n' +
+        '<meta charset="utf-8">\n' +
+        `<title>${safeTitle}</title>\n` +
+        '<style>\n' +
+        'html,body{margin:0;height:100%;background:#f8f2e6;color:#26231c;font-family:Georgia,\"Times New Roman\",serif;overflow:hidden;touch-action:none}\n' +
+        '#wrap{position:relative;width:100%;height:100%;display:grid;place-items:center;background:radial-gradient(circle at 50% 25%,#fdf7ea 0%,#efe2c8 65%,#d8c39d 100%)}\n' +
+        'canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:pointer}\n' +
+        '.label{position:absolute;left:50%;bottom:20px;transform:translateX(-50%);font-style:italic;font-size:14px;color:#6d5f4b;pointer-events:none;text-align:center;max-width:80%}\n' +
+        '</style>\n' +
+        '</head>\n' +
+        '<body>\n' +
+        `<div id="wrap"><canvas id="scene" aria-label="${safeTitle}"></canvas><div class="label">click the clearing to wake the fireflies</div></div>\n` +
+        '<script>\n' +
+        'const c=document.getElementById("scene");const x=c.getContext("2d");let w,h,flies=[],t=0,wake=0.4;\n' +
+        'function size(){w=c.width=innerWidth*2;h=c.height=innerHeight*2;c.style.width=innerWidth+"px";c.style.height=innerHeight+"px";}\n' +
+        'addEventListener("resize",size);size();\n' +
+        'for(let i=0;i<28;i++)flies.push({x:Math.random(),y:Math.random(),p:Math.random()*6.28,s:.2+Math.random()*.6});\n' +
+        'addEventListener("pointerdown",()=>{wake=1;setTimeout(()=>wake=.4,1200)});\n' +
+        'function draw(){t+=.016;x.fillStyle="#f8f2e6";x.fillRect(0,0,w,h);\n' +
+        ' const g=x.createRadialGradient(w*.5,h*.32,10,w*.5,h*.32,h*.7);g.addColorStop(0,"rgba(255,226,158,.5)");g.addColorStop(1,"rgba(255,226,158,0)");x.fillStyle=g;x.fillRect(0,0,w,h);\n' +
+        ' x.fillStyle="#273a2c";x.beginPath();x.ellipse(w*.5,h*.78,w*.32,h*.09,0,0,6.3);x.fill();\n' +
+        ' for(const f of flies){const px=(f.x+Math.sin(t*f.s+f.p)*.04)*w;const py=(f.y+Math.cos(t*f.s*.8+f.p)*.05)*h;const r=(3+Math.sin(t*3+f.p)*2)*wake;const gg=x.createRadialGradient(px,py,0,px,py,r*5);gg.addColorStop(0,"rgba(255,222,128,.95)");gg.addColorStop(.3,"rgba(255,209,105,.55)");gg.addColorStop(1,"rgba(255,209,105,0)");x.fillStyle=gg;x.beginPath();x.arc(px,py,r*5,0,6.3);x.fill();}\n' +
+        ' x.font=Math.min(w,h)*0.05+"px Georgia";x.fillStyle="rgba(38,35,28,.75)";x.textAlign="center";x.fillText("' + (safeTitle || 'a small window') + '",w*.5,h*.5);\n' +
+        ' requestAnimationFrame(draw);}draw();\n' +
+        '</script>\n' +
+        '</body>\n' +
+        '</html>';
+    }
+    for (let i = 0; i < content.length; i += 400) {
+      onDelta(content.slice(i, i + 400));
+      await Promise.resolve();
+    }
+    return { data: content, usage: { inputTokens: 0, outputTokens: 0 } };
   }
 
   async reflect(input: ReflectionInput, _prompts: BrainPrompts): Promise<BrainResult<import('../../shared/types').ReflectionResponse>> {

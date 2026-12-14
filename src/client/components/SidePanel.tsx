@@ -1,10 +1,10 @@
 import { useEffect, useRef } from 'react';
 import type { WorldSnapshot } from '../../shared/types';
-import { OFFERINGS, PROJECT_KINDS } from '../../shared/catalog';
-import { capitalize, formatDateTime, formatRelative } from '../lib/format';
+import { OFFERINGS, PLACES, PROJECT_KINDS } from '../../shared/catalog';
+import { capitalize, formatAge, formatDateTime, formatRelative } from '../lib/format';
 import { CloseIcon } from './Icons';
 
-export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'visitors';
+export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'visitors';
 
 interface SidePanelProps {
   snapshot: WorldSnapshot;
@@ -15,6 +15,7 @@ interface SidePanelProps {
   onOpenNote: (id: number) => void;
   onOpenOffering: (id: number) => void;
   onOpenArtifact: (id: number) => void;
+  onOpenCreation: (id: number) => void;
 }
 
 const TABS: { id: PanelTab; label: string }[] = [
@@ -22,11 +23,47 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: 'journal', label: 'Journal' },
   { id: 'projects', label: 'Projects' },
   { id: 'artifacts', label: 'Artifacts' },
+  { id: 'atelier', label: 'Atelier' },
   { id: 'visitors', label: 'Visitors' },
 ];
 
 function Empty({ children }: { children: string }) {
   return <p className="empty-note">{children}</p>;
+}
+
+function GrowthMini({ snapshot }: { snapshot: WorldSnapshot }) {
+  const growth = snapshot.growth;
+  if (!growth) return null;
+  const hasNext = growth.nextStageXp !== null;
+  const span = hasNext ? Math.max(1, (growth.nextStageXp ?? 0) - growth.stageStartXp) : 1;
+  const pct = hasNext
+    ? Math.min(100, Math.max(0, ((growth.xp - growth.stageStartXp) / span) * 100))
+    : 100;
+  return (
+    <section className="panel-section growth-section">
+      <div className="growth-head">
+        <h2 className="eyebrow">Growing up</h2>
+        <span className="stage-pill">{growth.stageLabel}</span>
+      </div>
+      <div className="progress-track" aria-hidden="true">
+        <i style={{ width: `${pct}%` }} />
+      </div>
+      <p className="growth-meta">
+        {formatAge(growth.createdAt)} · {growth.xp} xp
+        {growth.nextStageLabel
+          ? ` · ${Math.max(0, (growth.nextStageXp ?? 0) - growth.xp)} to ${growth.nextStageLabel}`
+          : ' · fully grown'}
+      </p>
+      <ul className="skill-grid">
+        {growth.skills.map((skill) => (
+          <li key={skill.id}>
+            <span>{skill.label}</span>
+            <span className="skill-level">Lv {skill.level}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
@@ -52,6 +89,8 @@ function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
           <span className="mood-pill">{capitalize(snapshot.mood)}</span>
         </div>
       )}
+
+      <GrowthMini snapshot={snapshot} />
 
       {stream.length > 0 && (
         <section className="panel-section">
@@ -335,6 +374,125 @@ function VisitorsTab({
   );
 }
 
+function CodeStream({ code, status }: { code: string; status: string }) {
+  const ref = useRef<HTMLPreElement>(null);
+  useEffect(() => {
+    if (status === 'writing' || status === 'thinking') {
+      const el = ref.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+  }, [code, status]);
+  if (!code) {
+    return (
+      <div className="studio-code-empty">
+        <span className="studio-caret">▍</span> waiting for the first line…
+      </div>
+    );
+  }
+  return (
+    <pre ref={ref} className="studio-code" aria-label="Live code from the atelier">
+      <code>{code}</code>
+    </pre>
+  );
+}
+
+function AtelierTab({
+  snapshot,
+  onOpenCreation,
+}: {
+  snapshot: WorldSnapshot;
+  onOpenCreation: (id: number) => void;
+}) {
+  const session = snapshot.liveAtelier;
+  const statusLabel: Record<string, string> = {
+    queued: 'queued',
+    thinking: 'thinking',
+    writing: 'writing',
+    validating: 'checking',
+    done: 'finished',
+    error: 'something went wrong',
+  };
+  const kindLabel = (kind: string) => (kind === 'web' ? 'web window' : '3D object');
+  return (
+    <div className="tab-content">
+      {session && (
+        <section className="panel-section first">
+          <div className="studio-head">
+            <h2 className="eyebrow">In the studio</h2>
+            <span className={`studio-status ${session.status}`}>{statusLabel[session.status] ?? session.status}</span>
+          </div>
+          <div className="studio-card">
+            <div className="studio-title-row">
+              <h3>{session.title}</h3>
+              <span className="creation-kind">{kindLabel(session.kind)}</span>
+            </div>
+            {session.message && <p className="studio-message">{session.message}</p>}
+            <CodeStream code={session.code} status={session.status} />
+          </div>
+        </section>
+      )}
+
+      <section className="panel-section first">
+        <h2 className="eyebrow">Things it has made</h2>
+        {snapshot.creations.length === 0 ? (
+          <Empty>Nothing yet. When Wick has an idea, the atelier will make it real.</Empty>
+        ) : (
+          <div className="creation-list">
+            {snapshot.creations.map((creation) => (
+              <button
+                type="button"
+                key={creation.id}
+                className="creation-card"
+                onClick={() => onOpenCreation(creation.id)}
+                aria-label={`Open creation: ${creation.title}`}
+              >
+                <span className="creation-top">
+                  <span className="creation-kind">{kindLabel(creation.kind)}</span>
+                  <span className="creation-meta">
+                    v{creation.version} · {PLACES[creation.anchor.place]?.name ?? creation.anchor.place}
+                  </span>
+                </span>
+                <span className="creation-title">{creation.title}</span>
+                <span className="creation-description">{creation.description}</span>
+                <span className="creation-open">{creation.kind === 'web' ? 'Open the window' : 'Visit it in the world'}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      <section className="panel-section">
+        <h2 className="eyebrow">Readings &amp; notes</h2>
+        {snapshot.library.length === 0 ? (
+          <Empty>Its library is empty for now. Ask it something later.</Empty>
+        ) : (
+          <ul className="library-list">
+            {snapshot.library.map((entry) => (
+              <li key={entry.id} className="library-item">
+                <div className="library-meta">
+                  <span className="library-kind">{entry.kind}</span>
+                  <span>{formatRelative(entry.createdAt)}</span>
+                </div>
+                <h3>
+                  {entry.url ? (
+                    <a href={entry.url} target="_blank" rel="noreferrer noopener">
+                      {entry.title}
+                    </a>
+                  ) : (
+                    entry.title
+                  )}
+                </h3>
+                <p>{entry.summary}</p>
+                {entry.query && <span className="library-query">searched: {entry.query}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export function SidePanel({
   snapshot,
   activeTab,
@@ -344,6 +502,7 @@ export function SidePanel({
   onOpenNote,
   onOpenOffering,
   onOpenArtifact,
+  onOpenCreation,
 }: SidePanelProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -380,6 +539,7 @@ export function SidePanel({
         {activeTab === 'journal' && <JournalTab snapshot={snapshot} />}
         {activeTab === 'projects' && <ProjectsTab snapshot={snapshot} />}
         {activeTab === 'artifacts' && <ArtifactsTab snapshot={snapshot} onOpenArtifact={onOpenArtifact} />}
+        {activeTab === 'atelier' && <AtelierTab snapshot={snapshot} onOpenCreation={onOpenCreation} />}
         {activeTab === 'visitors' && (
           <VisitorsTab snapshot={snapshot} onOpenNote={onOpenNote} onOpenOffering={onOpenOffering} />
         )}

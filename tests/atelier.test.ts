@@ -1,0 +1,211 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { openMemoryDb } from '../src/server/db';
+import * as repo from '../src/server/repo';
+import { validateCreation, validateObjectCreation, validateWebCreation } from '../src/server/atelier';
+import { getGrowthInfo, normalizeSkills, awardSkills, stageForXp } from '../src/server/growth';
+import type { Brain, BrainPrompts, ReflectionInput, WakeInput } from '../src/server/brain/types';
+import type { Identity, ReflectionResponse, WakeResponse } from '../src/shared/types';
+import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
+import { makeRuntime } from './helpers';
+
+const html = '<!doctype html><html lang="en"><body><h1>Hello</h1><script>document.title="hi"</script></body></html>';
+
+const objectSpec = {
+  shapes: [
+    { type: 'box', position: [0, 0.5, 0], scale: [1, 1, 1], color: '#ffcc00' },
+    { type: 'sphere', position: [0, 1.4, 0], scale: [0.8, 0.8, 0.8], color: '#223344', animation: 'bob', speed: 1 },
+  ],
+  light: { color: '#ffaa55', intensity: 2, distance: 6, position: [0, 2, 0] },
+};
+
+describe('atelier validation', () => {
+  it('extracts a clean HTML document from fences and chatter', () => {
+    const result = validateWebCreation(`Here you go:\n\`\`\`html\n${html}\n\`\`\`\n`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.data.startsWith('<!doctype html>')).toBe(true);
+    expect(result.data.endsWith('</html>')).toBe(true);
+  });
+
+  it('rejects documents that are not complete HTML', () => {
+    expect(validateWebCreation('not html at all').ok).toBe(false);
+    expect(validateWebCreation('<!doctype html><html><body>cut off').ok).toBe(false);
+    expect(validateCreation('web', '<div>hello</div>').ok).toBe(false);
+  });
+
+  it('validates and normalises object JSON', () => {
+    const result = validateObjectCreation(JSON.stringify(objectSpec));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(JSON.parse(result.data)).toMatchObject({ shapes: expect.any(Array) });
+  });
+
+  it('rejects invalid object specs', () => {
+    expect(validateObjectCreation('{"shapes": []}').ok).toBe(false);
+    expect(validateObjectCreation('{bad json').ok).toBe(false);
+    expect(validateObjectCreation(JSON.stringify({ shapes: [{ type: 'box', position: [0, 0, 0], scale: [1, 1, 1], color: 'red' }] })).ok).toBe(false);
+    expect(validateObjectCreation(JSON.stringify({ shapes: [{ type: 'pyramid', position: [0, 0, 0], scale: [1, 1, 1], color: '#ffffff' }] })).ok).toBe(false);
+  });
+});
+
+describe('creations repository', () => {
+  it('creates, versions, revises, lists and soft-deletes creations', () => {
+    const db = openMemoryDb();
+    const first = repo.createCreationRecord(db, {
+      kind: 'web',
+      title: 'A window',
+      description: 'A little thing to look at.',
+      accent: '#c98a3c',
+      anchor: { place: 'garden', offsetX: 1, offsetZ: 2 },
+      data: html,
+      note: 'first idea',
+    });
+    expect(first.version).toBe(1);
+    expect(repo.listPublicCreations(db)).toHaveLength(1);
+    expect(repo.toPublicCreation(first).renderUrl).toBe('/api/creations/1/render');
+
+    const revised = repo.updateCreationRecord(db, first.id, {
+      title: 'A better window',
+      description: 'Still a little thing.',
+      accent: '#c98a3c',
+      anchor: { place: 'garden', offsetX: 1, offsetZ: 2 },
+      data: html.replace('Hello', 'Hello again'),
+      note: 'second pass',
+    });
+    expect(revised?.version).toBe(2);
+    expect(repo.listCreationVersions(db, first.id)).toHaveLength(2);
+
+    const object = repo.createCreationRecord(db, {
+      kind: 'object',
+      title: 'A beacon',
+      description: 'It glows.',
+      accent: '#f1c46b',
+      anchor: { place: 'pond', offsetX: 0, offsetZ: 0 },
+      data: JSON.stringify(objectSpec),
+    });
+    expect(repo.toPublicCreation(object).spec?.shapes).toHaveLength(2);
+
+    repo.deleteCreationRecord(db, first.id);
+    expect(repo.listPublicCreations(db)).toHaveLength(1);
+    expect(repo.getCreationRecord(db, first.id)?.status).toBe('deleted');
+    db.close();
+  });
+
+  it('stores and reads library entries', () => {
+    const db = openMemoryDb();
+    const entry = repo.addLibraryEntry(db, {
+      kind: 'search',
+      title: 'Fireflies',
+      url: 'https://example.com/fireflies',
+      summary: 'They glow because of luciferin.',
+      content: 'Longer page content about bioluminescence.',
+      query: 'why do fireflies glow',
+    });
+    expect(entry.title).toBe('Fireflies');
+    const entries = repo.listPublicLibrary(db);
+    expect(entries).toHaveLength(1);
+    expect(entries[0].contentExcerpt).toContain('Longer page content');
+    db.close();
+  });
+});
+
+describe('growth', () => {
+  it('moves through life stages as experience accumulates', () => {
+    expect(stageForXp(0).stage).toBe('hatchling');
+    expect(stageForXp(30).stage).toBe('young');
+    expect(stageForXp(120).stage).toBe('grown');
+    expect(stageForXp(400).stage).toBe('elder');
+    expect(stageForXp(1000).nextLabel).toBeNull();
+  });
+
+  it('awards skills and reports the transition into a new stage', () => {
+    const db = openMemoryDb();
+    const creature = repo.saveCreature(db, FALLBACK_IDENTITY);
+    const events: { kind: string; summary: string }[] = [];
+    const first = awardSkills(db, creature, { noticing: 10, expression: 10, making: 10 }, new Date().toISOString(), events);
+    expect(first.stage).toBe('young');
+    expect(events.some((event) => event.kind === 'growth')).toBe(true);
+    const info = getGrowthInfo(db)!;
+    expect(info.xp).toBe(30);
+    expect(info.skills.find((skill) => skill.id === 'noticing')?.xp).toBe(10);
+    expect(normalizeSkills({ noticing: 5 }).making).toBe(0);
+    expect(info.stageLabel).toBe('Young');
+    db.close();
+  });
+});
+
+class AtelierBrain implements Brain {
+  readonly mode = 'mock' as const;
+  readonly model = 'atelier-test';
+  calls = 0;
+  async genesis(): Promise<{ data: Identity; usage: { inputTokens: number; outputTokens: number } }> {
+    return { data: { ...FALLBACK_IDENTITY }, usage: { inputTokens: 0, outputTokens: 0 } };
+  }
+  async wake(_input: WakeInput, _prompts: BrainPrompts): Promise<{ data: WakeResponse; usage: { inputTokens: number; outputTokens: number } }> {
+    this.calls += 1;
+    return {
+      data: {
+        mood: 'inspired',
+        thought: 'I have an idea for the garden.',
+        plan: [{ type: 'idle', duration: 10 }],
+        atelier: {
+          action: 'create',
+          kind: 'web',
+          title: 'A tiny firefly window',
+          idea: 'A small glowing window that answers a touch with light.',
+          place: 'garden',
+          offset_x: 1.5,
+          offset_z: 0.5,
+          accent: '#f1c46b',
+        },
+        research: { question: 'Why do fireflies glow?', query: 'why do fireflies glow bioluminescence' },
+      },
+      usage: { inputTokens: 1, outputTokens: 1 },
+    };
+  }
+  async reflect(_input: ReflectionInput, _prompts: BrainPrompts): Promise<{ data: ReflectionResponse; usage: { inputTokens: number; outputTokens: number } }> {
+    return { data: { beliefs: [], self_story: 'still becoming' }, usage: { inputTokens: 0, outputTokens: 0 } };
+  }
+  async streamBuild(input: { title: string }, onDelta: (delta: string) => void): Promise<{ data: string; usage: { inputTokens: number; outputTokens: number } }> {
+    const content = html.replace('Hello', input.title);
+    for (let i = 0; i < content.length; i += 40) {
+      onDelta(content.slice(i, i + 40));
+      await Promise.resolve();
+    }
+    return { data: content, usage: { inputTokens: 5, outputTokens: 5 } };
+  }
+}
+
+const flush = async (ms = 0) => {
+  await vi.advanceTimersByTimeAsync(ms);
+  for (let i = 0; i < 20; i += 1) await Promise.resolve();
+};
+
+describe('runtime atelier integration', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('builds a creation and stores research after a wake', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const brain = new AtelierBrain();
+    const { runtime, db } = makeRuntime({ worldTz: 'UTC' }, brain);
+    try {
+      runtime.start();
+      await flush(20);
+      await flush(50);
+      const snapshot = runtime.getSnapshot();
+      expect(snapshot.liveAtelier?.status).toBe('done');
+      expect(snapshot.creations).toHaveLength(1);
+      expect(snapshot.creations[0].title).toBe('A tiny firefly window');
+      expect(snapshot.creations[0].renderUrl).toBe('/api/creations/1/render');
+      expect(snapshot.library.length).toBeGreaterThan(0);
+      expect(snapshot.growth?.xp).toBeGreaterThan(0);
+      const events = repo.listRecentEvents(db, 50).map((event) => event.kind);
+      expect(events).toContain('atelier');
+      expect(events).toContain('research');
+    } finally {
+      runtime.stop();
+      db.close();
+    }
+  });
+});

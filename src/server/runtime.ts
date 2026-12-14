@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { DateTime } from 'luxon';
 import type { Config } from './config';
 import type { Db } from './db';
@@ -16,25 +16,36 @@ import { FALLBACK_IDENTITY, fallbackWakeResponse } from './brain/fallback';
 import { normalizePalette } from './brain/schema';
 import { renderPainting } from './painting';
 import { HttpError } from './errors';
+import { awardSkills, getGrowthInfo, normalizeSkills } from './growth';
+import { runResearch } from './research';
+import { validateCreation, placeDisplayName } from './atelier';
 import {
+  MAX_ACTIVE_CREATIONS,
+  MAX_CREATION_OFFSET,
   MAX_NOTE_LENGTH,
   MAX_OFFERING_MESSAGE,
   MAX_VISITOR_NAME,
   OFFERINGS,
   PLACES,
+  type CreationKind,
   type OfferingId,
   type PlaceId,
+  type SkillId,
 } from '../shared/catalog';
 import type {
+  AtelierRequest,
   BrainUsage,
   CreatureRecord,
   Identity,
   JournalEntry,
+  LibraryEntry,
+  LiveAtelierState,
   Note,
   NoteInput,
   Offering,
   OfferingInput,
   RawAct,
+  ResearchRequest,
   ResolvedAct,
   Thought,
   WakeResponse,
@@ -64,6 +75,45 @@ interface CommitResult {
   planId: number;
   resolved: ResolvedAct[];
   mood: string;
+}
+
+
+function addAward(awards: Partial<Record<SkillId, number>>, skill: SkillId, amount: number): void {
+  awards[skill] = (awards[skill] ?? 0) + amount;
+}
+
+function computeSkillAwards(response: WakeResponse, acts: ResolvedAct[]): Partial<Record<SkillId, number>> {
+  const awards: Partial<Record<SkillId, number>> = {};
+  addAward(awards, 'noticing', 1);
+  for (const act of acts) {
+    switch (act.type) {
+      case 'idle':
+      case 'think':
+        addAward(awards, 'noticing', 1);
+        break;
+      case 'eat':
+      case 'play':
+        addAward(awards, 'nature', 1);
+        break;
+      case 'tend':
+        addAward(awards, 'nature', 2);
+        break;
+      case 'paint':
+        addAward(awards, 'expression', 4);
+        break;
+      case 'write':
+        addAward(awards, 'expression', 3);
+        break;
+      case 'build':
+        addAward(awards, 'making', 4);
+        break;
+      default:
+        break;
+    }
+  }
+  if (response.journal) addAward(awards, 'expression', 2);
+  if (response.project?.action === 'start') addAward(awards, 'making', 2);
+  return awards;
 }
 
 function truncate(text: string, max: number): string {
@@ -109,6 +159,17 @@ export function initialSelfStory(identity: Identity): string {
     .join(' ');
 }
 
+
+function clampOffset(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.min(MAX_CREATION_OFFSET, Math.max(-MAX_CREATION_OFFSET, value));
+}
+
+function safeAccent(value: string | undefined, fallback: string): string {
+  if (value && /^#[0-9a-fA-F]{6}$/.test(value)) return value.toLowerCase();
+  return /^#[0-9a-fA-F]{6}$/.test(fallback) ? fallback.toLowerCase() : '#c98a3c';
+}
+
 function hashIp(ip: string): string {
   return createHash('sha256').update(`poppop:${ip}`).digest('hex').slice(0, 32);
 }
@@ -127,6 +188,9 @@ export class Runtime {
   private failureCount = 0;
   private lastWakeStartedAt = 0;
   private lastReflectAttemptAt = 0;
+  private liveAtelier: LiveAtelierState | null = null;
+  private atelierQueue: AtelierRequest[] = [];
+  private atelierRunning = false;
 
   private tickTimer: NodeJS.Timeout | null = null;
   private weatherTimer: NodeJS.Timeout | null = null;
@@ -270,6 +334,10 @@ export class Runtime {
       projects: repo.listProjects(this.db, 100),
       artifacts: repo.listArtifacts(this.db, 100),
       thoughts: repo.listThoughts(this.db, 60),
+      creations: [],
+      liveAtelier: this.liveAtelier,
+      library: repo.listPublicLibrary(this.db, 24),
+      growth: null,
     };
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
@@ -282,6 +350,8 @@ export class Runtime {
       position: this.sim.getPosition(),
       place: this.sim.getPlace(),
       act: this.sim.getCurrentAct(),
+      creations: repo.listPublicCreations(this.db, 60),
+      growth: getGrowthInfo(this.db, now),
     };
   }
 
@@ -541,6 +611,8 @@ export class Runtime {
       this.sim.activatePlan(committed.planId, committed.resolved, finishedAt);
       this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
       this.broadcastMeta();
+      if (result.data.atelier) this.enqueueAtelier(result.data.atelier);
+      if (result.data.research) this.enqueueResearch(result.data.research);
     } catch (error) {
       this.failureCount += 1;
       this.warn(`wake failed (${trigger}):`, errorMessage(error));
@@ -732,6 +804,9 @@ export class Runtime {
         projects,
       });
 
+      const skillAwards = computeSkillAwards(response, resolvedPlan.acts);
+      awardSkills(this.db, creature, skillAwards, ts, events);
+
       const plan = repo.createPlan(this.db, {
         trigger: input.trigger,
         model: input.model,
@@ -770,6 +845,325 @@ export class Runtime {
 
       return { planId: plan.id, resolved: resolvedPlan.acts, mood: response.mood };
     });
+  }
+
+
+  // -------------------------------------------------------------------------
+  // atelier (creation studio) & research
+
+  private broadcastAtelier(): void {
+    if (this.liveAtelier) {
+      this.hub.broadcast({ type: 'atelier', data: { ...this.liveAtelier } });
+    }
+  }
+
+  private enqueueAtelier(request: AtelierRequest): void {
+    this.atelierQueue.push(request);
+    void this.pumpAtelier();
+  }
+
+  private async pumpAtelier(): Promise<void> {
+    if (this.atelierRunning) return;
+    this.atelierRunning = true;
+    try {
+      while (this.atelierQueue.length > 0) {
+        const request = this.atelierQueue.shift();
+        if (!request) continue;
+        try {
+          await this.processAtelier(request);
+        } catch (error) {
+          this.warn('atelier request failed:', errorMessage(error));
+        }
+      }
+    } finally {
+      this.atelierRunning = false;
+    }
+  }
+
+  private async processAtelier(request: AtelierRequest): Promise<void> {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return;
+    const session: LiveAtelierState = {
+      sessionId: randomUUID(),
+      action: request.action,
+      kind: request.kind === 'object' ? 'object' : 'web',
+      title: request.title?.trim() || 'Untitled creation',
+      status: 'thinking',
+      message: 'The atelier is considering the idea…',
+      code: '',
+      creationId: request.creation_id ?? null,
+      startedAt: new Date().toISOString(),
+      finishedAt: null,
+    };
+    const publish = () => {
+      this.liveAtelier = session;
+      this.broadcastAtelier();
+    };
+    const fail = (message: string) => {
+      session.status = 'error';
+      session.message = message;
+      session.finishedAt = new Date().toISOString();
+      publish();
+      this.log('atelier:', message);
+    };
+
+    if (request.action === 'remove') {
+      const id = Number(request.creation_id);
+      const existing = Number.isInteger(id) ? repo.getCreationRecord(this.db, id) : null;
+      if (!existing || existing.status !== 'active') {
+        fail('There is no such creation to take down.');
+        return;
+      }
+      session.kind = existing.kind;
+      session.title = existing.title;
+      session.creationId = existing.id;
+      const ts = new Date().toISOString();
+      transactional(this.db, () => {
+        repo.deleteCreationRecord(this.db, existing.id, ts);
+        repo.addEvent(this.db, {
+          kind: 'atelier',
+          summary: `Took down "${existing.title}".`,
+          data: { creationId: existing.id, action: 'remove' },
+          source: 'atelier',
+          ts,
+        });
+      });
+      session.status = 'done';
+      session.message = 'Taken down and kept in the version history.';
+      session.finishedAt = new Date().toISOString();
+      publish();
+      this.broadcastSnapshot();
+      return;
+    }
+
+    let existing: repo.CreationRecord | null = null;
+    let kind: CreationKind;
+    let title: string;
+    let idea: string;
+    let accent: string;
+    let place: PlaceId;
+    let offsetX: number;
+    let offsetZ: number;
+
+    if (request.action === 'revise') {
+      const id = Number(request.creation_id);
+      existing = Number.isInteger(id) ? repo.getCreationRecord(this.db, id) : null;
+      if (!existing || existing.status !== 'active') {
+        fail('That creation could not be found for revision.');
+        return;
+      }
+      kind = existing.kind;
+      title = request.title?.trim() || existing.title;
+      idea = request.idea?.trim() || `Refine and improve "${existing.title}" while keeping its spirit.`;
+      accent = safeAccent(request.accent, existing.accent);
+      place = request.place ?? existing.anchor.place;
+      offsetX = clampOffset(request.offset_x ?? existing.anchor.offsetX);
+      offsetZ = clampOffset(request.offset_z ?? existing.anchor.offsetZ);
+    } else if (request.action === 'create') {
+      if (request.kind !== 'web' && request.kind !== 'object') {
+        fail('The atelier needs to know whether this is a web window or a 3D object.');
+        return;
+      }
+      if (!request.place || !request.title?.trim() || !request.idea?.trim()) {
+        fail('A new creation needs a title, an idea, and a place in the clearing.');
+        return;
+      }
+      const activeCount = repo.listCreationRecords(this.db, { limit: 200 }).length;
+      if (activeCount >= MAX_ACTIVE_CREATIONS) {
+        fail('The atelier is full. Take something down before making more.');
+        return;
+      }
+      kind = request.kind;
+      title = request.title.trim();
+      idea = request.idea.trim();
+      accent = safeAccent(request.accent, creature.palette[1] ?? '#c98a3c');
+      place = request.place;
+      offsetX = clampOffset(request.offset_x ?? 0);
+      offsetZ = clampOffset(request.offset_z ?? 0);
+    } else {
+      fail('Unknown atelier action.');
+      return;
+    }
+
+    session.kind = kind;
+    session.title = title;
+    session.creationId = existing?.id ?? null;
+    publish();
+
+    if (!this.brain.streamBuild) {
+      fail('This brain has no atelier yet.');
+      return;
+    }
+    if (this.brain.mode === 'live' && !this.budget.check(new Date()).allowed) {
+      fail('The atelier has no budget left for this hour.');
+      return;
+    }
+
+    session.status = 'writing';
+    session.message = 'The atelier is writing…';
+    publish();
+
+    let lastBroadcast = Date.now();
+    let result: { data: string; usage: BrainUsage };
+    try {
+      result = await this.brain.streamBuild(
+        {
+          creatureName: creature.name,
+          species: creature.species,
+          palette: creature.palette,
+          action: request.action,
+          kind,
+          title,
+          idea,
+          accent,
+          placeName: placeDisplayName(place),
+          existing: existing
+            ? {
+                title: existing.title,
+                description: existing.description,
+                data: existing.data,
+                version: existing.version,
+              }
+            : null,
+        },
+        (delta) => {
+          session.code += delta;
+          const now = Date.now();
+          if (now - lastBroadcast >= 150) {
+            lastBroadcast = now;
+            publish();
+          }
+        },
+      );
+    } catch (error) {
+      fail(`The atelier could not finish: ${truncate(errorMessage(error), 160)}`);
+      return;
+    }
+
+    if (this.brain.mode === 'live') this.recordUsage('atelier', result.usage, new Date());
+    session.code = result.data;
+    session.status = 'validating';
+    session.message = 'Checking the work…';
+    publish();
+
+    const checked = validateCreation(kind, result.data);
+    if (!checked.ok) {
+      fail(checked.error);
+      return;
+    }
+
+    const ts = new Date().toISOString();
+    let saved: repo.CreationRecord | null = null;
+    try {
+      saved = transactional(this.db, () => {
+        const description = existing ? existing.description : idea;
+        const record = existing
+          ? repo.updateCreationRecord(this.db, existing.id, {
+              title,
+              description,
+              accent,
+              anchor: { place, offsetX, offsetZ },
+              data: checked.data,
+              note: idea,
+              ts,
+            })
+          : repo.createCreationRecord(this.db, {
+              kind,
+              title,
+              description,
+              accent,
+              anchor: { place, offsetX, offsetZ },
+              data: checked.data,
+              note: idea,
+              ts,
+            });
+        if (!record) return null;
+        const events: { kind: string; summary: string; data?: unknown }[] = [
+          {
+            kind: 'atelier',
+            summary: existing
+              ? `Reworked "${title}" (version ${record.version}).`
+              : `Made "${title}" near ${placeDisplayName(place)}.`,
+            data: { creationId: record.id, kind, action: request.action },
+          },
+        ];
+        awardSkills(
+          this.db,
+          creature,
+          kind === 'web' ? { coding: existing ? 4 : 7 } : { making: existing ? 4 : 7 },
+          ts,
+          events,
+        );
+        for (const event of events) {
+          repo.addEvent(this.db, { ...event, source: 'atelier', ts });
+        }
+        return record;
+      });
+    } catch (error) {
+      fail(`The atelier could not hang it up: ${truncate(errorMessage(error), 160)}`);
+      return;
+    }
+    if (!saved) {
+      fail('The atelier could not save that creation.');
+      return;
+    }
+
+    session.status = 'done';
+    session.message = existing ? 'Reworked and hung back in the clearing.' : 'Made and hung in the clearing.';
+    session.code = checked.data;
+    session.creationId = saved.id;
+    session.finishedAt = new Date().toISOString();
+    publish();
+    this.broadcastSnapshot();
+  }
+
+  private enqueueResearch(request: ResearchRequest): void {
+    void this.processResearch(request);
+  }
+
+  private async processResearch(request: ResearchRequest): Promise<void> {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return;
+    try {
+      const entries = await runResearch(this.config, request);
+      if (entries.length === 0) return;
+      const ts = new Date().toISOString();
+      transactional(this.db, () => {
+        const events: { kind: string; summary: string; data?: unknown }[] = [];
+        for (const entry of entries) {
+          const saved = repo.addLibraryEntry(this.db, {
+            kind: entry.kind,
+            title: entry.title,
+            url: entry.url,
+            summary: entry.summary,
+            content: entry.content,
+            query: entry.query,
+            sourcePath: entry.sourcePath,
+            ts,
+          });
+          events.push({
+            kind: 'research',
+            summary: `Read ${entry.kind === 'search' ? 'search results' : entry.kind === 'page' ? 'a page' : 'a file'} about "${truncate(entry.title, 80)}".`,
+            data: { libraryId: saved.id, kind: entry.kind },
+          });
+        }
+        awardSkills(this.db, creature, { learning: Math.min(6, entries.length * 2) }, ts, events);
+        for (const event of events) {
+          repo.addEvent(this.db, { ...event, source: 'tools', ts });
+        }
+      });
+      this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
+    } catch (error) {
+      const message = errorMessage(error);
+      this.warn('research failed:', message);
+      repo.addEvent(this.db, {
+        kind: 'research',
+        summary: `An attempt to read failed: ${truncate(message, 200)}`,
+        source: 'tools',
+        ts: new Date().toISOString(),
+      });
+      this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
+    }
   }
 
   // -------------------------------------------------------------------------

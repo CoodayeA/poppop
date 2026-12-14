@@ -1,5 +1,6 @@
 import type { BrainUsage, CreatureRecord, Weather } from '../../shared/types';
-import type { Belief, JournalEntry, Note, Offering, Project } from '../../shared/types';
+import type { Belief, Creation, GrowthInfo, JournalEntry, LibraryEntry, Note, Offering, Project } from '../../shared/types';
+import type { CreationKind } from '../../shared/catalog';
 import type { MemoryRow, EventRow } from '../repo';
 
 export interface BrainPrompts {
@@ -30,6 +31,9 @@ export interface WakeInput {
   maxActiveProjects: number;
   maxPlanSeconds: number;
   maxSleepSeconds: number;
+  creations: Creation[];
+  library: LibraryEntry[];
+  growth: GrowthInfo | null;
 }
 
 export interface ReflectionInput {
@@ -50,10 +54,25 @@ export interface BrainResult<T> {
   raw?: string;
 }
 
+export interface AtelierBuildInput {
+  creatureName: string;
+  species: string;
+  palette: string[];
+  action: 'create' | 'revise';
+  kind: CreationKind;
+  title: string;
+  idea: string;
+  accent: string;
+  placeName: string;
+  existing: { title: string; description: string; data: string; version: number } | null;
+}
+
 export interface Brain {
   readonly mode: 'live' | 'mock';
   readonly model: string;
   genesis(): Promise<BrainResult<import('../../shared/types').Identity>>;
   wake(input: WakeInput, prompts: BrainPrompts): Promise<BrainResult<import('../../shared/types').WakeResponse>>;
   reflect(input: ReflectionInput, prompts: BrainPrompts): Promise<BrainResult<import('../../shared/types').ReflectionResponse>>;
+  /** Build or revise an atelier creation, streaming raw content chunks when possible. */
+  streamBuild?(input: AtelierBuildInput, onDelta: (delta: string) => void): Promise<BrainResult<string>>;
 }

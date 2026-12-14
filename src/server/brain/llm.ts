@@ -111,4 +111,125 @@ export class LlmClient {
     }
     throw new LlmError('DeepSeek request failed after retries', { retryable: true });
   }
+
+  /**
+   * Streaming completion for the Atelier builder. Only assistant content deltas are forwarded;
+   * chain-of-thought/reasoning deltas are intentionally ignored.
+   */
+  async streamChat(
+    messages: ChatMessage[],
+    opts: { maxTokens: number; jsonMode?: boolean; thinking?: boolean },
+    onDelta: (delta: string) => void,
+  ): Promise<ChatResult> {
+    const { config } = this;
+    const url = `${config.deepseekBaseUrl}/chat/completions`;
+    const body: Record<string, unknown> = {
+      model: config.deepseekModel,
+      messages,
+      max_tokens: opts.maxTokens,
+      stream: true,
+      stream_options: { include_usage: true },
+      thinking: { type: opts.thinking ? 'enabled' : 'disabled' },
+    };
+    if (opts.thinking) body.reasoning_effort = config.thinkingEffort;
+    if (opts.jsonMode) body.response_format = { type: 'json_object' };
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 180_000);
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${config.deepseekApiKey}`,
+        },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        const text = await response.text().catch(() => '');
+        let detail = text.slice(0, 500);
+        try {
+          const parsed = JSON.parse(text) as { error?: { message?: string } };
+          if (parsed.error?.message) detail = parsed.error.message;
+        } catch {
+          // keep raw detail
+        }
+        throw new LlmError(`DeepSeek stream failed with ${response.status}: ${detail}`, {
+          status: response.status,
+          retryable: RETRYABLE_STATUS.has(response.status),
+        });
+      }
+      if (!response.body) throw new LlmError('DeepSeek returned no stream body');
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let content = '';
+      let finishReason: string | null = null;
+      const usage: BrainUsage = { inputTokens: 0, outputTokens: 0 };
+
+      const consumeLine = (line: string): boolean => {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith(':') || !trimmed.startsWith('data:')) return false;
+        const data = trimmed.slice(5).trim();
+        if (data === '[DONE]') return true;
+        try {
+          const event = JSON.parse(data) as {
+            choices?: { delta?: { content?: string | null }; finish_reason?: string | null }[];
+            usage?: { prompt_tokens?: number; completion_tokens?: number } | null;
+            error?: { message?: string };
+          };
+          if (event.error?.message) throw new LlmError(`DeepSeek stream error: ${event.error.message}`);
+          if (event.usage) {
+            usage.inputTokens = Math.max(0, event.usage.prompt_tokens ?? usage.inputTokens);
+            usage.outputTokens = Math.max(0, event.usage.completion_tokens ?? usage.outputTokens);
+          }
+          const choice = event.choices?.[0];
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          const delta = choice?.delta?.content;
+          if (typeof delta === 'string' && delta.length > 0) {
+            content += delta;
+            onDelta(delta);
+          }
+        } catch (error) {
+          if (error instanceof LlmError) throw error;
+          // Ignore malformed keep-alive/comment frames from the stream.
+        }
+        return false;
+      };
+
+      let done = false;
+      while (!done) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        let newline = buffer.indexOf('\n');
+        while (newline >= 0) {
+          const line = buffer.slice(0, newline);
+          buffer = buffer.slice(newline + 1);
+          newline = buffer.indexOf('\n');
+          if (consumeLine(line)) {
+            done = true;
+            break;
+          }
+        }
+      }
+      if (!done && buffer.trim()) consumeLine(buffer);
+      if (!content.trim()) throw new LlmError('DeepSeek stream returned empty content');
+
+      return { content, finishReason, usage };
+    } catch (error) {
+      if (error instanceof LlmError) throw error;
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new LlmError('DeepSeek stream timed out', { retryable: true });
+      }
+      throw new LlmError(`DeepSeek stream failed: ${error instanceof Error ? error.message : String(error)}`, {
+        retryable: true,
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
 }

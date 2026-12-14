@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/server/server';
 import { makeRuntime } from './helpers';
+import * as repo from '../src/server/repo';
 
 afterEach(() => {
   // no globals to restore; each test closes its own app/runtime
@@ -59,6 +60,33 @@ describe('HTTP API', () => {
       const world = await app.inject({ method: 'GET', url: '/api/world' });
       expect(world.json().notes).toHaveLength(2);
       expect(world.json().offerings).toHaveLength(1);
+    } finally {
+      await app.close();
+      runtime.stop();
+      db.close();
+    }
+  });
+
+  it('renders a sandboxed web creation with a restrictive CSP', async () => {
+    const { runtime, db } = makeRuntime();
+    const app = await buildApp(runtime);
+    try {
+      const creation = repo.createCreationRecord(db, {
+        kind: 'web',
+        title: 'A window',
+        description: 'A little window.',
+        accent: '#f1c46b',
+        anchor: { place: 'garden', offsetX: 1, offsetZ: 1 },
+        data: '<!doctype html><html><body><h1>Hello</h1></body></html>',
+      });
+      const response = await app.inject({ method: 'GET', url: `/api/creations/${creation.id}/render` });
+      expect(response.statusCode).toBe(200);
+      expect(response.headers['content-type']).toContain('text/html');
+      expect(response.headers['content-security-policy']).toContain("default-src 'none'");
+      expect(response.headers['content-security-policy']).toContain('sandbox');
+      expect(response.body).toContain('<h1>Hello</h1>');
+      const list = await app.inject({ method: 'GET', url: '/api/creations' });
+      expect(list.json()).toHaveLength(1);
     } finally {
       await app.close();
       runtime.stop();

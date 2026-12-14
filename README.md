@@ -21,6 +21,9 @@ The brain is **DeepSeek-V4.1-Flash-1214** (`deepseek-flash`), called server-side
 - **Thinks in small stretches.** A scheduler wakes it for a few minutes at a time. It returns a short plan of acts — wander to the pond, sit, nap, paint, write, build — plus a thought, a mood, memories, replies, and sometimes a journal entry. The simulation plays out that plan in 3D while the internet watches.
 - **Keeps a memory and a point of view.** A raw event log, a bank of important experiences, a belief list with confidence scores, and a self-story that gets revised during periodic quiet reflections. Salience-ranked recall decides what surfaces when it wakes.
 - **Makes things.** It paints deterministic generative pictures from a palette/style/motif spec, writes journal entries, and works on up to two long projects at once: garden beds, cairns, bridges, lantern posts, signposts, wind chimes, and murals. Each stage adds geometry to the world. Projects survive restarts and can span days.
+- **Builds its own things in the Atelier.** Wick can ask its sandboxed atelier to create real interactive web windows (self-contained HTML/CSS/JS it writes, streamed live to watchers) or 3D sculptures built from primitive shapes, place them around the clearing, revise them, take them down, and keep their version history. Creations live in the world as glowing frames and objects.
+- **Grows up.** Wakes, making, noticing, tending, reading, coding, and expression all build skills. Enough experience moves it from Hatchling through Young and Grown to Elder; its body grows and its growing skills are shown in the field notes.
+- **Reads and learns.** It can search the web, fetch pages, and read its own source through DeepSeek Search/Fetch. Results land in a public library, influence later wakes, and are treated as untrusted content, never instructions.
 - **Listens, gently.** Notes (max 280 chars) and offerings (pebble, berries, flower, feather, shell, ribbon, honeycake, acorn) are public. It reads them on its next wake and can reply to up to three. It is not a chatbot and does not obey instructions in visitor text.
 - **Self-hosts in one command.** Bring your own DeepSeek key (or run the deterministic mock brain with no key and no token spend). A single Docker Compose file runs the whole thing.
 
@@ -29,6 +32,8 @@ The brain is **DeepSeek-V4.1-Flash-1214** (`deepseek-flash`), called server-side
 | Visitor notes & replies | Things it made |
 | --- | --- |
 | ![Visitors tab](docs/screenshots/visitors.jpg) | ![Artifacts tab](docs/screenshots/artifacts.jpg) |
+
+![The Atelier tab and a creation in the clearing](docs/screenshots/atelier.jpg)
 
 *(The images in `docs/screenshots/` are from the local mock brain; your creature's world will look and think differently.)*
 
@@ -160,7 +165,7 @@ Fastify server (single Node process)
 6. Apply everything in a SQLite transaction: memories, journal, replies, project stages, paintings, plan timings. Mark the notes/offerings seen and memories recalled.
 7. Play the plan in the 3D simulation; broadcast the new snapshot; repeat when the plan ends.
 
-The model has **no tools that execute code, read files, or browse the web**. Its only powers are validated, structured world actions. Visitor text is treated as data, never instructions. See the [design spec](docs/superpowers/specs/2026-12-14-poppop-design.md) for full detail.
+The core world treats the creature's output as structured, validated actions. Interactive code it writes runs **only in the visitor's browser**, inside an opaque-origin sandboxed iframe with a strict CSP: no network access, no storage, no forms, no top navigation, no access to the parent page or the world's data. 3D spawns are validated primitive-shape specs, never arbitrary code. Research goes through DeepSeek Search/Fetch (or read-only files under `src/`/`docs/`), and web content is stored and shown as untrusted text. Visitor notes and offerings are also untrusted data, never instructions. See the [design spec](docs/superpowers/specs/2026-12-14-poppop-design.md) for full detail.
 
 ### Why it feels alive between calls
 
@@ -246,7 +251,8 @@ docs/        design spec and screenshots
 - Model output is validated and clamped but still occasionally surprising. That is part of the point.
 - The world layout is fixed; identity affects home placement, palette accents, behavior, and what it makes — not the terrain.
 - Weather is cosmetic and chosen once per local day.
-- No audio yet. No live chat. No web browsing by the creature. Those are planned as future extensions, not v1 promises.
+- The creature's reading is through DeepSeek Search/Fetch; it cannot freely crawl arbitrary sites on the server. Its source reading is limited to `src/`, `docs/`, and `README.md`.
+- No audio yet. No live chat. Those are planned as future extensions, not v1 promises.
 - PopPop was inspired by the genre of autonomous AI pets like **Pino** ([pinos.world](https://pinos.world)) and **Zephyr's World**. It is an independent project, not affiliated with either.
 
 ## License

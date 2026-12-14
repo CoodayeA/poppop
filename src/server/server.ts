@@ -81,6 +81,40 @@ export async function buildApp(runtime: Runtime) {
 
   app.get('/api/projects', async () => repo.listProjects(runtime.db, 100));
 
+  app.get('/api/creations', async () => repo.listPublicCreations(runtime.db, 100));
+
+  app.get<{ Params: { id: string } }>('/api/creations/:id', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+    }
+    const record = repo.getCreationRecord(runtime.db, id);
+    if (!record || record.status !== 'active') {
+      return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+    }
+    return repo.toPublicCreation(record);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/creations/:id/render', async (request, reply) => {
+    const id = Number(request.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return reply.code(404).type('text/plain').send('No such creation.');
+    }
+    const record = repo.getCreationRecord(runtime.db, id);
+    if (!record || record.status !== 'active' || record.kind !== 'web') {
+      return reply.code(404).type('text/plain').send('No such creation.');
+    }
+    reply.header('content-type', 'text/html; charset=utf-8');
+    reply.header('cache-control', 'no-store');
+    // The document is untrusted, AI-authored code. It runs in an opaque-origin iframe with
+    // scripts allowed but all network access, forms, storage and top navigation denied.
+    reply.header(
+      'content-security-policy',
+      "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
+    );
+    return record.data;
+  });
+
   app.get('/api/notes', async (request) => {
     const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 300);
     return repo.listNotes(runtime.db, parsed.success ? parsed.data : 300);

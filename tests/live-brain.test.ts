@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { LiveBrain } from '../src/server/brain/live';
 import { testConfig } from './helpers';
 import { validIdentity, validWake } from './helpers';
+import type { AtelierBuildInput } from '../src/server/brain/types';
 
 interface Captured {
   url: string;
@@ -108,5 +109,88 @@ describe('live brain', () => {
     const body = api.requests[0].body;
     expect(body.max_tokens).toBe(8192);
     expect((body.messages as { content: string }[])[0].content).toBe('json system');
+  });
+});
+
+
+async function startFakeStreamApi(content: string) {
+  const requests: Captured[] = [];
+  const server = createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += chunk;
+    });
+    req.on('end', () => {
+      const body = JSON.parse(raw || '{}') as Record<string, unknown>;
+      requests.push({ url: req.url ?? '', auth: req.headers.authorization, body });
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      for (let i = 0; i < content.length; i += 5) {
+        res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: content.slice(i, i + 5) }, finish_reason: null }] })}\n\n`);
+      }
+      res.write(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: 'stop' }], usage: { prompt_tokens: 77, completion_tokens: 33 } })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
+  return { requests, baseUrl: `http://127.0.0.1:${port}`, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+describe('live brain streaming builder', () => {
+  it('streams content deltas and parses usage', async () => {
+    const content = '<!doctype html><html><body>Hi</body></html>';
+    const api = await startFakeStreamApi(content);
+    servers.push(api);
+    const config = testConfig({
+      brainMode: 'live',
+      deepseekApiKey: 'test-key',
+      deepseekBaseUrl: api.baseUrl,
+    });
+    const brain = new LiveBrain(config);
+    const input: AtelierBuildInput = {
+      creatureName: 'Mallow',
+      species: 'meadow pip',
+      palette: ['#b7c98b', '#f1c46b', '#3f4a3a'],
+      action: 'create',
+      kind: 'web',
+      title: 'A little window',
+      idea: 'A small interactive thing.',
+      accent: '#f1c46b',
+      placeName: 'The Workshop',
+      existing: null,
+    };
+    const deltas: string[] = [];
+    const result = await brain.streamBuild!(input, (delta) => deltas.push(delta));
+    expect(deltas.join('')).toBe(content);
+    expect(result.data).toBe(content);
+    expect(result.usage).toEqual({ inputTokens: 77, outputTokens: 33 });
+    expect(api.requests[0].body.stream).toBe(true);
+    expect(api.requests[0].body.thinking).toEqual({ type: 'disabled' });
+    expect(api.requests[0].body.stream_options).toEqual({ include_usage: true });
+    expect(api.requests[0].body.response_format).toBeUndefined();
+  });
+
+  it('uses JSON mode for object builders', async () => {
+    const spec = JSON.stringify({ shapes: [{ type: 'box', position: [0, 0.5, 0], scale: [1, 1, 1], color: '#ffffff' }] });
+    const api = await startFakeStreamApi(spec);
+    servers.push(api);
+    const config = testConfig({ brainMode: 'live', deepseekApiKey: 'test-key', deepseekBaseUrl: api.baseUrl });
+    const brain = new LiveBrain(config);
+    const input: AtelierBuildInput = {
+      creatureName: 'Mallow',
+      species: 'meadow pip',
+      palette: ['#b7c98b', '#f1c46b', '#3f4a3a'],
+      action: 'create',
+      kind: 'object',
+      title: 'A box',
+      idea: 'A small box.',
+      accent: '#f1c46b',
+      placeName: 'The Garden Patch',
+      existing: null,
+    };
+    const result = await brain.streamBuild!(input, () => undefined);
+    expect(result.data).toBe(spec);
+    expect(api.requests[0].body.response_format).toEqual({ type: 'json_object' });
   });
 });

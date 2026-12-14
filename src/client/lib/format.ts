@@ -95,3 +95,13 @@ export function formatDateTime(iso: string): string {
 export function capitalize(text: string): string {
   return text ? text.charAt(0).toUpperCase() + text.slice(1) : text;
 }
+
+export function formatAge(createdAt: string, now = new Date()): string {
+  const created = Date.parse(createdAt);
+  if (!Number.isFinite(created)) return '';
+  const minutes = Math.max(0, Math.floor((now.getTime() - created) / 60_000));
+  if (minutes < 60) return `${Math.max(1, minutes)}m old`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) return `${hours}h old`;
+  return `${Math.floor(hours / 24)}d old`;
+}

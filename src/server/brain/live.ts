@@ -1,6 +1,6 @@
 import type { ZodType } from 'zod';
 import type { Config } from '../config';
-import type { BrainResult, Brain, BrainPrompts, ReflectionInput, WakeInput } from './types';
+import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, ReflectionInput, WakeInput } from './types';
 import type { BrainUsage } from '../../shared/types';
 import { LlmClient, type ChatMessage } from './llm';
 import {
@@ -11,6 +11,7 @@ import {
   wakeResponseSchema,
 } from './schema';
 import { buildGenesisPrompts } from './prompts';
+import { buildCreationPrompts } from '../atelier';
 import { BrainValidationError, errorMessage } from './errors';
 
 export class LiveBrain implements Brain {
@@ -40,6 +41,34 @@ export class LiveBrain implements Brain {
     prompts: BrainPrompts,
   ): Promise<BrainResult<import('../../shared/types').ReflectionResponse>> {
     return this.requestWithRepair(prompts, reflectionResponseSchema, 4096);
+  }
+
+  async streamBuild(
+    input: AtelierBuildInput,
+    onDelta: (delta: string) => void,
+  ): Promise<BrainResult<string>> {
+    const prompts = buildCreationPrompts(input);
+    const messages: ChatMessage[] = [
+      { role: 'system', content: prompts.system },
+      { role: 'user', content: prompts.user },
+    ];
+    const result = await this.llm.streamChat(
+      messages,
+      {
+        maxTokens: input.kind === 'web' ? 8192 : 4096,
+        jsonMode: input.kind === 'object',
+        thinking: false,
+      },
+      onDelta,
+    );
+    const usage =
+      result.usage.inputTokens + result.usage.outputTokens > 0
+        ? result.usage
+        : {
+            inputTokens: Math.ceil((prompts.system.length + prompts.user.length) / 4),
+            outputTokens: Math.ceil(result.content.length / 4),
+          };
+    return { data: result.content, usage, raw: result.content };
   }
 
   private async requestWithRepair<T>(

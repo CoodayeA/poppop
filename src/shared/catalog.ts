@@ -262,3 +262,45 @@ export const MAX_OFFERING_MESSAGE = 140;
 export const MAX_VISITOR_NAME = 24;
 export const MAX_OFFERING_ITEMS_DISPLAYED = 24;
 export const MAX_NOTES_DISPLAYED = 16;
+
+// ---------------------------------------------------------------------------
+// Atelier, growth, and learning
+
+export const CREATION_KINDS = ['web', 'object'] as const;
+export type CreationKind = (typeof CREATION_KINDS)[number];
+
+export const CREATION_ACTIONS = ['create', 'revise', 'remove'] as const;
+export type CreationAction = (typeof CREATION_ACTIONS)[number];
+
+export const OBJECT_SHAPES = ['box', 'sphere', 'cone', 'cylinder', 'torus', 'icosa'] as const;
+export type ObjectShapeType = (typeof OBJECT_SHAPES)[number];
+
+export const CREATION_ANIMATIONS = ['none', 'spin', 'bob', 'pulse'] as const;
+export type CreationAnimation = (typeof CREATION_ANIMATIONS)[number];
+
+export const MAX_OBJECT_SHAPES = 36;
+export const MAX_WEB_CREATION_BYTES = 48_000;
+export const MAX_CREATION_OFFSET = 4.5;
+export const MAX_ACTIVE_CREATIONS = 40;
+export const MAX_LIBRARY_ENTRIES = 80;
+
+export const SKILL_IDS = ['making', 'coding', 'noticing', 'learning', 'nature', 'expression'] as const;
+export type SkillId = (typeof SKILL_IDS)[number];
+
+export const SKILL_LABELS: Record<SkillId, string> = {
+  making: 'Making',
+  coding: 'Coding',
+  noticing: 'Noticing',
+  learning: 'Learning',
+  nature: 'Nature',
+  expression: 'Expression',
+};
+
+export const GROWTH_STAGES = [
+  { id: 'hatchling', label: 'Hatchling', minXp: 0 },
+  { id: 'young', label: 'Young', minXp: 30 },
+  { id: 'grown', label: 'Grown', minXp: 120 },
+  { id: 'elder', label: 'Elder', minXp: 400 },
+] as const;
+
+export type GrowthStage = (typeof GROWTH_STAGES)[number]['id'];
