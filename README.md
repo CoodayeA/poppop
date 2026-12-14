@@ -24,6 +24,7 @@ The brain is **DeepSeek-V4.1-Flash-1214** (`deepseek-flash`), called server-side
 - **Builds its own things in the Atelier.** Wick can ask its sandboxed atelier to create real interactive web windows (self-contained HTML/CSS/JS it writes, streamed live to watchers) or 3D sculptures built from primitive shapes, place them around the clearing, revise them, take them down, and keep their version history. Creations live in the world as glowing frames and objects.
 - **Grows up.** Wakes, making, noticing, tending, reading, coding, and expression all build skills. Enough experience moves it from Hatchling through Young and Grown to Elder; its body grows and its growing skills are shown in the field notes.
 - **Reads and learns.** It can search the web, fetch pages, and read its own source through DeepSeek Search/Fetch. Results land in a public library, influence later wakes, and are treated as untrusted content, never instructions.
+- **Proposes changes to its own app.** When Wick wants a capability it does not have, it can submit a `core_proposal` idea. A separate architect hand drafts a complete replacement for one `src/` file. An isolated **sandbox** service (no network, no secrets, throwaway copy of the source) typechecks it and runs the full test suite. The proposal is stored with its diff and test output; it is **never applied automatically**. Cody reviews every proposal and only deploys approved changes.
 - **Looks around.** A headless Chromium in its own container opens the public world every few minutes and takes two screenshots — a wide view across the clearing and a close view around where the creature is. Those images are attached to its next waking as vision input, and the latest are shown live in the **Eyes** tab.
 - **Listens, gently.** Notes (max 280 chars) and offerings (pebble, berries, flower, feather, shell, ribbon, honeycake, acorn) are public. It reads them on its next wake and can reply to up to three. It is not a chatbot and does not obey instructions in visitor text.
 - **Self-hosts in one command.** Bring your own DeepSeek key (or run the deterministic mock brain with no key and no token spend). A single Docker Compose file runs the whole thing.
@@ -136,6 +137,8 @@ Copy `.env.example` to `.env`. Values in bold are the important ones.
 | `PUBLIC_URL` | — | Informational; the public address of your instance. |
 | `EYES_ENABLED` | `true` | Headless screenshots for vision. The Docker image ships Chromium; for bare-metal dev run `pnpm exec playwright install chromium`. Set `false` to disable. |
 | `GAZE_MIN_INTERVAL_SECONDS` | `240` | How often the headless browser looks at the clearing. |
+| `PROPOSAL_TESTS_ENABLED` | `false` | Let the separate sandbox service test core proposals. Both bundled Docker Compose files set this to `1` and provide the sandbox. |
+| `SANDBOX_DIR` | `./data/sandbox` | Shared job/result folder for proposal tests; Compose sets `/sandbox` to a shared volume. |
 
 When a budget cap is reached, the creature goes to sleep ("resting") and the site keeps working; calls resume automatically at the next hourly/day window. In `mock` mode no budget is consumed.
 
@@ -199,6 +202,7 @@ The core world treats the creature's output as structured, validated actions. In
 - Visitor text is escaped on render, length-limited, stripped of control characters, and passed to the model in a clearly labelled untrusted block with instructions not to follow commands inside it.
 - Raw IPs are never stored; per-IP rate limiting uses a one-way hash in memory. Rate limits: 2 interactions per 60 seconds and 5 per 10 minutes per IP, per interaction type.
 - The API key lives only in server environment variables. `.env` is gitignored.
+- **Core proposals** are never applied by the running app. They are drafted into the database, tested by the `sandbox` service (separate container, `network_mode: none`, no secrets, throwaway copy of `src/` + `tests/`), and left in the Atelier panel with their diff and output for human review. Deployment happens only through the owner's normal git compose flow after approval.
 - There is no automated moderation pipeline in v1. The owner can remove individual messages directly from SQLite or reset the world by deleting `data/`.
 
 This is a friends-and-family toy, not a hardened multi-tenant service. Treat it accordingly.

@@ -1,4 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { createTwoFilesPatch } from 'diff';
 import { DateTime } from 'luxon';
 import type { Config } from './config';
 import type { Db } from './db';
@@ -20,6 +23,7 @@ import { awardSkills, getGrowthInfo, normalizeSkills } from './growth';
 import { runResearch } from './research';
 import { validateCreation, placeDisplayName } from './atelier';
 import { GazeService } from './gaze';
+import { collectSourceFiles, normalizeProposalPath } from './proposal';
 import {
   MAX_ACTIVE_CREATIONS,
   MAX_CREATION_OFFSET,
@@ -36,6 +40,7 @@ import {
 import type {
   AtelierRequest,
   BrainUsage,
+  CoreProposalRequest,
   CreatureRecord,
   Identity,
   JournalEntry,
@@ -193,6 +198,9 @@ export class Runtime {
   private liveAtelier: LiveAtelierState | null = null;
   private atelierQueue: AtelierRequest[] = [];
   private atelierRunning = false;
+  private proposalQueue: CoreProposalRequest[] = [];
+  private proposalRunning = false;
+  private proposalPollTimer: NodeJS.Timeout | null = null;
 
   private tickTimer: NodeJS.Timeout | null = null;
   private weatherTimer: NodeJS.Timeout | null = null;
@@ -255,6 +263,11 @@ export class Runtime {
       );
     }
 
+    if (this.config.proposalTestsEnabled) {
+      this.proposalPollTimer = setInterval(() => this.pollProposalResults(), 5_000);
+      this.pollProposalResults();
+    }
+
     const creature = repo.getCreature(this.db);
     if (!creature) {
       this.status = 'genesis';
@@ -288,6 +301,7 @@ export class Runtime {
       this.genesisRetryTimer,
       this.gazeTimer,
       this.gazeBootTimer,
+      this.proposalPollTimer,
     ]) {
       if (timer) clearTimeout(timer);
     }
@@ -298,6 +312,7 @@ export class Runtime {
     this.genesisRetryTimer = null;
     this.gazeTimer = null;
     this.gazeBootTimer = null;
+    this.proposalPollTimer = null;
     void this.gazeService?.close();
   }
 
@@ -365,6 +380,7 @@ export class Runtime {
       library: repo.listPublicLibrary(this.db, 24),
       growth: null,
       gaze: repo.listPublicGazeFrames(this.db, 8),
+      proposals: repo.listPublicProposals(this.db, 8),
     };
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
@@ -640,6 +656,7 @@ export class Runtime {
       this.broadcastMeta();
       if (result.data.atelier) this.enqueueAtelier(result.data.atelier);
       if (result.data.research) this.enqueueResearch(result.data.research);
+      if (result.data.core_proposal) this.enqueueProposal(result.data.core_proposal);
     } catch (error) {
       this.failureCount += 1;
       this.warn(`wake failed (${trigger}):`, errorMessage(error));
@@ -900,6 +917,155 @@ export class Runtime {
       this.warn('eyes failed:', errorMessage(error));
     } finally {
       this.gazeBusy = false;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // core proposals (drafted in a separate sandbox; never applied automatically)
+
+  private updateProposalError(id: number, message: string): void {
+    repo.updateProposalRecord(this.db, id, {
+      status: 'error',
+      testStatus: 'not_run',
+      testOutput: truncate(message, 4000),
+    });
+    this.broadcastSnapshot();
+  }
+
+  private enqueueProposal(request: CoreProposalRequest): void {
+    this.proposalQueue.push(request);
+    void this.pumpProposals();
+  }
+
+  private async pumpProposals(): Promise<void> {
+    if (this.proposalRunning) return;
+    this.proposalRunning = true;
+    try {
+      while (this.proposalQueue.length > 0) {
+        const request = this.proposalQueue.shift();
+        if (request) await this.processProposal(request);
+      }
+    } finally {
+      this.proposalRunning = false;
+    }
+  }
+
+  private async processProposal(request: CoreProposalRequest): Promise<void> {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return;
+    if (!this.brain.proposeCore) return;
+    const source = collectSourceFiles();
+    const created = repo.createProposalRecord(this.db, {
+      title: request.title,
+      summary: request.idea,
+      idea: request.idea,
+      filePath: request.file ?? '',
+    });
+    this.broadcastSnapshot();
+    if (this.brain.mode === 'live' && !this.budget.check(new Date()).allowed) {
+      this.updateProposalError(created.id, 'The proposal could not be drafted because the model budget is exhausted.');
+      return;
+    }
+    let draft;
+    try {
+      draft = await this.brain.proposeCore({
+        creatureName: creature.name,
+        species: creature.species,
+        request,
+        source,
+      });
+    } catch (error) {
+      this.updateProposalError(created.id, `The proposal hand could not finish: ${errorMessage(error)}`);
+      return;
+    }
+    if (this.brain.mode === 'live') this.recordUsage('proposal', draft.usage, new Date());
+    const filePath = normalizeProposalPath(draft.data.file);
+    const base = source.find((file) => file.path === filePath);
+    if (!filePath || !base) {
+      this.updateProposalError(created.id, `The proposed file "${draft.data.file}" is not an existing file under src/.`);
+      return;
+    }
+    if (!draft.data.content.trim() || draft.data.content === base.content) {
+      this.updateProposalError(created.id, 'The proposal hand returned no actual change to the file.');
+      return;
+    }
+    if (draft.data.content.length > 160_000) {
+      this.updateProposalError(created.id, 'The proposed file is too large to review safely.');
+      return;
+    }
+    const diff = createTwoFilesPatch(filePath, filePath, base.content, draft.data.content, 'current', 'proposed');
+    const testing = this.config.proposalTestsEnabled;
+    repo.updateProposalRecord(this.db, created.id, {
+      title: draft.data.title.slice(0, 120),
+      summary: draft.data.summary.slice(0, 1600),
+      filePath,
+      baseContent: base.content,
+      proposedContent: draft.data.content,
+      diff,
+      status: testing ? 'testing' : 'ready',
+      testStatus: testing ? 'running' : 'not_run',
+      testOutput: testing ? 'Waiting for the isolated test sandbox…' : 'Automatic sandbox tests are disabled on this instance.',
+    });
+    this.broadcastSnapshot();
+
+    if (testing) {
+      try {
+        const jobsDir = path.join(this.config.sandboxDir, 'jobs');
+        mkdirSync(jobsDir, { recursive: true });
+        writeFileSync(
+          path.join(jobsDir, `${created.id}.json`),
+          JSON.stringify(
+            {
+              id: created.id,
+              filePath,
+              content: draft.data.content,
+              submittedAt: new Date().toISOString(),
+            },
+            null,
+            2,
+          ),
+        );
+      } catch (error) {
+        repo.updateProposalRecord(this.db, created.id, {
+          status: 'error',
+          testStatus: 'error',
+          testOutput: `Could not submit the proposal to the test sandbox: ${errorMessage(error)}`,
+        });
+        this.broadcastSnapshot();
+      }
+    }
+  }
+
+  private pollProposalResults(): void {
+    if (!this.config.proposalTestsEnabled) return;
+    const resultsDir = path.join(this.config.sandboxDir, 'results');
+    let names: string[];
+    try {
+      names = readdirSync(resultsDir).filter((name) => name.endsWith('.json'));
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const absolute = path.join(resultsDir, name);
+      try {
+        const result = JSON.parse(readFileSync(absolute, 'utf8')) as {
+          id?: number;
+          status?: string;
+          output?: string;
+        };
+        if (typeof result.id === 'number' && repo.getProposalRecord(this.db, result.id)) {
+          const passed = result.status === 'passed';
+          repo.updateProposalRecord(this.db, result.id, {
+            status: result.status === 'error' ? 'error' : passed ? 'ready' : 'tests_failed',
+            testStatus: result.status === 'error' ? 'error' : passed ? 'passed' : 'failed',
+            testOutput: (result.output ?? '').slice(0, 8000),
+          });
+          this.broadcastSnapshot();
+        }
+        rmSync(absolute, { force: true });
+      } catch (error) {
+        this.warn('could not read a proposal test result:', errorMessage(error));
+      }
     }
   }
 

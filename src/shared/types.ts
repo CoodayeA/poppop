@@ -130,6 +130,25 @@ export interface ResearchRequest {
   source?: string;
 }
 
+export interface CoreProposalRequest {
+  title: string;
+  idea: string;
+  file?: string;
+}
+
+export interface CoreProposal {
+  id: number;
+  createdAt: string;
+  updatedAt: string;
+  title: string;
+  summary: string;
+  filePath: string;
+  diff: string;
+  status: 'drafting' | 'testing' | 'ready' | 'tests_failed' | 'error' | 'approved' | 'rejected' | 'applied';
+  testStatus: 'not_run' | 'running' | 'passed' | 'failed' | 'error';
+  testOutput: string;
+}
+
 export interface WakeResponse {
   mood: string;
   thought: string;
@@ -140,6 +159,7 @@ export interface WakeResponse {
   journal?: { title: string; body: string } | null;
   atelier?: AtelierRequest | null;
   research?: ResearchRequest | null;
+  core_proposal?: CoreProposalRequest | null;
 }
 
 export interface ReflectionResponse {
@@ -362,6 +382,7 @@ export interface WorldSnapshot {
   library: LibraryEntry[];
   growth: GrowthInfo | null;
   gaze: GazeFrame[];
+  proposals: CoreProposal[];
 }
 
 export type ServerMessage =

@@ -141,6 +141,12 @@ const atelierRequestSchema = z.object({
   accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
 });
 
+const coreProposalRequestSchema = z.object({
+  title: z.string().trim().min(1).max(100),
+  idea: z.string().trim().min(1).max(1400),
+  file: z.string().trim().min(1).max(200).optional(),
+});
+
 const researchRequestSchema = z
   .object({
     question: z.string().trim().min(1).max(400).optional(),
@@ -165,6 +171,7 @@ export const wakeResponseSchema = z.object({
     .optional(),
   atelier: atelierRequestSchema.nullable().optional(),
   research: researchRequestSchema.nullable().optional(),
+  core_proposal: coreProposalRequestSchema.nullable().optional(),
 });
 
 export const reflectionResponseSchema = z.object({
@@ -204,3 +211,10 @@ export function formatZodError(error: z.ZodError): string {
     .map((issue) => `${issue.path.length ? issue.path.join('.') : '(root)'}: ${issue.message}`)
     .join('; ');
 }
+
+export const coreProposalDraftSchema = z.object({
+  title: z.string().trim().min(1).max(120),
+  summary: z.string().trim().min(1).max(1600),
+  file: z.string().trim().min(1).max(200),
+  content: z.string().min(1).max(200_000),
+});

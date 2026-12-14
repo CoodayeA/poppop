@@ -5,7 +5,7 @@ import {
   PROJECT_KINDS,
   type ProjectKind,
 } from '../../shared/catalog';
-import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, ReflectionInput, WakeInput } from './types';
+import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, CoreProposalBuildInput, ReflectionInput, WakeInput } from './types';
 import type { Identity, RawAct, WakeResponse } from '../../shared/types';
 import { FALLBACK_IDENTITY } from './fallback';
 
@@ -248,6 +248,24 @@ export class MockBrain implements Brain {
       await Promise.resolve();
     }
     return { data: content, usage: { inputTokens: 0, outputTokens: 0 } };
+  }
+
+  async proposeCore(input: CoreProposalBuildInput): Promise<BrainResult<import('./types').CoreProposalDraft>> {
+    const target =
+      input.source.find((file) => file.path === input.request.file) ??
+      input.source.find((file) => file.path === 'src/shared/catalog.ts') ??
+      input.source.find((file) => file.path.endsWith('.ts'));
+    if (!target) throw new Error('mock proposal builder found no source file');
+    const content = `${target.content}\n// mock core proposal: ${input.request.title}\n`;
+    return {
+      data: {
+        title: `Mock: ${input.request.title}`.slice(0, 100),
+        summary: `A mock proposal for "${input.request.title}". No real change is made in mock mode.`,
+        file: target.path,
+        content,
+      },
+      usage: { inputTokens: 0, outputTokens: 0 },
+    };
   }
 
   async reflect(input: ReflectionInput, _prompts: BrainPrompts): Promise<BrainResult<import('../../shared/types').ReflectionResponse>> {

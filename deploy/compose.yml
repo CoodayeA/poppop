@@ -16,8 +16,25 @@ services:
       PORT: "3000"
       DATA_DIR: /app/data
       TRUST_PROXY: "1"
+      SANDBOX_DIR: /sandbox
+      PROPOSAL_TESTS_ENABLED: "1"
     volumes:
       - ../data:/app/data
+      - proposal-sandbox:/sandbox
+    depends_on:
+      - sandbox
+
+  # Isolated test runner for Wick's proposed core changes: no network, no secrets, throwaway copy.
+  sandbox:
+    image: poppop:latest
+    restart: unless-stopped
+    network_mode: none
+    environment:
+      NODE_ENV: production
+      SANDBOX_DIR: /sandbox
+    volumes:
+      - proposal-sandbox:/sandbox
+    command: ["./node_modules/.bin/tsx", "src/server/sandbox-worker.ts"]
 
   caddy:
     image: caddy:2-alpine
@@ -33,3 +50,6 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../data/caddy:/data
       - ../data/caddy-config:/config
+
+volumes:
+  proposal-sandbox:

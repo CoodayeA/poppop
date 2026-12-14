@@ -100,6 +100,7 @@ export function assembleWakeContext(params: {
   const creations = repo.listPublicCreations(db, 12);
   const library = repo.listPublicLibrary(db, 10);
   const growth = getGrowthInfo(db, now);
+  const coreProposals = repo.listPublicProposals(db, 5);
   const recentGaze = repo.listGazeRecords(db, 4);
   const latestGazeAt = recentGaze[0]?.createdAt;
   const gazeFrames = recentGaze
@@ -152,6 +153,7 @@ export function assembleWakeContext(params: {
     library,
     growth,
     gazeFrames,
+    coreProposals,
   };
 
   return {

@@ -27,10 +27,12 @@ COPY --from=build /app/src ./src
 COPY --from=build /app/README.md ./README.md
 COPY --from=build /app/docs ./docs
 COPY --from=build /app/tsconfig.json ./tsconfig.json
+COPY --from=build /app/vitest.config.ts ./vitest.config.ts
+COPY --from=build /app/tests ./tests
 COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/pnpm-lock.yaml ./pnpm-lock.yaml
 COPY --from=build /app/pnpm-workspace.yaml ./pnpm-workspace.yaml
-RUN mkdir -p /app/data && chown -R node:node /app/data
+RUN mkdir -p /app/data /sandbox && chown -R node:node /app/data /sandbox /app/node_modules
 # Chromium powers the creature's eyes (headless screenshots for vision).
 RUN ./node_modules/.bin/playwright install --with-deps chromium \
   && chmod -R a+rX /ms-playwright

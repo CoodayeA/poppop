@@ -16,7 +16,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     MAX_CALLS_PER_DAY: '200',
     MAX_TOKENS_PER_DAY: '2000000',
   } as NodeJS.ProcessEnv);
-  return { ...base, eyesEnabled: false, ...overrides };
+  return { ...base, eyesEnabled: false, proposalTestsEnabled: false, ...overrides };
 }
 
 export function makeRuntime(overrides: Partial<Config> = {}, brain?: Brain) {

@@ -36,18 +36,21 @@ const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 export class LlmClient {
   constructor(private readonly config: Config) {}
 
-  async chat(messages: ChatMessage[], opts: { maxTokens: number }): Promise<ChatResult> {
+  async chat(
+    messages: ChatMessage[],
+    opts: { maxTokens: number; jsonMode?: boolean; thinking?: boolean },
+  ): Promise<ChatResult> {
     const { config } = this;
     const url = `${config.deepseekBaseUrl}/chat/completions`;
-    const body = {
+    const body: Record<string, unknown> = {
       model: config.deepseekModel,
       messages,
-      response_format: { type: 'json_object' },
-      thinking: { type: 'enabled' },
-      reasoning_effort: config.thinkingEffort,
+      thinking: { type: opts.thinking === false ? 'disabled' : 'enabled' },
       max_tokens: opts.maxTokens,
       stream: false,
     };
+    if (opts.jsonMode !== false) body.response_format = { type: 'json_object' };
+    if (opts.thinking !== false) body.reasoning_effort = config.thinkingEffort;
 
     let lastError: unknown;
     for (let attempt = 1; attempt <= 3; attempt += 1) {

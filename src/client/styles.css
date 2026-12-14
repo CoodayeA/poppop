@@ -2245,3 +2245,114 @@ textarea:focus-visible {
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
+
+
+.proposal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.proposal-card {
+  padding: 13px 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(80, 64, 42, 0.12);
+  background: rgba(255, 255, 255, 0.34);
+}
+
+.proposal-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.proposal-status {
+  font-size: 0.58rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #8a7a62;
+}
+
+.proposal-status.ready {
+  color: var(--moss);
+}
+
+.proposal-status.error,
+.proposal-status.tests_failed {
+  color: #8c3f27;
+}
+
+.proposal-file {
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 0.58rem;
+  color: var(--ink-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proposal-card h3 {
+  margin: 0 0 5px;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  line-height: 1.22;
+  color: #2c2a22;
+}
+
+.proposal-card p {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.48;
+  color: #4c473c;
+}
+
+.proposal-card .proposal-note {
+  margin-top: 7px;
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 0.82rem;
+  color: #6a6254;
+}
+
+.proposal-details {
+  margin-top: 9px;
+}
+
+.proposal-details summary {
+  cursor: pointer;
+  font-size: 0.68rem;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--moss);
+}
+
+.proposal-diff,
+.proposal-tests {
+  margin: 8px 0 0;
+  padding: 11px 12px;
+  max-height: 280px;
+  overflow: auto;
+  border-radius: 11px;
+  background: #17221e;
+  color: #e9e0cc;
+  font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  font-size: 0.62rem;
+  line-height: 1.5;
+  white-space: pre;
+  scrollbar-width: thin;
+}
+
+.proposal-card h4 {
+  margin: 11px 0 6px;
+  font-family: var(--font-display);
+  font-size: 0.82rem;
+  color: #5c5446;
+}
+
+.proposal-tests {
+  max-height: 200px;
+  color: #c6d8c0;
+}

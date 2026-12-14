@@ -27,6 +27,8 @@ export interface Config {
   clientDist: string;
   eyesEnabled: boolean;
   gazeMinIntervalSeconds: number;
+  sandboxDir: string;
+  proposalTestsEnabled: boolean;
 }
 
 const envSchema = z.object({
@@ -53,6 +55,8 @@ const envSchema = z.object({
   CLIENT_DIST: z.string().default('dist/client'),
   EYES_ENABLED: z.enum(['0', '1', 'true', 'false']).default('1'),
   GAZE_MIN_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(3600).default(240),
+  SANDBOX_DIR: z.string().optional(),
+  PROPOSAL_TESTS_ENABLED: z.enum(['0', '1', 'true', 'false']).default('0'),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -98,5 +102,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     clientDist: e.CLIENT_DIST,
     eyesEnabled: e.EYES_ENABLED === '1' || e.EYES_ENABLED === 'true',
     gazeMinIntervalSeconds: e.GAZE_MIN_INTERVAL_SECONDS,
+    sandboxDir: e.SANDBOX_DIR?.trim() || `${e.DATA_DIR.replace(/\/$/, '')}/sandbox`,
+    proposalTestsEnabled: e.PROPOSAL_TESTS_ENABLED === '1' || e.PROPOSAL_TESTS_ENABLED === 'true',
   };
 }

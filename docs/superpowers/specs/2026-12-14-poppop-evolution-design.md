@@ -1,7 +1,7 @@
 # PopPop — The Growing World (Evolution Design)
 
 - **Date:** 2026-12-14
-- **Status:** In progress (approved direction; increment A implemented, increment B pending)
+- **Status:** Implemented (Atelier, growth, research, Eyes, and tested core proposals; core changes still require human approval to deploy)
 - **Related:** [Original design spec](2026-12-14-poppop-design.md)
 
 ## Direction
@@ -22,8 +22,8 @@ Cody approved this autonomy model:
 2. **Growth** — skills (`making`, `coding`, `noticing`, `learning`, `nature`, `expression`) accumulate from acts, creations, readings, and reflection. Stages: Hatchling (0) → Young (30) → Grown (120) → Elder (400). The creature's scale and the UI reflect the stage; skills are shown in the field notes.
 3. **Reading & learning** — a new optional `research` wake field asks for a web search, page fetch, or a read-only look at its own source under `src/`, `docs/`, or `README.md`. DeepSeek Search/Fetch APIs are used server-side in live mode; results go into a public library that is included in future wake context. Web text is untrusted data.
 4. **Live watching** — a new **Atelier** tab shows the live build stream, creations, and readings. New creations appear in the 3D world. WebSocket `atelier` frames carry live status and code.
-5. **Eyes (pending)** — headless-browser screenshots from Wick's viewpoint / angles, passed to the vision-capable model and shown to visitors.
-6. **Core change proposals (pending)** — Wick writes a proposed patch for its own app; automated checks/CI run in an isolated environment; Cody approves deployment. The production app is never self-modified without approval.
+5. **Eyes** — every few minutes a headless Chromium opens the public world page in a hidden-UI `?gaze=wide|creature` mode, captures a wide and a near view, stores them publicly, and attaches the latest pair to Wick's next wake as vision image blocks.
+6. **Core change proposals** — Wick may submit a `core_proposal` idea. A separate build call drafts a complete replacement for one existing `src/` file. A dedicated `sandbox` service with no network, no secrets, and a throwaway copy of `src/` + `tests/` typechecks it and runs the entire test suite. The proposal (diff, status, test output) is stored and shown to Cody; the running app never applies it. Approved proposals are applied and deployed by a human through the normal git/Compose flow.
 
 ## Safety model
 
@@ -32,8 +32,10 @@ Cody approved this autonomy model:
 - 3D spawns are schema-validated shape specs. Builders are bounded: web documents max 48 KB, objects max 36 shapes with position/scale limits, max 40 active creations, one atelier request per wake.
 - Research APIs use the server's DeepSeek key. Source reads are path-restricted and cannot read `.env` or arbitrary server files.
 - Every Atelier and research call is logged as an event/usage row. Live builder calls count against the same budget guard as wakes.
-- Core proposals (later) require an isolated test run and human approval before any merge/deploy.
+- Core proposals require an isolated test run and human approval before any merge/deploy. Proposed code is only ever applied by the owner's deploy flow, never by the running app.
 
 ## Implementation notes
 
-Increment A (this commit): migration 2 (creations, creation_versions, library_entries, proposals, gaze_frames, `creature.skills_json`), repository + growth + research + atelier modules, SSE streaming client, wake schema/prompt/context fields, runtime queue and live WS events, sandboxed render route, client Atelier/growth/library UI, 3D frame/object rendering, tests.
+Increment A: migration 2 (creations, creation_versions, library_entries, proposals, gaze_frames, `creature.skills_json`), repository + growth + research + atelier modules, SSE streaming client, wake schema/prompt/context fields, runtime queue and live WS events, sandboxed render route, client Atelier/growth/library UI, 3D frame/object rendering, tests.
+
+Increment B: headless Playwright gaze capture (covered browser in the Docker image), vision attachments to the wake request, Eyes tab, migration 3 (proposal content columns), proposal builder + diff generation + queue, isolated sandbox worker and Compose service, proposal UI/tests, and docs.

@@ -1,10 +1,11 @@
 import { readFileSync } from 'node:fs';
 import type { ZodType } from 'zod';
 import type { Config } from '../config';
-import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, ReflectionInput, WakeInput } from './types';
+import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, CoreProposalBuildInput, CoreProposalDraft, ReflectionInput, WakeInput } from './types';
 import type { BrainUsage } from '../../shared/types';
 import { LlmClient, type ChatMessage } from './llm';
 import {
+  coreProposalDraftSchema,
   extractJsonObject,
   formatZodError,
   identitySchema,
@@ -13,6 +14,7 @@ import {
 } from './schema';
 import { buildGenesisPrompts } from './prompts';
 import { buildCreationPrompts } from '../atelier';
+import { buildCoreProposalPrompts } from '../proposal';
 import { BrainValidationError, errorMessage } from './errors';
 
 export class LiveBrain implements Brain {
@@ -81,11 +83,17 @@ export class LiveBrain implements Brain {
     return { data: result.content, usage, raw: result.content };
   }
 
+  async proposeCore(input: CoreProposalBuildInput): Promise<BrainResult<CoreProposalDraft>> {
+    const prompts = buildCoreProposalPrompts(input);
+    return this.requestWithRepair(prompts, coreProposalDraftSchema, 20_000, [], false);
+  }
+
   private async requestWithRepair<T>(
     prompts: BrainPrompts,
     schema: ZodType<T>,
     maxTokens: number,
     images: string[] = [],
+    thinking = true,
   ): Promise<BrainResult<T>> {
     const messages: ChatMessage[] = [
       { role: 'system', content: prompts.system },
@@ -112,7 +120,7 @@ export class LiveBrain implements Brain {
     let lastValidationError = '';
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      const result = await this.llm.chat(messages, { maxTokens });
+      const result = await this.llm.chat(messages, { maxTokens, thinking });
       usage.inputTokens += result.usage.inputTokens;
       usage.outputTokens += result.usage.outputTokens;
       raw = result.content;

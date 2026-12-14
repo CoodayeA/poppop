@@ -234,6 +234,12 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_gaze_ts ON gaze_frames(ts);
   `,
+  `
+  ALTER TABLE proposals ADD COLUMN file_path TEXT NOT NULL DEFAULT '';
+  ALTER TABLE proposals ADD COLUMN base_content TEXT NOT NULL DEFAULT '';
+  ALTER TABLE proposals ADD COLUMN proposed_content TEXT NOT NULL DEFAULT '';
+  ALTER TABLE proposals ADD COLUMN idea TEXT NOT NULL DEFAULT '';
+  `,
 ];
 
 export function migrate(db: Db): void {

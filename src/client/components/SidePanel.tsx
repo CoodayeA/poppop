@@ -463,6 +463,58 @@ function AtelierTab({
       </section>
 
       <section className="panel-section">
+        <h2 className="eyebrow">Proposed core changes</h2>
+        {snapshot.proposals.length === 0 ? (
+          <Empty>No proposals yet. Core changes are drafted in a sandbox, tested, and left for Cody to approve.</Empty>
+        ) : (
+          <div className="proposal-list">
+            {snapshot.proposals.map((proposal) => {
+              const statusText: Record<string, string> = {
+                drafting: 'drafting',
+                testing: 'testing in the sandbox',
+                ready: 'waiting for Cody',
+                tests_failed: 'tests failed',
+                error: 'could not be built',
+                approved: 'approved',
+                rejected: 'set aside',
+                applied: 'deployed',
+              };
+              return (
+                <article key={proposal.id} className="proposal-card">
+                  <div className="proposal-top">
+                    <span className={`proposal-status ${proposal.status}`}>{statusText[proposal.status] ?? proposal.status}</span>
+                    <span className="proposal-file">{proposal.filePath || 'undecided'}</span>
+                  </div>
+                  <h3>{proposal.title}</h3>
+                  <p>{proposal.summary}</p>
+                  {proposal.status === 'ready' && proposal.testStatus === 'passed' && (
+                    <p className="proposal-note">
+                      Typecheck and all tests passed in the isolated sandbox. It is not live yet; Cody can approve the deploy.
+                    </p>
+                  )}
+                  {proposal.status === 'testing' && (
+                    <p className="proposal-note">The isolated sandbox is running typecheck and the test suite. Nothing has changed in the live world.</p>
+                  )}
+                  {proposal.diff && (
+                    <details className="proposal-details">
+                      <summary>See the proposed change</summary>
+                      <pre className="proposal-diff">{proposal.diff}</pre>
+                      {proposal.testOutput && (
+                        <>
+                          <h4>Test output</h4>
+                          <pre className="proposal-tests">{proposal.testOutput}</pre>
+                        </>
+                      )}
+                    </details>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section className="panel-section">
         <h2 className="eyebrow">Readings &amp; notes</h2>
         {snapshot.library.length === 0 ? (
           <Empty>Its library is empty for now. Ask it something later.</Empty>

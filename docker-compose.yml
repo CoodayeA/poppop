@@ -14,7 +14,27 @@ services:
       HOST: 0.0.0.0
       PORT: "3000"
       DATA_DIR: /app/data
+      SANDBOX_DIR: /sandbox
+      PROPOSAL_TESTS_ENABLED: "1"
     ports:
       - "${PORT:-3000}:3000"
     volumes:
       - ./data:/app/data
+      - proposal-sandbox:/sandbox
+    depends_on:
+      - sandbox
+
+  # Runs proposed core changes against a throwaway copy of the source, with no network and no secrets.
+  sandbox:
+    image: poppop:local
+    restart: unless-stopped
+    network_mode: none
+    environment:
+      NODE_ENV: production
+      SANDBOX_DIR: /sandbox
+    volumes:
+      - proposal-sandbox:/sandbox
+    command: ["./node_modules/.bin/tsx", "src/server/sandbox-worker.ts"]
+
+volumes:
+  proposal-sandbox:

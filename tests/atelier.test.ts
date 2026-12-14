@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { openMemoryDb } from '../src/server/db';
 import * as repo from '../src/server/repo';
 import { validateCreation, validateObjectCreation, validateWebCreation } from '../src/server/atelier';
 import { getGrowthInfo, normalizeSkills, awardSkills, stageForXp } from '../src/server/growth';
-import type { Brain, BrainPrompts, ReflectionInput, WakeInput } from '../src/server/brain/types';
+import type { Brain, BrainPrompts, CoreProposalBuildInput, ReflectionInput, WakeInput } from '../src/server/brain/types';
 import type { Identity, ReflectionResponse, WakeResponse } from '../src/shared/types';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
 import { makeRuntime } from './helpers';
@@ -159,12 +162,29 @@ class AtelierBrain implements Brain {
           accent: '#f1c46b',
         },
         research: { question: 'Why do fireflies glow?', query: 'why do fireflies glow bioluminescence' },
+        core_proposal: {
+          title: 'A small core change',
+          idea: 'Add a little comment to the catalog.',
+          file: 'src/shared/catalog.ts',
+        },
       },
       usage: { inputTokens: 1, outputTokens: 1 },
     };
   }
   async reflect(_input: ReflectionInput, _prompts: BrainPrompts): Promise<{ data: ReflectionResponse; usage: { inputTokens: number; outputTokens: number } }> {
     return { data: { beliefs: [], self_story: 'still becoming' }, usage: { inputTokens: 0, outputTokens: 0 } };
+  }
+  async proposeCore(input: CoreProposalBuildInput): Promise<{ data: { title: string; summary: string; file: string; content: string }; usage: { inputTokens: number; outputTokens: number } }> {
+    const target = input.source.find((file) => file.path === 'src/shared/catalog.ts') ?? input.source[0];
+    return {
+      data: {
+        title: 'Mock core change',
+        summary: 'Adds a harmless comment to the catalog.',
+        file: target.path,
+        content: `${target.content}\n// mock proposed change\n`,
+      },
+      usage: { inputTokens: 2, outputTokens: 2 },
+    };
   }
   async streamBuild(input: { title: string }, onDelta: (delta: string) => void): Promise<{ data: string; usage: { inputTokens: number; outputTokens: number } }> {
     const content = html.replace('Hello', input.title);
@@ -200,6 +220,11 @@ describe('runtime atelier integration', () => {
       expect(snapshot.creations[0].renderUrl).toBe('/api/creations/1/render');
       expect(snapshot.library.length).toBeGreaterThan(0);
       expect(snapshot.growth?.xp).toBeGreaterThan(0);
+      expect(snapshot.proposals).toHaveLength(1);
+      expect(snapshot.proposals[0].status).toBe('ready');
+      expect(snapshot.proposals[0].testStatus).toBe('not_run');
+      expect(snapshot.proposals[0].filePath).toBe('src/shared/catalog.ts');
+      expect(snapshot.proposals[0].diff).toContain('mock proposed change');
       const events = repo.listRecentEvents(db, 50).map((event) => event.kind);
       expect(events).toContain('atelier');
       expect(events).toContain('research');
@@ -208,4 +233,42 @@ describe('runtime atelier integration', () => {
       db.close();
     }
   });
+
+  it('submits a core proposal to the sandbox and adopts its result', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const sandboxDir = mkdtempSync(path.join(tmpdir(), 'poppop-sandbox-test-'));
+    mkdirSync(path.join(sandboxDir, 'jobs'), { recursive: true });
+    mkdirSync(path.join(sandboxDir, 'results'), { recursive: true });
+    const brain = new AtelierBrain();
+    const { runtime, db } = makeRuntime({ worldTz: 'UTC', proposalTestsEnabled: true, sandboxDir }, brain);
+    try {
+      runtime.start();
+      await flush(20);
+      await flush(50);
+      const first = runtime.getSnapshot();
+      expect(first.proposals).toHaveLength(1);
+      expect(first.proposals[0].status).toBe('testing');
+      expect(first.proposals[0].testStatus).toBe('running');
+      const proposal = first.proposals[0];
+      const jobFile = path.join(sandboxDir, 'jobs', `${proposal.id}.json`);
+      expect(JSON.parse(readFileSync(jobFile, 'utf8')).filePath).toBe('src/shared/catalog.ts');
+
+      writeFileSync(
+        path.join(sandboxDir, 'results', `${proposal.id}.json`),
+        JSON.stringify({ id: proposal.id, status: 'passed', output: 'all good', finishedAt: new Date().toISOString() }),
+      );
+      await vi.advanceTimersByTimeAsync(5_100);
+      await flush(0);
+      const after = runtime.getSnapshot();
+      expect(after.proposals[0].status).toBe('ready');
+      expect(after.proposals[0].testStatus).toBe('passed');
+      expect(after.proposals[0].testOutput).toBe('all good');
+    } finally {
+      runtime.stop();
+      db.close();
+      rmSync(sandboxDir, { recursive: true, force: true });
+    }
+  });
+
 });
