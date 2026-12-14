@@ -1,11 +1,13 @@
 # PopPop — Design Specification
 
 - **Date:** 2026-12-14
-- **Status:** Draft for review (design approved 2026-12-14)
+- **Status:** Approved; implemented in v0.1 (2026-12-14)
 - **Owner:** Cody (`CoodayeA`)
 - **Repo:** `github.com/CoodayeA/poppop` (public, MIT)
 - **Primary site:** `https://poppop.itsmecody.com`
 - **Brain:** `deepseek-flash` — DeepSeek-V4.1-Flash-1214
+
+> **Implementation note (v0.1):** The world, brain loop, visitors, memory/beliefs, paintings, projects, self-hosting, CI, and production deployment are implemented. Playwright end-to-end tests and ambient audio are not included in v0.1; the Vitest unit/integration suite covers the logic instead.
 
 ## 1. Vision
 

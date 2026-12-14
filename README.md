@@ -206,7 +206,7 @@ cp .env.example .env   # production values: API key, TRUST_PROXY=1, PUBLIC_URL=h
 docker compose -f deploy/compose.yml up -d --build
 ```
 
-`deploy/compose.yml` runs the app container plus Caddy on ports 80 and 443, with automatic HTTPS. The Caddyfile is pre-filled for `poppop.itsmecody.com`; change the domain in `deploy/Caddyfile` to host it elsewhere. Point an `A` record for the chosen hostname at the server's public IPv4 address, open ports 80 and 443, and you are done. The app container is not exposed directly; Caddy proxies to it over the internal Docker network.
+`deploy/compose.yml` runs the app container plus Caddy on ports 80 and 443, with automatic HTTPS. The Caddyfile is pre-filled for `poppop.itsmecody.com`; change the domain in `deploy/Caddyfile` to host it elsewhere. The Compose file also pins Caddy's published ports to buffalo's public IPv4 (`107.173.143.40`) because tailscaled already holds port 443 on the tailnet IP; update those bindings for your server. Point an `A` record for your chosen hostname at the server's public IPv4 address, open ports 80 and 443, and you are done. The app container is not exposed directly; Caddy proxies to it over the internal Docker network.
 
 On our server (buffalo), data lives at `/srv/poppop/data`, and the production environment is `/srv/poppop/.env`. The existing `itsmecody.com` homepage stays where it is.
 
