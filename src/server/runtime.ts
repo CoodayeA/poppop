@@ -12,7 +12,7 @@ import { assembleReflectionContext, assembleWakeContext, localMoment } from './b
 import { createBrain } from './brain/index';
 import type { Brain } from './brain/types';
 import { BrainValidationError, errorMessage } from './brain/errors';
-import { FALLBACK_IDENTITY, FALLBACK_SELF_STORY, fallbackWakeResponse } from './brain/fallback';
+import { FALLBACK_IDENTITY, fallbackWakeResponse } from './brain/fallback';
 import { normalizePalette } from './brain/schema';
 import { renderPainting } from './painting';
 import { HttpError } from './errors';
@@ -78,6 +78,29 @@ function sanitizeText(input: string, max: number): string {
     .trim()
     .slice(0, max)
     .trim();
+}
+
+function withArticle(word: string): string {
+  return `${/^[aeiou]/i.test(word.trim()) ? 'an' : 'a'} ${word}`;
+}
+
+function joinTraits(traits: string[]): string {
+  if (traits.length <= 1) return traits.join('');
+  return `${traits.slice(0, -1).join(', ')}, and ${traits[traits.length - 1]}`;
+}
+
+/** A first, faithful self-story built from the identity the creature chose at genesis. */
+export function initialSelfStory(identity: Identity): string {
+  const longing = identity.longing.trim().replace(/[.!?]+$/, '');
+  const fear = identity.fear.trim().replace(/[.!?]+$/, '');
+  return [
+    `I am ${identity.name}, ${withArticle(identity.species)}.`,
+    identity.birth_note.trim(),
+    `I am ${joinTraits(identity.traits)}.`,
+    `I long ${longing}, and I fear ${fear}.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 function hashIp(ip: string): string {
@@ -297,7 +320,7 @@ export class Runtime {
       const nowIso = new Date().toISOString();
       transactional(this.db, () => {
         repo.saveCreature(this.db, identity, nowIso);
-        repo.saveProfile(this.db, FALLBACK_SELF_STORY, nowIso);
+        repo.saveProfile(this.db, initialSelfStory(identity), nowIso);
         repo.addThought(this.db, { body: identity.first_thought, planId: null, ts: nowIso });
         repo.addEvent(this.db, {
           kind: 'genesis',
