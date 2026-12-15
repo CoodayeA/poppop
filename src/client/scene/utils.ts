@@ -93,3 +93,59 @@ export function smoothAngle(current: number, target: number, factor: number): nu
   if (delta < -Math.PI) delta += Math.PI * 2;
   return current + delta * factor;
 }
+
+let cachedBlobShadowTex: THREE.CanvasTexture | null = null;
+
+/** Soft radial contact shadow disc that grounds creatures even at night. */
+export function createBlobShadow(radius = 0.78): THREE.Mesh {
+  if (!cachedBlobShadowTex && typeof document !== 'undefined') {
+    cachedBlobShadowTex = canvasTexture(128, 128, (ctx) => {
+      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 60);
+      grad.addColorStop(0, 'rgba(18, 24, 16, 0.44)');
+      grad.addColorStop(0.55, 'rgba(18, 24, 16, 0.18)');
+      grad.addColorStop(1, 'rgba(18, 24, 16, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+    });
+  }
+  const mesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(radius * 2, radius * 2),
+    new THREE.MeshBasicMaterial({
+      ...(cachedBlobShadowTex ? { map: cachedBlobShadowTex } : { color: '#141a12' }),
+      transparent: true,
+      opacity: cachedBlobShadowTex ? 0.85 : 0.25,
+      depthWrite: false,
+    }),
+  );
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = 0.025;
+  mesh.renderOrder = 1;
+  return mesh;
+}
+
+let cachedHaloTex: THREE.CanvasTexture | null = null;
+
+/** Cheap additive glow halo sprite that reads as soft bloom on lanterns and pods. */
+export function createGlowHalo(color: string, size = 1.2, opacity = 0.68): THREE.Sprite {
+  if (!cachedHaloTex && typeof document !== 'undefined') {
+    cachedHaloTex = canvasTexture(128, 128, (ctx) => {
+      const grad = ctx.createRadialGradient(64, 64, 3, 64, 64, 64);
+      grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.35, 'rgba(255,255,255,0.38)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 128, 128);
+    });
+  }
+  const mat = new THREE.SpriteMaterial({
+    ...(cachedHaloTex ? { map: cachedHaloTex } : {}),
+    color,
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.scale.set(size, size, 1);
+  return sprite;
+}

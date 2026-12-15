@@ -21,7 +21,7 @@ import { lineOfSightClear, objectInView } from './visibility';
 import { Creature } from './creature';
 import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
 import { buildWorldFeaturesGroup } from './world-features';
-import { disposeObject3D } from './utils';
+import { createBlobShadow, disposeObject3D } from './utils';
 import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } from './overhead';
 import { HOME_CAMERA, HOME_ORIGIN, HOME_TARGET, HomeInterior } from './home';
 import { localHourFloat } from '../lib/format';
@@ -124,6 +124,7 @@ export class WorldScene {
   private readonly pondLanterns = new PondLanternsMesh();
   private readonly echoesMesh = new WorldEchoesMesh();
   private readonly visitorWisps = new VisitorWispsMesh();
+  private readonly cloudShadows: { mesh: THREE.Mesh; speed: number; baseZ: number }[] = [];
   private readonly dreamBubble: THREE.Mesh;
   private savedCamForDream: { pos: THREE.Vector3; target: THREE.Vector3; fog: THREE.Fog | THREE.FogExp2 | null } | null = null;
   private earTwitchTimer = 0;
@@ -213,7 +214,7 @@ export class WorldScene {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.domElement.style.touchAction = 'none';
@@ -299,6 +300,15 @@ export class WorldScene {
       this.visitorWisps.root,
       this.dreamBubble,
     );
+
+    // Soft drifting daytime cloud shadows across the meadow
+    for (let i = 0; i < 3; i += 1) {
+      const cShadow = createBlobShadow(4.5 + i * 1.4);
+      cShadow.position.set(-14 + i * 12, 0.04, -6 + i * 6);
+      (cShadow.material as THREE.MeshBasicMaterial).opacity = 0.06;
+      this.scene.add(cShadow);
+      this.cloudShadows.push({ mesh: cShadow, speed: 0.42 + i * 0.16, baseZ: -6 + i * 6 });
+    }
     this.env = new Environment(this.scene);
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
@@ -1050,7 +1060,13 @@ export class WorldScene {
     const style = this.timeStyle;
     const worldNow = Date.now() + this.serverClockOffset;
     const flash = this.flashes && !this.gentleMotion && this.landscape?.weather.condition === 'storm' ? lightningAt(this.landscapeContext?.seed ?? 0, worldNow, this.landscape.weather.intensity) : 0;
-    this.fillLight.intensity = 0.14 + style.ambient * 0.35 + flash * 0.7;
+    this.fillLight.intensity = 0.24 + style.ambient * 0.42 + flash * 0.7;
+    this.renderer.toneMappingExposure = 1.08 + style.night * 0.14;
+    for (const cs of this.cloudShadows) {
+      cs.mesh.position.x = (((cs.mesh.position.x + dt * cs.speed) + 22) % 44) - 22;
+      cs.mesh.position.z = cs.baseZ + Math.sin(this.elapsed * 0.12 + cs.speed) * 1.2;
+      (cs.mesh.material as THREE.MeshBasicMaterial).opacity = this.dreamWorld.isOpen() ? 0 : Math.max(0, 0.07 * (1 - style.night));
+    }
     this.sky.update(style, this.hour, this.weather, this.elapsed, dt, this.landscape);
     this.env.update(this.elapsed, style.night, this.weather, dt, worldNow);
     this.waterParts.update(worldNow, this.gentleMotion);
@@ -1092,7 +1108,16 @@ export class WorldScene {
       }
       this.creature.root.rotation.y = this.facing;
     }
-    this.creature?.update(this.elapsed, dt, worldNow);
+    if (this.creature) {
+      if (this.cameraMode === 'walk') {
+        this.creature.setLookTarget(this.walkPos);
+      } else if (this.guestCreature) {
+        this.creature.setLookTarget(this.guestCreature.root.position);
+      } else {
+        this.creature.setLookTarget(null);
+      }
+      this.creature.update(this.elapsed, dt, worldNow);
+    }
     this.guestCreature?.update(this.elapsed, dt);
     if (this.dreamWorld.isOpen()) {
       this.dreamWorld.update(this.elapsed, dt);

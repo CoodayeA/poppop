@@ -505,13 +505,30 @@ export function VisitorDetailModal({
             {offering.verdictNote && <span style={{ fontSize: '0.78rem', opacity: 0.78 }}>{offering.verdictNote}</span>}
           </div>
         )}
-        {offering?.imageData && (
+        {(offering?.imageData || offering?.hasPhoto) && (
           <img
-            src={offering.imageData}
+            src={
+              offering.imageData ||
+              `${snapshot.slug ? `/api/clearings/${encodeURIComponent(snapshot.slug)}` : '/api'}/offerings/${offering.id}/image`
+            }
             alt="Visitor offering photo"
             style={{ width: '100%', maxHeight: '240px', objectFit: 'cover', borderRadius: '14px', marginBottom: '12px', border: '1px solid rgba(58,49,36,0.18)' }}
           />
         )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', fontSize: '0.74rem', opacity: 0.78 }}>
+          <span>
+            Status:{' '}
+            <strong>
+              {responses.length > 0
+                ? 'Replied'
+                : item.seenAt
+                  ? `Read by ${snapshot.creature?.name ?? 'resident'}`
+                  : kind === 'note'
+                    ? 'Pinned on post (waiting for next wake)'
+                    : 'Waiting on the stone'}
+            </strong>
+          </span>
+        </div>
         {item.body ? (
           <blockquote className="visitor-quote">{item.body}</blockquote>
         ) : (

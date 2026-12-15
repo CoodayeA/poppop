@@ -370,7 +370,7 @@ export function buildOfferingsGroup(offerings: Offering[]): THREE.Group {
       glow.rotation.x = -Math.PI / 2;
       glow.position.y = 0.03;
       prop.add(glow);
-      if (offering.imageData) {
+      if (offering.hasPhoto || offering.imageData) {
         // Miniature framed polaroid easel beside the parcel
         const frame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.04), flatStandard('#f6efe0'));
         frame.position.set(0.32, 0.25, 0);

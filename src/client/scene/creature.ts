@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GrowthStage } from '../../shared/catalog';
 import type { CreatureAbility, CreatureRecord, OutfitSpec, PublicAct } from '../../shared/types';
-import { disposeObject3D, flatStandard } from './utils';
+import { createBlobShadow, disposeObject3D, flatStandard } from './utils';
 
 const SIZE_SCALE: Record<string, number> = { tiny: 0.86, small: 1.0, medium: 1.13 };
 const GROWTH_SCALE: Record<GrowthStage, number> = {
@@ -59,6 +59,11 @@ export class Creature {
   private readonly rig = new THREE.Group();
   private readonly head = new THREE.Group();
   private readonly eyes: THREE.Mesh[] = [];
+  private readonly legPivots: { pivot: THREE.Group; phase: number }[] = [];
+  private readonly wingPivots: { pivot: THREE.Group; side: number; baseRotY: number }[] = [];
+  private readonly blobShadow: THREE.Mesh;
+  private lookTarget: THREE.Vector3 | null = null;
+  private headYaw = 0;
   private readonly orbiters: { mesh: THREE.Object3D; radius: number; y: number; speed: number; phase: number }[] = [];
   private readonly abilities: CreatureAbility[];
   private eyeBaseScaleY = 1.15;
@@ -84,6 +89,8 @@ export class Creature {
     options: { abilities?: CreatureAbility[] } = {},
   ) {
     this.abilities = options.abilities ?? [];
+    this.blobShadow = createBlobShadow(0.76);
+    this.root.add(this.blobShadow);
     this.root.add(this.rig);
     this.rig.add(this.head);
     this.build();
@@ -158,6 +165,11 @@ export class Creature {
     this.waveTimer = 2.2;
   }
 
+  /** Optional world-space point for clamped head look-at (e.g. visitor in Walk Mode or Waystone guest). */
+  setLookTarget(worldPos: THREE.Vector3 | null): void {
+    this.lookTarget = worldPos ? worldPos.clone() : null;
+  }
+
   setGrowthStage(stage: GrowthStage | null): void {
     const next = stage ? GROWTH_SCALE[stage] ?? 1 : 1;
     if (next === this.growthScale) return;
@@ -199,15 +211,19 @@ export class Creature {
       const legHeight = groundGap + shape.ry * 0.55;
       legXs.forEach((lx, i) => {
         const lz = legZs[i] ?? 0;
+        const pivot = new THREE.Group();
+        pivot.position.set(lx, legHeight, lz * (shape.rz / 0.6));
         const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, legHeight, 6), thirdMat);
-        leg.position.set(lx, legHeight / 2, lz * (shape.rz / 0.6));
+        leg.position.set(0, -legHeight / 2, 0);
         leg.castShadow = true;
-        this.rig.add(leg);
+        pivot.add(leg);
         const foot = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 6), thirdMat);
         foot.scale.set(1, 0.55, 1.25);
-        foot.position.set(lx, 0.055, (lz * (shape.rz / 0.6)) + 0.05);
+        foot.position.set(0, -legHeight + 0.055, 0.05);
         foot.castShadow = true;
-        this.rig.add(foot);
+        pivot.add(foot);
+        this.rig.add(pivot);
+        this.legPivots.push({ pivot, phase: i * Math.PI });
       });
     }
 
@@ -238,21 +254,26 @@ export class Creature {
     // ---------------- wings ----------------
     if (body.wings !== 'none') {
       for (const side of [-1, 1]) {
+        const wPivot = new THREE.Group();
+        wPivot.position.set(side * 0.22, bodyY + 0.24, -shape.rz * 0.56);
+        let baseRotY = 0;
         if (body.wings === 'tiny') {
-          const wing = ellipsoid(this.rig, accentMat, 0.18, 0.27, 0.06, side * 0.38, bodyY + 0.18, -shape.rz * 0.62);
+          const wing = ellipsoid(wPivot, accentMat, 0.18, 0.27, 0.06, side * 0.16, -0.06, -0.04);
           wing.rotation.z = side * 0.55;
         } else if (body.wings === 'broad') {
-          const wing = ellipsoid(this.rig, accentMat, 0.5, 0.72, 0.07, side * 0.55, bodyY + 0.28, -shape.rz * 0.58);
+          const wing = ellipsoid(wPivot, accentMat, 0.5, 0.72, 0.07, side * 0.33, 0.04, -0.02);
           wing.rotation.z = side * 0.65;
-          wing.rotation.y = side * -0.35;
+          baseRotY = side * -0.35;
         } else {
-          const wing = ellipsoid(this.rig, accentMat, 0.62, 0.5, 0.05, side * 0.56, bodyY + 0.28, -shape.rz * 0.58);
+          const wing = ellipsoid(wPivot, accentMat, 0.62, 0.5, 0.05, side * 0.34, 0.04, -0.02);
           wing.rotation.z = side * 0.55;
-          wing.rotation.y = side * -0.4;
-          const inner = ellipsoid(this.rig, thirdMat, 0.31, 0.27, 0.055, side * 0.62, bodyY + 0.28, -shape.rz * 0.56);
+          baseRotY = side * -0.4;
+          const inner = ellipsoid(wPivot, thirdMat, 0.31, 0.27, 0.055, side * 0.4, 0.04, 0.0);
           inner.rotation.z = side * 0.55;
-          inner.rotation.y = side * -0.4;
         }
+        wPivot.rotation.y = baseRotY;
+        this.rig.add(wPivot);
+        this.wingPivots.push({ pivot: wPivot, side, baseRotY });
       }
     }
 
@@ -760,12 +781,47 @@ export class Creature {
     if (act === 'forage' || act === 'tend') this.rig.rotation.x = 0.2 + Math.sin(elapsed * 2.1) * 0.12;
     if (act === 'dance' && this.actElapsed % 10 > 8) this.rig.rotation.x = 0.3;
 
+    // Subtle breathing squash/stretch + grounded contact shadow scaling
+    const breathFreq = isSleeping ? 1.15 : 2.2;
+    const breathAmp = isSleeping ? 0.035 : 0.02;
+    this.rig.scale.y = 1 + Math.sin(elapsed * breathFreq) * breathAmp;
+    const lift = Math.max(0, this.rig.position.y);
+    this.blobShadow.scale.setScalar(Math.max(0.55, 1 - lift * 0.28));
+    (this.blobShadow.material as THREE.MeshBasicMaterial).opacity = Math.max(0.22, 0.85 - lift * 0.38);
+
+    // Leg scuttle during walk
+    for (const lp of this.legPivots) {
+      lp.pivot.rotation.x = isWalking ? Math.sin(elapsed * 9.2 + lp.phase) * 0.42 : lp.pivot.rotation.x * 0.85;
+    }
+
+    // Expressive wing flutter (gentle idle, lively walk/play/wave, quiet rest in sleep)
+    const flapSpeed = this.waveTimer > 0 ? 12 : act === 'play' || act === 'dance' ? 9.5 : isWalking ? 7.5 : isSleeping ? 0.9 : 2.1;
+    const flapAmp = this.waveTimer > 0 ? 0.36 : act === 'play' || act === 'dance' ? 0.32 : isWalking ? 0.22 : isSleeping ? 0.04 : 0.09;
+    for (const wp of this.wingPivots) {
+      wp.pivot.rotation.y = wp.baseRotY + wp.side * Math.sin(elapsed * flapSpeed) * flapAmp;
+    }
+
     const headTilt = isSleeping ? 0.22 : isThinking ? Math.sin(elapsed * 0.7) * 0.07 : Math.sin(elapsed * 0.8) * 0.025;
     this.head.rotation.x = headTilt;
     if (act === 'fish') this.head.rotation.x = 0.1;
     if (act === 'eat') this.head.rotation.x = 0.1 + Math.sin(elapsed * 5) * 0.1;
     if (act === 'write' || act === 'paint') this.head.rotation.x = 0.15 + Math.sin(elapsed * 2.8) * 0.05;
     this.head.rotation.z = isWalking ? Math.sin(elapsed * 6.2 + 0.6) * 0.045 : Math.sin(elapsed * 0.7) * 0.025;
+
+    // Clamped head look-at toward nearby visitor / guest when awake
+    let targetHeadYaw = 0;
+    if (!isSleeping && this.lookTarget) {
+      const dx = this.lookTarget.x - this.root.position.x;
+      const dz = this.lookTarget.z - this.root.position.z;
+      if (Math.hypot(dx, dz) < 12) {
+        const worldYaw = Math.atan2(dx, dz);
+        let rel = ((worldYaw - this.root.rotation.y + Math.PI) % (Math.PI * 2)) - Math.PI;
+        if (rel < -Math.PI) rel += Math.PI * 2;
+        targetHeadYaw = Math.max(-0.55, Math.min(0.55, rel));
+      }
+    }
+    this.headYaw += (targetHeadYaw - this.headYaw) * Math.min(1, _dt * 4.5);
+    this.head.rotation.y = this.headYaw;
 
     let eyeScale = 1;
     if (isSleeping) {

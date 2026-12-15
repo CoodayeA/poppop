@@ -240,6 +240,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
       needsOnboarding: false,
       brain: rt.brain.mode,
       model: rt.brain.model,
+      eyes: { enabled: config.eyesEnabled, sidecar: Boolean(config.eyesServiceUrl) },
     };
   });
 
@@ -664,7 +665,28 @@ export async function buildApp(target: Runtime | ClearingManager) {
       }
     });
 
-    app.post(`${prefix}/offerings`, async (request, reply) => {
+    app.get(`${prefix}/offerings/:id/image`, async (request, reply) => {
+      const id = Number((request.params as { id?: string }).id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(400).send({ error: { code: 'invalid_id', message: 'Invalid offering id.' } });
+      }
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const dataUrl = repo.getOfferingImage(runtime.db, id);
+        if (!dataUrl) return reply.code(404).send({ error: { code: 'not_found', message: 'Photo not found.' } });
+        const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+        if (!match) return reply.code(404).send({ error: { code: 'not_found', message: 'Photo not found.' } });
+        const buf = Buffer.from(match[2], 'base64');
+        return reply
+          .header('content-type', match[1])
+          .header('cache-control', 'public, max-age=31536000, immutable')
+          .send(buf);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/offerings`, { bodyLimit: 320 * 1024 }, async (request, reply) => {
       assertSameOrigin(request, config);
       const parsed = offeringSchema.safeParse(request.body);
       if (!parsed.success) {

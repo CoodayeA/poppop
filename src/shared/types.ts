@@ -408,6 +408,7 @@ export interface Note {
   visitorName: string | null;
   body: string;
   sketch?: SketchSpec | null;
+  seenAt?: string | null;
 }
 
 export type OfferingVerdict = 'kept' | 'remixed' | 'pondered';
@@ -418,8 +419,10 @@ export interface Offering {
   visitorName: string | null;
   item: OfferingId;
   body: string | null;
+  seenAt?: string | null;
   dropX?: number | null;
   dropZ?: number | null;
+  hasPhoto?: boolean;
   imageData?: string | null;
   verdict?: OfferingVerdict | null;
   verdictNote?: string | null;

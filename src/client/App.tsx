@@ -122,6 +122,8 @@ function ClearingScreen({
   const wsSendRef = useRef<((msg: Record<string, unknown>) => void) | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [awayDigest, setAwayDigest] = useState<string | null>(null);
+  const awayCheckedFor = useRef<string | null>(null);
   const [soundOn, setSoundOn] = useState(false);
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [spawnPrompt, setSpawnPrompt] = useState('');
@@ -553,6 +555,35 @@ function ClearingScreen({
   const clearingSlug = snapshot?.slug ?? slug;
 
   useEffect(() => {
+    if (!snapshot?.creature) return;
+    const keySlug = snapshot.slug ?? slug ?? 'home';
+    if (awayCheckedFor.current === keySlug) return;
+    awayCheckedFor.current = keySlug;
+    const storageKey = `poppop.lastSeen.${keySlug}`;
+    const prevRaw = localStorage.getItem(storageKey);
+    const nowMs = Date.now();
+    localStorage.setItem(storageKey, String(nowMs));
+    if (!prevRaw) return;
+    const prevMs = Number(prevRaw);
+    if (!Number.isFinite(prevMs) || nowMs - prevMs < 5 * 60_000) return;
+
+    const newJournals = snapshot.journal.filter((j) => Date.parse(j.createdAt) > prevMs);
+    const newCreations = snapshot.creations.filter((c) => Date.parse(c.createdAt) > prevMs);
+    const parts: string[] = [];
+    if (newJournals.length > 0) parts.push(`wrote “${newJournals[0].title}”`);
+    if (newCreations.length > 0) parts.push(`made ${newCreations.length} new work${newCreations.length > 1 ? 's' : ''}`);
+    if (parts.length > 0 || (snapshot.status === 'sleeping' && snapshot.dreams?.active)) {
+      const name = snapshot.creature.name;
+      const tail = snapshot.status === 'sleeping' && snapshot.dreams?.active ? ' — and is dreaming right now.' : '.';
+      setAwayDigest(
+        parts.length > 0
+          ? `While you were away, ${name} ${parts.join(' and ')}${tail}`
+          : `Welcome back — ${name} is dreaming beneath the clearing right now.`,
+      );
+    }
+  }, [snapshot, slug]);
+
+  useEffect(() => {
     const onTabKey = (e: KeyboardEvent) => {
       if (e.key !== 'Tab' || activeDream || insideHome || gazeMode) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -664,6 +695,7 @@ function ClearingScreen({
         }}
         onWhistle={() => {
           wsSendRef.current?.({ type: 'wisp_wave' });
+          if (canInteract) void postNudge('chime', user?.displayName ?? undefined, slug).catch(() => {});
           const name = snapshot?.creature?.name ?? 'Your PopPop';
           notify(`You whistled gently — ${name} perked up and waved!`);
         }}
@@ -893,6 +925,42 @@ function ClearingScreen({
           <button type="button" className="btn btn-paper" onClick={() => setLeaveHomeSeq((n) => n + 1)}>
             <DoorIcon width={16} height={16} />
             Step outside
+          </button>
+        </div>
+      )}
+
+      {awayDigest && !activeDream && !gazeMode && (
+        <div
+          className="away-digest-banner"
+          role="status"
+          style={{
+            position: 'fixed',
+            top: '68px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 18,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            padding: '8px 14px',
+            borderRadius: '999px',
+            background: 'rgba(251, 246, 234, 0.96)',
+            border: '1.5px solid rgba(58, 49, 36, 0.32)',
+            color: '#2c251c',
+            fontSize: '0.78rem',
+            fontWeight: 600,
+            boxShadow: '0 10px 26px rgba(10, 16, 12, 0.18)',
+            maxWidth: '90vw',
+          }}
+        >
+          <span>✦ {awayDigest}</span>
+          <button
+            type="button"
+            className="rn-close"
+            onClick={() => setAwayDigest(null)}
+            aria-label="Dismiss welcome back message"
+          >
+            ×
           </button>
         </div>
       )}

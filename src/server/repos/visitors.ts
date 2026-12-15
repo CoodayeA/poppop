@@ -37,6 +37,7 @@ type OfferingRow = {
   seen_at: string | null;
   drop_x?: number | null;
   drop_z?: number | null;
+  has_photo?: number;
   image_data?: string | null;
   verdict?: string | null;
   verdict_note?: string | null;
@@ -59,19 +60,22 @@ function mapNote(row: NoteRow): Note {
     visitorName: row.visitor_name,
     body: row.body,
     ...(sketch ? { sketch } : {}),
+    ...(row.seen_at ? { seenAt: row.seen_at } : {}),
   };
 }
 
 function mapOffering(row: OfferingRow): Offering {
+  const hasPhoto = Boolean(row.has_photo || (row.image_data && row.image_data.length > 0));
   return {
     id: row.id,
     createdAt: row.ts,
     visitorName: row.visitor_name,
     item: row.item as OfferingId,
     body: row.body,
+    ...(row.seen_at ? { seenAt: row.seen_at } : {}),
     ...(typeof row.drop_x === 'number' ? { dropX: row.drop_x } : {}),
     ...(typeof row.drop_z === 'number' ? { dropZ: row.drop_z } : {}),
-    ...(row.image_data ? { imageData: row.image_data } : {}),
+    ...(hasPhoto ? { hasPhoto: true } : {}),
     ...(row.verdict ? { verdict: row.verdict as Offering['verdict'] } : {}),
     ...(row.verdict_note ? { verdictNote: row.verdict_note } : {}),
   };
@@ -151,18 +155,29 @@ export function addOffering(
     body: input.body,
     ...(dropX !== null ? { dropX } : {}),
     ...(dropZ !== null ? { dropZ } : {}),
-    ...(imageData ? { imageData } : {}),
+    ...(imageData ? { hasPhoto: true } : {}),
   };
 }
 
 export function getOffering(db: Db, id: number): Offering | null {
-  const row = db.prepare('SELECT * FROM offerings WHERE id = ?').get(id) as OfferingRow | undefined;
+  const row = db
+    .prepare(
+      'SELECT id, ts, visitor_name, item, body, seen_at, drop_x, drop_z, (image_data IS NOT NULL AND length(image_data) > 0) AS has_photo, verdict, verdict_note FROM offerings WHERE id = ?',
+    )
+    .get(id) as OfferingRow | undefined;
   return row ? mapOffering(row) : null;
+}
+
+export function getOfferingImage(db: Db, id: number): string | null {
+  const row = db.prepare('SELECT image_data FROM offerings WHERE id = ?').get(id) as { image_data?: string | null } | undefined;
+  return row?.image_data ?? null;
 }
 
 export function listOfferings(db: Db, limit = 300): Offering[] {
   const rows = db
-    .prepare('SELECT id, ts, visitor_name, item, body, seen_at, drop_x, drop_z, image_data, verdict, verdict_note FROM offerings ORDER BY id ASC LIMIT ?')
+    .prepare(
+      'SELECT id, ts, visitor_name, item, body, seen_at, drop_x, drop_z, (image_data IS NOT NULL AND length(image_data) > 0) AS has_photo, verdict, verdict_note FROM offerings ORDER BY id ASC LIMIT ?',
+    )
     .all(limit) as unknown as OfferingRow[];
   return rows.map(mapOffering);
 }
@@ -170,7 +185,7 @@ export function listOfferings(db: Db, limit = 300): Offering[] {
 export function unseenOfferings(db: Db, limit = 30): Offering[] {
   const rows = db
     .prepare(
-      'SELECT id, ts, visitor_name, item, body, seen_at, drop_x, drop_z, image_data, verdict, verdict_note FROM offerings WHERE seen_at IS NULL ORDER BY id ASC LIMIT ?',
+      'SELECT id, ts, visitor_name, item, body, seen_at, drop_x, drop_z, (image_data IS NOT NULL AND length(image_data) > 0) AS has_photo, verdict, verdict_note FROM offerings WHERE seen_at IS NULL ORDER BY id ASC LIMIT ?',
     )
     .all(limit) as unknown as OfferingRow[];
   return rows.map(mapOffering);

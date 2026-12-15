@@ -10,3 +10,6 @@ coverage
 test-results
 playwright-report
 .amp/portals/*
+
+# iCloud / Finder sync conflict copies
+* 2.*

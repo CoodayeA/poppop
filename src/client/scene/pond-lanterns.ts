@@ -3,6 +3,7 @@
  */
 import * as THREE from 'three';
 import type { PondLantern } from '../../server/pond-lanterns';
+import { createGlowHalo } from './utils';
 
 interface LanternNode {
   id: number;
@@ -64,7 +65,10 @@ export class PondLanternsMesh {
       halo.rotation.x = -Math.PI / 2;
       halo.position.y = 0.02;
 
-      group.add(base, paper, halo);
+      const glow = createGlowHalo(l.color, 1.15, 0.58);
+      glow.position.y = 0.2;
+
+      group.add(base, paper, halo, glow);
       group.position.set(l.x, 0.02, l.z);
       this.root.add(group);
       this.nodes.push({ id: l.id, group, baseX: l.x, baseZ: l.z, phase: l.id * 1.25 });
