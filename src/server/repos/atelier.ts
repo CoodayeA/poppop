@@ -34,7 +34,9 @@ type CreationDbRow = {
   accent: string;
   anchor_place: string;
   anchor_x: number;
+  anchor_y?: number;
   anchor_z: number;
+  free_coords?: number;
   data: string;
   version: number;
   status: string;
@@ -50,7 +52,13 @@ function mapCreationRecord(row: CreationDbRow): CreationRecord {
     title: row.title,
     description: row.description,
     accent: row.accent,
-    anchor: { place: row.anchor_place as PlaceId, offsetX: row.anchor_x, offsetZ: row.anchor_z },
+    anchor: {
+      place: row.anchor_place as PlaceId,
+      offsetX: row.anchor_x,
+      offsetY: row.anchor_y ?? 0,
+      offsetZ: row.anchor_z,
+      freeCoords: row.free_coords === 1,
+    },
     data: row.data,
     version: row.version,
     status: row.status === 'deleted' ? 'deleted' : 'active',
@@ -71,9 +79,11 @@ export function createCreationRecord(db: Db, input: {
   ts?: string;
 }): CreationRecord {
   const ts = input.ts ?? new Date().toISOString();
+  const offsetY = input.anchor.offsetY ?? 0;
+  const freeCoords = input.anchor.freeCoords ? 1 : 0;
   const result = db.prepare(
-    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_z, data, version, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?)`,
+    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, version, status, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?)`,
   ).run(
     input.kind,
     input.title,
@@ -81,15 +91,17 @@ export function createCreationRecord(db: Db, input: {
     input.accent,
     input.anchor.place,
     input.anchor.offsetX,
+    offsetY,
     input.anchor.offsetZ,
+    freeCoords,
     input.data,
     ts,
     ts,
   );
   const id = idOf(result);
   db.prepare(
-    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_z, data, note, created_at)
-     VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, note, created_at)
+     VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.title,
@@ -97,7 +109,9 @@ export function createCreationRecord(db: Db, input: {
     input.accent,
     input.anchor.place,
     input.anchor.offsetX,
+    offsetY,
     input.anchor.offsetZ,
+    freeCoords,
     input.data,
     input.note ?? null,
     ts,
@@ -118,23 +132,27 @@ export function updateCreationRecord(db: Db, id: number, input: {
   if (!existing || existing.status !== 'active') return null;
   const ts = input.ts ?? new Date().toISOString();
   const version = existing.version + 1;
+  const offsetY = input.anchor.offsetY ?? 0;
+  const freeCoords = input.anchor.freeCoords ? 1 : 0;
   db.prepare(
-    `UPDATE creations SET title = ?, description = ?, accent = ?, anchor_place = ?, anchor_x = ?, anchor_z = ?, data = ?, version = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE creations SET title = ?, description = ?, accent = ?, anchor_place = ?, anchor_x = ?, anchor_y = ?, anchor_z = ?, free_coords = ?, data = ?, version = ?, updated_at = ? WHERE id = ?`,
   ).run(
     input.title,
     input.description,
     input.accent,
     input.anchor.place,
     input.anchor.offsetX,
+    offsetY,
     input.anchor.offsetZ,
+    freeCoords,
     input.data,
     version,
     ts,
     id,
   );
   db.prepare(
-    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_z, data, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     version,
@@ -143,7 +161,9 @@ export function updateCreationRecord(db: Db, id: number, input: {
     input.accent,
     input.anchor.place,
     input.anchor.offsetX,
+    offsetY,
     input.anchor.offsetZ,
+    freeCoords,
     input.data,
     input.note ?? null,
     ts,

@@ -103,6 +103,8 @@ function ClearingScreen({
   const [creatureProfileOpen, setCreatureProfileOpen] = useState(false);
   const [hatchPulseCounter, setHatchPulseCounter] = useState(0);
   const [hatchTapCount, setHatchTapCount] = useState(0);
+  const [viewPreset, setViewPreset] = useState<{ id: 'clearing' | 'underground' | 'cosmos' | 'wide'; seq: number } | null>(null);
+  const [focusTarget, setFocusTarget] = useState<{ x: number; y: number; z: number; seq: number } | null>(null);
   const [showIntro, setShowIntro] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => new Date());
@@ -474,6 +476,8 @@ function ClearingScreen({
         follow={follow}
         gaze={gazeMode}
         hatchPulseCounter={hatchPulseCounter}
+        viewPreset={viewPreset}
+        focusTarget={focusTarget}
         onSelectNote={openNote}
         onSelectOffering={openOffering}
         onSelectCreation={openCreation}
@@ -587,6 +591,27 @@ function ClearingScreen({
             <FollowIcon width={15} height={15} />
             {follow ? 'Following' : 'Follow'}
           </button>
+          <div className="view-preset-group" role="group" aria-label="Camera views">
+            {(['clearing', 'underground', 'cosmos', 'wide'] as const).map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`tool-button compact${viewPreset?.id === preset ? ' active' : ''}`}
+                onClick={() => {
+                  setFollow(false);
+                  setViewPreset((prev) => ({ id: preset, seq: (prev?.seq ?? 0) + 1 }));
+                }}
+              >
+                {preset === 'clearing'
+                  ? 'Clearing'
+                  : preset === 'underground'
+                    ? 'Underground'
+                    : preset === 'cosmos'
+                      ? 'Cosmos'
+                      : 'Horizon'}
+              </button>
+            ))}
+          </div>
         </div>
       )}
 
@@ -606,6 +631,11 @@ function ClearingScreen({
           onToggleBlockNeighbor={handleToggleBlockNeighbor}
           onSendPostcard={handleSendPostcard}
           onStartVisit={handleStartVisit}
+          onFocusPoint={(x, y, z) => {
+            setFollow(false);
+            setFocusTarget((prev) => ({ x, y, z, seq: (prev?.seq ?? 0) + 1 }));
+            if (window.innerWidth <= 900) setPanelOpen(false);
+          }}
         />
       )}
 

@@ -4,7 +4,15 @@ import * as repo from '../repo';
 import { errorMessage } from '../brain/errors';
 import { placeDisplayName, validateCreation } from '../atelier';
 import { awardSkills } from '../growth';
-import { MAX_ACTIVE_CREATIONS, MAX_CREATION_OFFSET, type CreationKind, type PlaceId } from '../../shared/catalog';
+import {
+  MAX_ACTIVE_CREATIONS,
+  MAX_CREATION_OFFSET,
+  MAX_WORLD_COORD,
+  MAX_WORLD_Y,
+  MIN_WORLD_Y,
+  type CreationKind,
+  type PlaceId,
+} from '../../shared/catalog';
 import type { AtelierRequest, BrainUsage, LiveAtelierState } from '../../shared/types';
 import type { RunnerDeps } from './types';
 
@@ -12,9 +20,13 @@ function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
-function clampOffset(value: number | undefined): number {
+function clampRange(value: number | undefined, min: number, max: number): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
-  return Math.min(MAX_CREATION_OFFSET, Math.max(-MAX_CREATION_OFFSET, value));
+  return Math.min(max, Math.max(min, value));
+}
+
+function clampOffset(value: number | undefined): number {
+  return clampRange(value, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET);
 }
 
 function safeAccent(value: string | undefined, fallback: string): string {
@@ -119,7 +131,9 @@ export class AtelierRunner {
     let accent: string;
     let place: PlaceId;
     let offsetX: number;
+    let offsetY: number;
     let offsetZ: number;
+    let freeCoords: boolean;
 
     if (request.action === 'revise') {
       const id = Number(request.creation_id);
@@ -132,16 +146,32 @@ export class AtelierRunner {
       title = request.title?.trim() || existing.title;
       idea = request.idea?.trim() || `Refine and improve "${existing.title}" while keeping its spirit.`;
       accent = safeAccent(request.accent, existing.accent);
+      const hasWorldCoords =
+        request.world_x !== undefined || request.world_y !== undefined || request.world_z !== undefined;
+      freeCoords = hasWorldCoords ? true : Boolean(existing.anchor.freeCoords);
       place = request.place ?? existing.anchor.place;
-      offsetX = clampOffset(request.offset_x ?? existing.anchor.offsetX);
-      offsetZ = clampOffset(request.offset_z ?? existing.anchor.offsetZ);
+      if (hasWorldCoords) {
+        offsetX = clampRange(request.world_x ?? existing.anchor.offsetX, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+        offsetY = clampRange(request.world_y ?? existing.anchor.offsetY ?? 0, MIN_WORLD_Y, MAX_WORLD_Y);
+        offsetZ = clampRange(request.world_z ?? existing.anchor.offsetZ, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+      } else if (freeCoords) {
+        offsetX = clampRange(request.offset_x ?? existing.anchor.offsetX, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+        offsetY = clampRange(request.offset_y ?? existing.anchor.offsetY ?? 0, MIN_WORLD_Y, MAX_WORLD_Y);
+        offsetZ = clampRange(request.offset_z ?? existing.anchor.offsetZ, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+      } else {
+        offsetX = clampOffset(request.offset_x ?? existing.anchor.offsetX);
+        offsetY = clampRange(request.offset_y ?? existing.anchor.offsetY ?? 0, MIN_WORLD_Y, MAX_WORLD_Y);
+        offsetZ = clampOffset(request.offset_z ?? existing.anchor.offsetZ);
+      }
     } else if (request.action === 'create') {
       if (request.kind !== 'web' && request.kind !== 'object') {
         fail('The atelier needs to know whether this is a web window or a 3D object.');
         return;
       }
-      if (!request.place || !request.title?.trim() || !request.idea?.trim()) {
-        fail('A new creation needs a title, an idea, and a place in the clearing.');
+      const hasWorldCoords =
+        request.world_x !== undefined || request.world_y !== undefined || request.world_z !== undefined;
+      if ((!request.place && !hasWorldCoords) || !request.title?.trim() || !request.idea?.trim()) {
+        fail('A new creation needs a title, an idea, and a place or coordinates in the world.');
         return;
       }
       const activeCount = repo.listCreationRecords(this.deps.db, { limit: 200 }).length;
@@ -153,9 +183,17 @@ export class AtelierRunner {
       title = request.title.trim();
       idea = request.idea.trim();
       accent = safeAccent(request.accent, creature.palette[1] ?? '#c98a3c');
-      place = request.place;
-      offsetX = clampOffset(request.offset_x ?? 0);
-      offsetZ = clampOffset(request.offset_z ?? 0);
+      place = request.place ?? 'hollow';
+      freeCoords = hasWorldCoords;
+      if (hasWorldCoords) {
+        offsetX = clampRange(request.world_x ?? 0, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+        offsetY = clampRange(request.world_y ?? 0, MIN_WORLD_Y, MAX_WORLD_Y);
+        offsetZ = clampRange(request.world_z ?? 0, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+      } else {
+        offsetX = clampOffset(request.offset_x ?? 0);
+        offsetY = clampRange(request.offset_y ?? 0, MIN_WORLD_Y, MAX_WORLD_Y);
+        offsetZ = clampOffset(request.offset_z ?? 0);
+      }
     } else {
       fail('Unknown atelier action.');
       return;
@@ -192,7 +230,9 @@ export class AtelierRunner {
           title,
           idea,
           accent,
-          placeName: placeDisplayName(place),
+          placeName: freeCoords
+            ? `world coordinates (${offsetX.toFixed(1)}, ${offsetY.toFixed(1)}, ${offsetZ.toFixed(1)})`
+            : `${placeDisplayName(place)}${offsetY !== 0 ? ` (elevation y=${offsetY.toFixed(1)})` : ''}`,
           existing: existing
             ? {
                 title: existing.title,
@@ -234,12 +274,13 @@ export class AtelierRunner {
     try {
       saved = transactional(this.deps.db, () => {
         const description = existing ? existing.description : idea;
+        const anchor = { place, offsetX, offsetY, offsetZ, freeCoords };
         const record = existing
           ? repo.updateCreationRecord(this.deps.db, existing.id, {
               title,
               description,
               accent,
-              anchor: { place, offsetX, offsetZ },
+              anchor,
               data: checked.data,
               note: idea,
               ts,
@@ -249,7 +290,7 @@ export class AtelierRunner {
               title,
               description,
               accent,
-              anchor: { place, offsetX, offsetZ },
+              anchor,
               data: checked.data,
               note: idea,
               ts,

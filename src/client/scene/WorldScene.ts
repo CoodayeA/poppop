@@ -7,6 +7,7 @@ import { Sky, computeTimeStyle, type TimeStyle } from './sky';
 import { Environment } from './environment';
 import { Creature } from './creature';
 import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
+import { buildWorldFeaturesGroup } from './world-features';
 import { disposeObject3D } from './utils';
 import { localHourFloat } from '../lib/format';
 
@@ -63,8 +64,12 @@ export class WorldScene {
   private creationsGroup: THREE.Group | null = null;
   private creationsSig = '';
   private creationAnimate: ((elapsed: number, dt: number) => void) | null = null;
+  private worldFeaturesGroup: THREE.Group | null = null;
+  private worldFeaturesSig = '';
+  private worldFeaturesAnimate: ((elapsed: number, dt: number) => void) | null = null;
   private clickables: THREE.Object3D[] = [];
   private lastArtifactId: number | null | undefined = undefined;
+  private cameraFly: { camPos: THREE.Vector3; target: THREE.Vector3; t: number } | null = null;
 
   private actType: string | null = null;
   private target: Vec2 | null = null;
@@ -103,22 +108,26 @@ export class WorldScene {
     this.renderer.domElement.classList.add('world-canvas');
     this.container.appendChild(this.renderer.domElement);
 
-    this.scene.fog = new THREE.Fog(0xcfdde0, 38, 135);
+    this.scene.fog = new THREE.Fog(0xcfdde0, 52, 240);
 
-    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+    this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 700);
     this.camera.position.set(2.2, 14.2, 25.4);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.set(2.2, 1.3, 0.4);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.06;
-    this.controls.enablePan = false;
-    this.controls.minDistance = 11;
-    this.controls.maxDistance = 40;
-    this.controls.minPolarAngle = 0.45;
-    this.controls.maxPolarAngle = 1.46;
+    this.controls.enablePan = true;
+    this.controls.panSpeed = 0.75;
+    this.controls.minDistance = 8;
+    this.controls.maxDistance = 120;
+    this.controls.minPolarAngle = 0.12;
+    this.controls.maxPolarAngle = Math.PI * 0.88;
     this.controls.rotateSpeed = 0.7;
     this.controls.zoomSpeed = 0.8;
+    this.controls.addEventListener('start', () => {
+      this.cameraFly = null;
+    });
     this.controls.update();
 
     this.hemi = new THREE.HemisphereLight(0xdfefff, 0x53603f, 0.8);
@@ -172,17 +181,30 @@ export class WorldScene {
     this.weather = snapshot.weather;
     this.actType = snapshot.act?.type ?? null;
 
-    const nextEnvSig = `${snapshot.biome ?? 'meadow'}:${snapshot.slug ?? 'home'}`;
+    const ws = snapshot.worldState;
+    const nextEnvSig = `${snapshot.biome ?? 'meadow'}:${snapshot.slug ?? 'home'}:${ws?.landRadius ?? 14}:${ws?.turfColor ?? ''}:${ws?.earthColor ?? ''}`;
     if (nextEnvSig !== this.envSig) {
       this.envSig = nextEnvSig;
       this.env.dispose();
       this.env = new Environment(this.scene, {
         biome: snapshot.biome ?? 'meadow',
         seedKey: snapshot.slug ?? 'home',
+        worldState: ws,
       });
+      const shadowHalf = Math.max(17, (ws?.landRadius ?? 14) + 6);
+      this.sunLight.shadow.camera.left = -shadowHalf;
+      this.sunLight.shadow.camera.right = shadowHalf;
+      this.sunLight.shadow.camera.top = shadowHalf;
+      this.sunLight.shadow.camera.bottom = -shadowHalf;
+      this.sunLight.shadow.camera.updateProjectionMatrix();
       this.lastArtifactId = undefined;
       this.rebuildClickables();
     }
+
+    this.sky.setCosmosOptions({
+      skyTint: ws?.skyTint ?? null,
+      starDensity: ws?.starDensity ?? 1,
+    });
 
     const hadCreature = Boolean(this.creature);
 
@@ -339,6 +361,26 @@ export class WorldScene {
       this.rebuildClickables();
     }
 
+    // Shaped terrain, islands, underground caverns, and cosmos features.
+    const wfSig = JSON.stringify([
+      snapshot.worldFeatures ?? [],
+      ws?.auroraColor ?? null,
+      ws?.planetaryRing ?? false,
+    ]);
+    if (wfSig !== this.worldFeaturesSig) {
+      this.worldFeaturesSig = wfSig;
+      if (this.worldFeaturesGroup) {
+        this.scene.remove(this.worldFeaturesGroup);
+        disposeObject3D(this.worldFeaturesGroup);
+        this.worldFeaturesGroup = null;
+        this.worldFeaturesAnimate = null;
+      }
+      const built = buildWorldFeaturesGroup(snapshot.worldFeatures ?? [], ws);
+      this.worldFeaturesGroup = built.group;
+      this.worldFeaturesAnimate = built.animate;
+      this.scene.add(this.worldFeaturesGroup);
+    }
+
     // The latest painting lives on the easel.
     const latestArtifactId = snapshot.artifacts[0]?.id ?? null;
     if (latestArtifactId !== this.lastArtifactId) {
@@ -353,6 +395,45 @@ export class WorldScene {
 
   setFollow(follow: boolean): void {
     this.follow = follow;
+  }
+
+  setViewPreset(preset: 'clearing' | 'underground' | 'cosmos' | 'wide'): void {
+    if (this.gazeMode !== null) return;
+    if (preset === 'clearing') {
+      this.cameraFly = {
+        camPos: new THREE.Vector3(2.2, 14.2, 25.4),
+        target: new THREE.Vector3(2.2, 1.3, 0.4),
+        t: 0,
+      };
+    } else if (preset === 'underground') {
+      this.cameraFly = {
+        camPos: new THREE.Vector3(14, -7.5, 22),
+        target: new THREE.Vector3(0, -6.5, 0),
+        t: 0,
+      };
+    } else if (preset === 'cosmos') {
+      this.cameraFly = {
+        camPos: new THREE.Vector3(10, 8, 38),
+        target: new THREE.Vector3(0, 26, -24),
+        t: 0,
+      };
+    } else {
+      this.cameraFly = {
+        camPos: new THREE.Vector3(24, 34, 48),
+        target: new THREE.Vector3(0, 2, 0),
+        t: 0,
+      };
+    }
+  }
+
+  focusPoint(x: number, y: number, z: number): void {
+    if (this.gazeMode !== null) return;
+    const target = new THREE.Vector3(x, y, z);
+    const camPos =
+      y > 12
+        ? new THREE.Vector3(x * 0.45, Math.max(4, y * 0.45), z * 0.45 + 22)
+        : new THREE.Vector3(x + 12, y + 7.5, z + 15);
+    this.cameraFly = { camPos, target, t: 0 };
   }
 
   triggerNudge(kind: NudgeKind): void {
@@ -420,6 +501,7 @@ export class WorldScene {
     this.sky.update(style, this.hour, this.weather, this.elapsed, dt);
     this.env.update(this.elapsed, style.night, this.weather, dt);
     this.creationAnimate?.(this.elapsed, dt);
+    this.worldFeaturesAnimate?.(this.elapsed, dt);
 
     if (this.target && this.creature) {
       const dx = this.target.x - this.current.x;
@@ -450,6 +532,18 @@ export class WorldScene {
       const settle = Math.min(1, dt * 2.6);
       this.controls.target.lerp(this.tmpVecA, settle);
       this.camera.position.lerp(this.tmpVecB, settle);
+    } else if (this.gazeMode === null && this.cameraFly) {
+      this.cameraFly.t += dt;
+      const lerpAmt = Math.min(1, dt * 4.5);
+      this.controls.target.lerp(this.cameraFly.target, lerpAmt);
+      this.camera.position.lerp(this.cameraFly.camPos, lerpAmt);
+      if (
+        this.cameraFly.t > 1.35 ||
+        (this.camera.position.distanceTo(this.cameraFly.camPos) < 0.25 &&
+          this.controls.target.distanceTo(this.cameraFly.target) < 0.2)
+      ) {
+        this.cameraFly = null;
+      }
     } else if (this.gazeMode === null && this.follow && this.creature) {
       this.tmpVecA.set(this.current.x, 1.0, this.current.z);
       this.tmpVecB.copy(this.tmpVecA).sub(this.controls.target).multiplyScalar(Math.min(1, dt * 2.4));

@@ -333,6 +333,50 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_visits_status ON visits(status);
   `,
+  `
+  ALTER TABLE creations ADD COLUMN anchor_y REAL NOT NULL DEFAULT 0;
+  ALTER TABLE creations ADD COLUMN free_coords INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE creation_versions ADD COLUMN anchor_y REAL NOT NULL DEFAULT 0;
+  ALTER TABLE creation_versions ADD COLUMN free_coords INTEGER NOT NULL DEFAULT 0;
+
+  CREATE TABLE world_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    land_radius REAL NOT NULL DEFAULT 14,
+    turf_color TEXT,
+    earth_color TEXT,
+    sky_tint TEXT,
+    aurora_color TEXT,
+    star_density REAL NOT NULL DEFAULT 1,
+    planetary_ring INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE world_features (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL,
+    x REAL NOT NULL DEFAULT 0,
+    y REAL NOT NULL DEFAULT 0,
+    z REAL NOT NULL DEFAULT 0,
+    spec_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_world_features_status ON world_features(status, kind);
+
+  CREATE TABLE expeditions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    realm TEXT NOT NULL,
+    destination TEXT NOT NULL,
+    vessel TEXT NOT NULL,
+    discovery TEXT NOT NULL,
+    relic_title TEXT
+  );
+  CREATE INDEX idx_expeditions_ts ON expeditions(ts);
+  `,
 ];
 
 export function migrate(db: Db): void {

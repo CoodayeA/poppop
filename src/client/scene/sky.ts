@@ -99,6 +99,8 @@ export class Sky {
   private readonly rainPositions: Float32Array;
   private readonly rainSpeeds: Float32Array;
   private lastDomeKey = '';
+  private skyTint: THREE.Color | null = null;
+  private starDensity = 1;
   private readonly tempColor = new THREE.Color();
 
   constructor(private readonly scene: THREE.Scene) {
@@ -116,18 +118,18 @@ export class Sky {
       fog: false,
     });
     this.domeMaterial.toneMapped = false;
-    const dome = new THREE.Mesh(new THREE.SphereGeometry(100, 32, 24), this.domeMaterial);
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(220, 32, 24), this.domeMaterial);
     dome.renderOrder = -20;
     dome.frustumCulled = false;
     scene.add(dome);
 
     // --- stars ------------------------------------------------------------
-    const starCount = 700;
+    const starCount = 1200;
     const starPositions = new Float32Array(starCount * 3);
     const rand = mulberry32(42);
     for (let i = 0; i < starCount; i += 1) {
-      const y = 5 + rand() * 78;
-      const radius = Math.sqrt(Math.max(0, 86 * 86 - y * y));
+      const y = 5 + rand() * 140;
+      const radius = Math.sqrt(Math.max(0, 175 * 175 - y * y));
       const theta = rand() * Math.PI * 2;
       starPositions[i * 3] = Math.cos(theta) * radius;
       starPositions[i * 3 + 1] = y;
@@ -307,15 +309,29 @@ export class Sky {
     this.rainSpeeds = rainSpeeds;
   }
 
+  setCosmosOptions(opts: { skyTint?: string | null; starDensity?: number }): void {
+    const nextTint = opts.skyTint ? new THREE.Color(opts.skyTint) : null;
+    const tintChanged =
+      (nextTint === null) !== (this.skyTint === null) ||
+      (nextTint && this.skyTint && nextTint.getHex() !== this.skyTint.getHex());
+    if (tintChanged) {
+      this.skyTint = nextTint;
+      this.lastDomeKey = '';
+    }
+    this.starDensity = Math.max(0.2, Math.min(3, opts.starDensity ?? 1));
+  }
+
   private redrawDome(style: TimeStyle): void {
-    const key = `${colorKey(style.top)}|${colorKey(style.bottom)}`;
+    const topColor = this.skyTint ? style.top.clone().lerp(this.skyTint, 0.35) : style.top;
+    const bottomColor = this.skyTint ? style.bottom.clone().lerp(this.skyTint, 0.18) : style.bottom;
+    const key = `${colorKey(topColor)}|${colorKey(bottomColor)}`;
     if (key === this.lastDomeKey) return;
     this.lastDomeKey = key;
     const ctx = this.domeCanvas.getContext('2d');
     if (!ctx) return;
     const gradient = ctx.createLinearGradient(0, 0, 0, this.domeCanvas.height);
-    gradient.addColorStop(0, style.top.getStyle());
-    gradient.addColorStop(1, style.bottom.getStyle());
+    gradient.addColorStop(0, topColor.getStyle());
+    gradient.addColorStop(1, bottomColor.getStyle());
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, this.domeCanvas.width, this.domeCanvas.height);
     this.domeTexture.needsUpdate = true;
@@ -324,7 +340,9 @@ export class Sky {
   update(style: TimeStyle, hour: number, weather: Weather, elapsed: number, dt: number): void {
     this.redrawDome(style);
 
-    this.starMaterial.opacity = Math.min(1, style.night * 0.95);
+    const starBoost = Math.max(0, (this.starDensity - 1) * 0.28);
+    this.starMaterial.opacity = Math.min(1, style.night * Math.min(1, 0.85 * this.starDensity) + starBoost);
+    this.starMaterial.size = 0.55 + Math.max(0, this.starDensity - 1) * 0.25;
     this.fireflyMaterial.opacity = Math.min(0.95, style.night * 0.95);
 
     // Sun by day, moon by night.

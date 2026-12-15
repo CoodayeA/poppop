@@ -699,11 +699,24 @@ export type { Artifact };
 
 interface CreationAnimationEntry {
   mesh: THREE.Mesh;
-  type: 'spin' | 'bob' | 'pulse' | 'none';
+  type: 'spin' | 'bob' | 'pulse' | 'orbit' | 'sway' | 'float' | 'none';
   speed: number;
   phase: number;
   basePosition: THREE.Vector3;
+  baseRotation: THREE.Euler;
   baseScale: THREE.Vector3;
+}
+
+function createWedgeGeometry(): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  s.moveTo(-0.5, -0.5);
+  s.lineTo(0.5, -0.5);
+  s.lineTo(0, 0.5);
+  s.closePath();
+  const geo = new THREE.ExtrudeGeometry(s, { depth: 1, bevelEnabled: false });
+  geo.translate(0, 0, -0.5);
+  geo.computeVertexNormals();
+  return geo;
 }
 
 function unitGeometry(type: string): THREE.BufferGeometry {
@@ -718,6 +731,21 @@ function unitGeometry(type: string): THREE.BufferGeometry {
       return new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
     case 'torus':
       return new THREE.TorusGeometry(0.5, 0.16, 8, 18);
+    case 'octa':
+      return new THREE.OctahedronGeometry(0.5, 0);
+    case 'dodeca':
+      return new THREE.DodecahedronGeometry(0.5, 0);
+    case 'ring': {
+      const geo = new THREE.TorusGeometry(0.5, 0.08, 6, 20);
+      geo.rotateX(Math.PI / 2);
+      return geo;
+    }
+    case 'capsule':
+      return new THREE.CapsuleGeometry(0.28, 0.44, 6, 10);
+    case 'plane':
+      return new THREE.BoxGeometry(1, 0.04, 1);
+    case 'wedge':
+      return createWedgeGeometry();
     case 'icosa':
     default:
       return new THREE.IcosahedronGeometry(0.5, 1);
@@ -750,13 +778,15 @@ function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, anima
         speed: shape.speed ?? 0.8,
         phase: index * 1.37,
         basePosition: mesh.position.clone(),
+        baseRotation: mesh.rotation.clone(),
         baseScale: mesh.scale.clone(),
       });
     }
   });
-  if (spec.light) {
-    const light = new THREE.PointLight(spec.light.color, spec.light.intensity, spec.light.distance ?? 9, 2);
-    light.position.set(spec.light.position[0], spec.light.position[1], spec.light.position[2]);
+  const allLights = [...(spec.light ? [spec.light] : []), ...(spec.lights ?? [])].slice(0, 4);
+  for (const l of allLights) {
+    const light = new THREE.PointLight(l.color, l.intensity, l.distance ?? 12, 2);
+    light.position.set(l.position[0], l.position[1], l.position[2]);
     group.add(light);
   }
   group.userData = { kind: 'creation', id: creation.id };
@@ -838,27 +868,41 @@ export function buildCreationsGroup(creations: Creation[]): {
   const animations: CreationAnimationEntry[] = [];
   for (const creation of creations) {
     const place = PLACES[creation.anchor.place];
-    if (!place) continue;
-    const x = place.feature.x + creation.anchor.offsetX;
-    const z = place.feature.z + creation.anchor.offsetZ;
+    const x = creation.anchor.freeCoords
+      ? creation.anchor.offsetX
+      : (place?.feature.x ?? 0) + creation.anchor.offsetX;
+    const y = creation.anchor.offsetY ?? 0;
+    const z = creation.anchor.freeCoords
+      ? creation.anchor.offsetZ
+      : (place?.feature.z ?? 0) + creation.anchor.offsetZ;
     let entry: THREE.Group;
     if (creation.kind === 'web') {
       entry = buildWebInstallation(creation);
-      entry.position.set(x, 0, z);
+      entry.position.set(x, y, z);
       entry.rotation.y = faceCenterRotation(x, z);
     } else {
       entry = creation.spec ? buildObjectCreation(creation.spec, creation, animations) : new THREE.Group();
-      entry.position.set(x, 0, z);
+      entry.position.set(x, y, z);
     }
     group.add(entry);
   }
   return {
     group,
-    animate: (elapsed: number, _dt: number) => {
+    animate: (elapsed: number, dt: number) => {
       for (const anim of animations) {
-        if (anim.type === 'spin') anim.mesh.rotation.y += _dt * anim.speed * 0.8;
+        if (anim.type === 'spin') anim.mesh.rotation.y += dt * anim.speed * 0.8;
         else if (anim.type === 'bob') anim.mesh.position.y = anim.basePosition.y + Math.sin(elapsed * anim.speed + anim.phase) * 0.15;
-        else if (anim.type === 'pulse') {
+        else if (anim.type === 'float') anim.mesh.position.y = anim.basePosition.y + Math.sin(elapsed * anim.speed * 0.7 + anim.phase) * 0.35;
+        else if (anim.type === 'sway') {
+          anim.mesh.rotation.z = anim.baseRotation.z + Math.sin(elapsed * anim.speed + anim.phase) * 0.12;
+          anim.mesh.rotation.x = anim.baseRotation.x + Math.cos(elapsed * anim.speed * 0.8 + anim.phase) * 0.06;
+        } else if (anim.type === 'orbit') {
+          const r = Math.hypot(anim.basePosition.x, anim.basePosition.z);
+          const baseA = Math.atan2(anim.basePosition.z, anim.basePosition.x);
+          const a = baseA + elapsed * anim.speed * 0.6;
+          anim.mesh.position.x = Math.cos(a) * r;
+          anim.mesh.position.z = Math.sin(a) * r;
+        } else if (anim.type === 'pulse') {
           const factor = 1 + Math.sin(elapsed * anim.speed * 1.6 + anim.phase) * 0.06;
           anim.mesh.scale.copy(anim.baseScale).multiplyScalar(factor);
         }

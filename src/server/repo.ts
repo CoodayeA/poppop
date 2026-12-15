@@ -6,3 +6,4 @@ export * from './repos/gaze';
 export * from './repos/proposals';
 export * from './repos/interactions';
 export * from './repos/social';
+export * from './repos/world';

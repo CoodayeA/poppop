@@ -5,7 +5,7 @@ import { capitalize, formatAge, formatDateTime, formatRelative } from '../lib/fo
 import { navigate } from '../lib/router';
 import { CloseIcon } from './Icons';
 
-export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'eyes' | 'visitors' | 'neighbors';
+export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
 
 interface SidePanelProps {
   snapshot: WorldSnapshot;
@@ -22,6 +22,7 @@ interface SidePanelProps {
   onToggleBlockNeighbor?: (handle: string, blocked: boolean) => Promise<void>;
   onSendPostcard?: (handle: string, message: string) => Promise<void>;
   onStartVisit?: (handle: string) => Promise<void>;
+  onFocusPoint?: (x: number, y: number, z: number) => void;
 }
 
 function ReactionBar({
@@ -69,6 +70,7 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: 'projects', label: 'Projects' },
   { id: 'artifacts', label: 'Artifacts' },
   { id: 'atelier', label: 'Atelier' },
+  { id: 'world', label: 'World' },
   { id: 'eyes', label: 'Eyes' },
   { id: 'visitors', label: 'Visitors' },
   { id: 'neighbors', label: 'Neighbors' },
@@ -519,7 +521,10 @@ function AtelierTab({
                 <span className="creation-top">
                   <span className="creation-kind">{kindLabel(creation.kind)}</span>
                   <span className="creation-meta">
-                    v{creation.version} · {PLACES[creation.anchor.place]?.name ?? creation.anchor.place}
+                    v{creation.version} ·{' '}
+                    {creation.anchor.freeCoords
+                      ? `(${Math.round(creation.anchor.offsetX)}, ${Math.round(creation.anchor.offsetY ?? 0)}, ${Math.round(creation.anchor.offsetZ)})`
+                      : PLACES[creation.anchor.place]?.name ?? creation.anchor.place}
                   </span>
                 </span>
                 <span className="creation-title">{creation.title}</span>
@@ -874,6 +879,122 @@ function NeighborsTab({
   );
 }
 
+function WorldTab({
+  snapshot,
+  onFocusPoint,
+}: {
+  snapshot: WorldSnapshot;
+  onFocusPoint?: (x: number, y: number, z: number) => void;
+}) {
+  const ws = snapshot.worldState;
+  const features = snapshot.worldFeatures ?? [];
+  const expeditions = snapshot.expeditions ?? [];
+  const creatureName = snapshot.creature?.name ?? 'Your PopPop';
+
+  const kindBadge: Record<string, string> = {
+    island: 'Island',
+    cavern: 'Underground',
+    sculpt: 'Terrain',
+    cosmos: 'Cosmos',
+  };
+
+  return (
+    <div className="tab-content">
+      <section className="panel-section first">
+        <h2 className="eyebrow">World &amp; Firmament</h2>
+        <div className="world-stat-row">
+          <div className="world-stat-pill">
+            <span>Land radius</span>
+            <strong>{Math.round(ws?.landRadius ?? 14)}m</strong>
+          </div>
+          <div className="world-stat-pill">
+            <span>Stars</span>
+            <strong>{ws && ws.starDensity > 1.3 ? 'Dense' : 'Clear'}</strong>
+          </div>
+          {ws?.auroraColor && (
+            <div className="world-stat-pill">
+              <span>Aurora</span>
+              <span className="world-color-dot" style={{ backgroundColor: ws.auroraColor }} />
+            </div>
+          )}
+          {ws?.planetaryRing && (
+            <div className="world-stat-pill">
+              <span>Sky Ring</span>
+              <strong>Active</strong>
+            </div>
+          )}
+        </div>
+        <p className="empty-note">
+          Drag to orbit, right-drag or two-finger drag to pan, and tilt down to explore beneath the island.
+        </p>
+      </section>
+
+      <section className="panel-section">
+        <h2 className="eyebrow">Shaped Land, Caverns &amp; Cosmos ({features.length})</h2>
+        {features.length === 0 ? (
+          <Empty>{`Nothing sculpted beyond the clearing yet. ${creatureName} can expand the land, dig underground caverns, raise islands, or paint the cosmos.`}</Empty>
+        ) : (
+          <ul className="world-feature-list">
+            {features.map((f) => {
+              const focusCoords =
+                f.kind === 'cosmos'
+                  ? {
+                      x: Math.cos(f.spec.angle ?? (f.id * 1.25) % (Math.PI * 2)) * (f.spec.orbitRadius ?? 46),
+                      y: f.spec.elevation ?? (f.y || 26),
+                      z: Math.sin(f.spec.angle ?? (f.id * 1.25) % (Math.PI * 2)) * (f.spec.orbitRadius ?? 46),
+                    }
+                  : { x: f.x, y: f.y, z: f.z };
+              return (
+                <li key={f.id} className="world-feature-card">
+                  <div className="world-feature-head">
+                    <span className="creation-kind">{kindBadge[f.kind] ?? f.kind}</span>
+                    <span className="creation-meta">
+                      ({Math.round(f.x)}, {Math.round(f.y)}, {Math.round(f.z)})
+                    </span>
+                  </div>
+                  <strong>{f.name}</strong>
+                  <p>{f.description}</p>
+                  {onFocusPoint && (
+                    <button
+                      type="button"
+                      className="btn-inline"
+                      onClick={() => onFocusPoint(focusCoords.x, focusCoords.y, focusCoords.z)}
+                    >
+                      Focus camera
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section className="panel-section">
+        <h2 className="eyebrow">Expeditions &amp; Voyages ({expeditions.length})</h2>
+        {expeditions.length === 0 ? (
+          <Empty>{`${creatureName} has not logged any expeditions beneath the earth or across the cosmos yet.`}</Empty>
+        ) : (
+          <ul className="world-feature-list">
+            {expeditions.map((exp) => (
+              <li key={exp.id} className="expedition-card">
+                <div className="world-feature-head">
+                  <span className="creation-kind">{exp.realm}</span>
+                  <span className="creation-meta">{formatRelative(exp.ts)}</span>
+                </div>
+                <strong>{exp.destination}</strong>
+                <span className="expedition-vessel">via {exp.vessel}</span>
+                <p>{exp.discovery}</p>
+                {exp.relicTitle && <span className="relic-tag">Relic: {exp.relicTitle}</span>}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </div>
+  );
+}
+
 export function SidePanel({
   snapshot,
   activeTab,
@@ -889,6 +1010,7 @@ export function SidePanel({
   onToggleBlockNeighbor,
   onSendPostcard,
   onStartVisit,
+  onFocusPoint,
 }: SidePanelProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -928,6 +1050,7 @@ export function SidePanel({
           <ArtifactsTab snapshot={snapshot} onOpenArtifact={onOpenArtifact} onToggleReaction={onToggleReaction} />
         )}
         {activeTab === 'atelier' && <AtelierTab snapshot={snapshot} onOpenCreation={onOpenCreation} />}
+        {activeTab === 'world' && <WorldTab snapshot={snapshot} onFocusPoint={onFocusPoint} />}
         {activeTab === 'eyes' && <EyesTab snapshot={snapshot} />}
         {activeTab === 'visitors' && (
           <VisitorsTab snapshot={snapshot} onOpenNote={onOpenNote} onOpenOffering={onOpenOffering} />

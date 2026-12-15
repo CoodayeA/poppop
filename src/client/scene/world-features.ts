@@ -1,0 +1,522 @@
+import * as THREE from 'three';
+import type { WorldFeature, WorldState } from '../../shared/types';
+import { flatStandard, mulberry32 } from './utils';
+
+interface FeatureAnim {
+  update: (elapsed: number, dt: number) => void;
+}
+
+function buildIslandFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.Group {
+  const group = new THREE.Group();
+  const radius = Math.max(2, Math.min(14, feature.spec.radius ?? 5));
+  const height = Math.max(1.5, Math.min(10, feature.spec.height ?? 3.6));
+  const turfColor = feature.spec.turfColor ?? '#7ca25a';
+  const rockColor = feature.spec.rockColor ?? '#624b3a';
+
+  const body = new THREE.Group();
+  body.position.set(feature.x, feature.y, feature.z);
+
+  const grassMat = flatStandard(turfColor);
+  const rockMat = flatStandard(rockColor);
+  const darkRockMat = flatStandard('#46362b');
+
+  const topDisc = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius * 0.82, 0.9, 16),
+    [rockMat, grassMat, rockMat],
+  );
+  topDisc.position.y = -0.45;
+  topDisc.castShadow = true;
+  topDisc.receiveShadow = true;
+  body.add(topDisc);
+
+  const taper = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.8, radius * 0.24, height, 10),
+    darkRockMat,
+  );
+  taper.position.y = -0.9 - height * 0.5;
+  taper.castShadow = true;
+  body.add(taper);
+
+  const rand = mulberry32(feature.id * 97 + 13);
+  const treeCount = Math.min(5, Math.max(1, Math.floor(radius / 2)));
+  for (let i = 0; i < treeCount; i += 1) {
+    const angle = rand() * Math.PI * 2;
+    const dist = rand() * radius * 0.58;
+    const tx = Math.cos(angle) * dist;
+    const tz = Math.sin(angle) * dist;
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.16, 0.9, 6), flatStandard('#6e5138'));
+    trunk.position.set(tx, 0.45, tz);
+    trunk.castShadow = true;
+    body.add(trunk);
+    const crown = new THREE.Mesh(new THREE.IcosahedronGeometry(0.58 + rand() * 0.28, 0), grassMat);
+    crown.position.set(tx, 1.05, tz);
+    crown.castShadow = true;
+    body.add(crown);
+  }
+
+  group.add(body);
+
+  if (feature.spec.bridgeToCenter) {
+    const startX = 0;
+    const startZ = 0;
+    const endX = feature.x;
+    const endZ = feature.z;
+    const fullDist = Math.hypot(endX - startX, endZ - startZ);
+    if (fullDist > 2) {
+      const dirX = (endX - startX) / fullDist;
+      const dirZ = (endZ - startZ) / fullDist;
+      const anchorStartDist = 11.5;
+      const anchorEndDist = Math.max(anchorStartDist + 1.5, fullDist - radius * 0.78);
+      const steps = Math.min(28, Math.max(8, Math.floor((anchorEndDist - anchorStartDist) / 1.05)));
+      const plankMat = flatStandard('#8d6945');
+      const spanLen = anchorEndDist - anchorStartDist;
+      for (let i = 0; i <= steps; i += 1) {
+        const t = i / steps;
+        const distAlong = anchorStartDist + spanLen * t;
+        const sag = -Math.sin(t * Math.PI) * 0.85;
+        const py = feature.y * t + sag + 0.14;
+        const px = dirX * distAlong;
+        const pz = dirZ * distAlong;
+        const plank = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.11, 0.52), plankMat);
+        plank.position.set(px, py, pz);
+        plank.rotation.y = Math.atan2(dirX, dirZ);
+        plank.castShadow = true;
+        plank.receiveShadow = true;
+        group.add(plank);
+      }
+    }
+  }
+
+  const baseY = feature.y;
+  const phase = (feature.id * 1.3) % (Math.PI * 2);
+  anims.push({
+    update: (elapsed) => {
+      if (baseY > 0.4) {
+        body.position.y = baseY + Math.sin(elapsed * 0.65 + phase) * 0.22;
+      }
+    },
+  });
+
+  return group;
+}
+
+function buildCavernFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.Group {
+  const group = new THREE.Group();
+  const radius = Math.max(2, Math.min(9, feature.spec.radius ?? 4.2));
+  const depth = Math.max(2.5, Math.min(20, Math.abs(feature.spec.depth ?? (Math.abs(feature.y) || 7))));
+  const wallColor = feature.spec.wallColor ?? '#4a433d';
+  const floorColor = feature.spec.floorColor ?? '#342e2a';
+  const glowColor = feature.spec.glowColor ?? '#72d9cc';
+
+  const wallMat = flatStandard(wallColor, { side: THREE.DoubleSide });
+  const floorMat = flatStandard(floorColor);
+  const rimMat = flatStandard('#756e64');
+  const woodMat = flatStandard('#7d5a3b');
+
+  // Surface stone entrance shaft
+  const shaftX = feature.x;
+  const shaftZ = feature.z;
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.22, 7, 14), rimMat);
+  rim.rotation.x = Math.PI / 2;
+  rim.position.set(shaftX, 0.14, shaftZ);
+  rim.castShadow = true;
+  group.add(rim);
+
+  const holeDark = new THREE.Mesh(
+    new THREE.CircleGeometry(0.84, 14),
+    new THREE.MeshBasicMaterial({ color: '#0d0c0b' }),
+  );
+  holeDark.rotation.x = -Math.PI / 2;
+  holeDark.position.set(shaftX, 0.04, shaftZ);
+  group.add(holeDark);
+
+  const shaftHeight = Math.max(2, depth - 1.5);
+  const shaftTube = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.82, 0.9, shaftHeight, 10, 1, true),
+    wallMat,
+  );
+  shaftTube.position.set(shaftX, -shaftHeight * 0.5 - 0.1, shaftZ);
+  group.add(shaftTube);
+
+  if (feature.spec.hasStairs !== false) {
+    const rungCount = Math.min(18, Math.max(4, Math.floor(depth * 1.4)));
+    for (let i = 0; i < rungCount; i += 1) {
+      const a = i * 0.55;
+      const rung = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.09, 0.24), woodMat);
+      rung.position.set(
+        shaftX + Math.cos(a) * 0.42,
+        -0.4 - (i / rungCount) * (depth - 0.8),
+        shaftZ + Math.sin(a) * 0.42,
+      );
+      rung.rotation.y = -a;
+      group.add(rung);
+    }
+  }
+
+  // Open cutaway subterranean grotto chamber so orbiting down reveals the illuminated interior
+  const chamberGroup = new THREE.Group();
+  chamberGroup.position.set(shaftX, -depth, shaftZ);
+
+  const floor = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.9, 0.6, 16), floorMat);
+  floor.position.y = -0.3;
+  floor.receiveShadow = true;
+  chamberGroup.add(floor);
+
+  const chamberHeight = Math.max(2.6, Math.min(6, radius * 0.85));
+  const backShell = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.98, radius * 1.02, chamberHeight, 16, 1, true, Math.PI * 0.55, Math.PI * 1.15),
+    wallMat,
+  );
+  backShell.position.y = chamberHeight * 0.5;
+  chamberGroup.add(backShell);
+
+  const capRoof = new THREE.Mesh(
+    new THREE.ConeGeometry(radius * 1.06, 1.4, 14),
+    wallMat,
+  );
+  capRoof.position.y = chamberHeight + 0.6;
+  chamberGroup.add(capRoof);
+
+  // Interior pillars
+  for (const side of [-1, 1]) {
+    const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, chamberHeight, 7), rimMat);
+    pillar.position.set(side * (radius * 0.65), chamberHeight * 0.5, -radius * 0.28);
+    chamberGroup.add(pillar);
+  }
+
+  if (feature.spec.hasCrystal !== false) {
+    const crystalMat = new THREE.MeshStandardMaterial({
+      color: glowColor,
+      emissive: new THREE.Color(glowColor),
+      emissiveIntensity: 1.1,
+      roughness: 0.28,
+      metalness: 0.15,
+      flatShading: true,
+    });
+    const cRand = mulberry32(feature.id * 41 + 9);
+    const crystals: THREE.Mesh[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const ang = (i / 6) * Math.PI * 2 + cRand() * 0.4;
+      const dist = radius * (0.28 + cRand() * 0.42);
+      const h = 0.7 + cRand() * 1.25;
+      const crystal = new THREE.Mesh(new THREE.ConeGeometry(0.26, h, 5), crystalMat);
+      crystal.position.set(Math.cos(ang) * dist, h * 0.5, Math.sin(ang) * dist);
+      crystal.rotation.set((cRand() - 0.5) * 0.3, cRand() * 2, (cRand() - 0.5) * 0.3);
+      chamberGroup.add(crystal);
+      crystals.push(crystal);
+    }
+    const glowLight = new THREE.PointLight(glowColor, 2.8, Math.max(10, radius * 3.5), 1.6);
+    glowLight.position.set(0, chamberHeight * 0.65, 0);
+    chamberGroup.add(glowLight);
+
+    anims.push({
+      update: (elapsed) => {
+        glowLight.intensity = 2.4 + Math.sin(elapsed * 1.8 + feature.id) * 0.55;
+        crystals.forEach((c, idx) => {
+          c.rotation.y += 0.002 * (idx % 2 === 0 ? 1 : -1);
+        });
+      },
+    });
+  }
+
+  group.add(chamberGroup);
+  return group;
+}
+
+function buildSculptFeature(feature: WorldFeature): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(feature.x, feature.y, feature.z);
+  const radius = Math.max(1.5, Math.min(10, feature.spec.radius ?? 4));
+  const height = Math.max(0.4, Math.min(12, feature.spec.height ?? 3));
+  const primary = feature.spec.color ?? '#7ca25a';
+  const secondary = feature.spec.secondaryColor ?? '#6d685e';
+  const matA = flatStandard(primary);
+  const matB = flatStandard(secondary);
+
+  switch (feature.spec.subkind) {
+    case 'pond': {
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.38, 6, 18), matB);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 0.08;
+      group.add(rim);
+      const water = new THREE.Mesh(
+        new THREE.CircleGeometry(radius * 0.92, 18),
+        flatStandard(primary === '#7ca25a' ? '#498e98' : primary, { roughness: 0.2, metalness: 0.18 }),
+      );
+      water.rotation.x = -Math.PI / 2;
+      water.position.y = 0.06;
+      water.receiveShadow = true;
+      group.add(water);
+      break;
+    }
+    case 'cliff': {
+      for (let i = 0; i < 3; i += 1) {
+        const tierR = radius * (1 - i * 0.24);
+        const tierH = height * (0.45 - i * 0.08);
+        const tier = new THREE.Mesh(
+          new THREE.CylinderGeometry(tierR * 0.78, tierR, tierH, 7),
+          i === 2 ? matA : matB,
+        );
+        tier.position.set((i - 1) * 0.35, tierH * 0.5 + i * (height * 0.28), 0);
+        tier.castShadow = true;
+        tier.receiveShadow = true;
+        group.add(tier);
+      }
+      break;
+    }
+    case 'terrace': {
+      const steps = 4;
+      for (let i = 0; i < steps; i += 1) {
+        const w = radius * (1 - i * 0.18);
+        const h = height / steps;
+        const slab = new THREE.Mesh(new THREE.CylinderGeometry(w, w, h, 10), i % 2 === 0 ? matA : matB);
+        slab.position.y = h * (i + 0.5);
+        slab.castShadow = true;
+        slab.receiveShadow = true;
+        group.add(slab);
+      }
+      break;
+    }
+    case 'arch': {
+      const legDist = radius * 0.75;
+      for (const side of [-1, 1]) {
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.72, height, 7), matB);
+        pillar.position.set(side * legDist, height * 0.5, 0);
+        pillar.rotation.z = side * 0.16;
+        pillar.castShadow = true;
+        group.add(pillar);
+      }
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(legDist, 0.42, 7, 14, Math.PI), matA);
+      arch.position.y = height * 0.85;
+      arch.castShadow = true;
+      group.add(arch);
+      break;
+    }
+    case 'garden_grove': {
+      const gRand = mulberry32(feature.id * 59);
+      for (let i = 0; i < 5; i += 1) {
+        const a = (i / 5) * Math.PI * 2 + gRand() * 0.4;
+        const d = i === 0 ? 0 : radius * (0.4 + gRand() * 0.35);
+        const h = height * (0.65 + gRand() * 0.45);
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, h * 0.5, 6), flatStandard('#6e5138'));
+        trunk.position.set(Math.cos(a) * d, h * 0.25, Math.sin(a) * d);
+        trunk.castShadow = true;
+        group.add(trunk);
+        const canopy = new THREE.Mesh(new THREE.IcosahedronGeometry(0.85 + gRand() * 0.45, 0), matA);
+        canopy.position.set(Math.cos(a) * d, h * 0.68, Math.sin(a) * d);
+        canopy.castShadow = true;
+        group.add(canopy);
+      }
+      break;
+    }
+    case 'hill':
+    default: {
+      const mound = new THREE.Mesh(new THREE.ConeGeometry(radius, height * 1.4, 10), matA);
+      mound.position.y = height * 0.45;
+      mound.scale.set(1, 0.65, 1);
+      mound.castShadow = true;
+      mound.receiveShadow = true;
+      group.add(mound);
+      break;
+    }
+  }
+
+  return group;
+}
+
+function buildCosmosFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.Group {
+  const group = new THREE.Group();
+  const orbitR = Math.max(26, Math.min(90, feature.spec.orbitRadius ?? (Math.hypot(feature.x, feature.z) || 46)));
+  const elevation = Math.max(8, Math.min(68, feature.spec.elevation ?? (feature.y || 26)));
+  const startAngle = feature.spec.angle ?? (feature.id * 1.25) % (Math.PI * 2);
+  const speed = feature.spec.speed ?? 0.05;
+  const size = Math.max(1, Math.min(12, feature.spec.size ?? 4));
+  const color = feature.spec.color ?? '#f2d399';
+  const secondary = feature.spec.secondaryColor ?? '#8fd0dc';
+  const kind = feature.spec.bodyKind ?? 'moon';
+
+  const body = new THREE.Group();
+  body.position.set(Math.cos(startAngle) * orbitR, elevation, Math.sin(startAngle) * orbitR);
+
+  const glowMat = new THREE.MeshBasicMaterial({ color, fog: false });
+  glowMat.toneMapped = false;
+  const secondaryMat = new THREE.MeshBasicMaterial({
+    color: secondary,
+    transparent: true,
+    opacity: 0.7,
+    side: THREE.DoubleSide,
+    fog: false,
+  });
+  secondaryMat.toneMapped = false;
+
+  switch (kind) {
+    case 'ringed_planet': {
+      const sphere = new THREE.Mesh(new THREE.IcosahedronGeometry(size * 0.6, 2), glowMat);
+      body.add(sphere);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(size * 0.85, size * 1.45, 28), secondaryMat);
+      ring.rotation.x = Math.PI / 2.4;
+      ring.rotation.y = 0.35;
+      body.add(ring);
+      break;
+    }
+    case 'nebula': {
+      const rand = mulberry32(feature.id * 71);
+      for (let i = 0; i < 6; i += 1) {
+        const cloud = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(size * (0.45 + rand() * 0.55), 1),
+          new THREE.MeshBasicMaterial({
+            color: i % 2 === 0 ? color : secondary,
+            transparent: true,
+            opacity: 0.24,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+            fog: false,
+          }),
+        );
+        cloud.position.set((rand() - 0.5) * size * 1.8, (rand() - 0.5) * size * 0.9, (rand() - 0.5) * size * 1.2);
+        body.add(cloud);
+      }
+      break;
+    }
+    case 'comet': {
+      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(size * 0.35, 1), glowMat);
+      body.add(head);
+      const tail = new THREE.Mesh(
+        new THREE.ConeGeometry(size * 0.28, size * 2.4, 8),
+        new THREE.MeshBasicMaterial({
+          color: secondary,
+          transparent: true,
+          opacity: 0.45,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      tail.position.set(-size * 1.15, size * 0.35, 0);
+      tail.rotation.z = -Math.PI / 2.3;
+      body.add(tail);
+      break;
+    }
+    case 'constellation': {
+      const cRand = mulberry32(feature.id * 37);
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < 6; i += 1) {
+        const p = new THREE.Vector3(
+          (cRand() - 0.5) * size * 2.5,
+          (cRand() - 0.5) * size * 2,
+          (cRand() - 0.5) * size * 1.4,
+        );
+        pts.push(p);
+        const star = new THREE.Mesh(new THREE.OctahedronGeometry(size * 0.16, 0), glowMat);
+        star.position.copy(p);
+        body.add(star);
+      }
+      const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+      const line = new THREE.Line(lineGeo, secondaryMat);
+      body.add(line);
+      break;
+    }
+    case 'station': {
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(size * 0.16, size * 0.16, size * 1.1, 8), glowMat);
+      body.add(hub);
+      const wheel = new THREE.Mesh(new THREE.TorusGeometry(size * 0.58, size * 0.08, 6, 18), secondaryMat);
+      wheel.rotation.x = Math.PI / 2;
+      body.add(wheel);
+      break;
+    }
+    case 'sun_twin':
+    case 'moon':
+    default: {
+      const orb = new THREE.Mesh(new THREE.SphereGeometry(size * 0.58, 16, 12), glowMat);
+      body.add(orb);
+      const halo = new THREE.Mesh(
+        new THREE.SphereGeometry(size * 0.88, 14, 10),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.18,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      body.add(halo);
+      break;
+    }
+  }
+
+  group.add(body);
+  anims.push({
+    update: (elapsed) => {
+      const a = startAngle + elapsed * speed * 0.25;
+      body.position.set(Math.cos(a) * orbitR, elevation + Math.sin(elapsed * 0.35 + startAngle) * 0.6, Math.sin(a) * orbitR);
+      body.rotation.y += 0.004;
+    },
+  });
+  return group;
+}
+
+export function buildWorldFeaturesGroup(
+  features: WorldFeature[],
+  worldState?: WorldState,
+): {
+  group: THREE.Group;
+  animate: (elapsed: number, dt: number) => void;
+} {
+  const group = new THREE.Group();
+  const anims: FeatureAnim[] = [];
+
+  for (const feature of features) {
+    if (feature.kind === 'island') group.add(buildIslandFeature(feature, anims));
+    else if (feature.kind === 'cavern') group.add(buildCavernFeature(feature, anims));
+    else if (feature.kind === 'sculpt') group.add(buildSculptFeature(feature));
+    else if (feature.kind === 'cosmos') group.add(buildCosmosFeature(feature, anims));
+  }
+
+  if (worldState?.auroraColor) {
+    const auroraMat = new THREE.MeshBasicMaterial({
+      color: worldState.auroraColor,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    auroraMat.toneMapped = false;
+    const ribbon = new THREE.Mesh(new THREE.CylinderGeometry(44, 48, 13, 36, 1, true, 0, Math.PI * 1.15), auroraMat);
+    ribbon.position.set(0, 34, -10);
+    ribbon.rotation.z = 0.14;
+    group.add(ribbon);
+    anims.push({
+      update: (elapsed) => {
+        ribbon.rotation.y = Math.sin(elapsed * 0.12) * 0.22;
+        auroraMat.opacity = 0.2 + Math.sin(elapsed * 0.7) * 0.07;
+      },
+    });
+  }
+
+  if (worldState?.planetaryRing) {
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#e6d8bd',
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      fog: false,
+    });
+    ringMat.toneMapped = false;
+    const skyRing = new THREE.Mesh(new THREE.RingGeometry(58, 66, 48), ringMat);
+    skyRing.position.set(0, 4, 0);
+    skyRing.rotation.x = Math.PI / 2.85;
+    skyRing.rotation.y = 0.3;
+    group.add(skyRing);
+  }
+
+  return {
+    group,
+    animate: (elapsed, dt) => {
+      for (const anim of anims) anim.update(elapsed, dt);
+    },
+  };
+}

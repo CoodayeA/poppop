@@ -109,6 +109,9 @@ export function assembleWakeContext(params: {
   const reactionSummary = repo.listRecentReactionSummary(db, 6);
   const neighbors = repo.listNeighbors(db, { includeBlocked: false });
   const unseenPostcards = repo.listUnseenPostcards(db, 6);
+  const worldState = repo.getWorldState(db);
+  const worldFeatures = repo.listWorldFeatures(db, 40);
+  const expeditions = repo.listExpeditions(db, 10);
   const recentGaze = repo.listUnseenGazeRecords(db, 4);
   const latestGazeAt = recentGaze[0]?.createdAt;
   const latestBatch = recentGaze.filter((frame) => frame.createdAt === latestGazeAt).reverse();
@@ -168,6 +171,9 @@ export function assembleWakeContext(params: {
     reactionSummary,
     neighbors,
     unseenPostcards,
+    worldState,
+    worldFeatures,
+    expeditions,
   };
 
   const system = buildWakeSystemPrompt(input);

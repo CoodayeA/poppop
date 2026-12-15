@@ -320,18 +320,59 @@ export type CreationKind = (typeof CREATION_KINDS)[number];
 export const CREATION_ACTIONS = ['create', 'revise', 'remove'] as const;
 export type CreationAction = (typeof CREATION_ACTIONS)[number];
 
-export const OBJECT_SHAPES = ['box', 'sphere', 'cone', 'cylinder', 'torus', 'icosa'] as const;
+export const OBJECT_SHAPES = [
+  'box',
+  'sphere',
+  'cone',
+  'cylinder',
+  'torus',
+  'icosa',
+  'octa',
+  'dodeca',
+  'ring',
+  'capsule',
+  'plane',
+  'wedge',
+] as const;
 export type ObjectShapeType = (typeof OBJECT_SHAPES)[number];
 
-export const CREATION_ANIMATIONS = ['none', 'spin', 'bob', 'pulse'] as const;
+export const CREATION_ANIMATIONS = ['none', 'spin', 'bob', 'pulse', 'orbit', 'sway', 'float'] as const;
 export type CreationAnimation = (typeof CREATION_ANIMATIONS)[number];
 
-export const MAX_OBJECT_SHAPES = 36;
-export const MAX_WEB_CREATION_BYTES = 48_000;
-export const MAX_CREATION_OFFSET = 4.5;
-export const MAX_ACTIVE_CREATIONS = 40;
+export const MAX_OBJECT_SHAPES = 120;
+export const MAX_WEB_CREATION_BYTES = 96_000;
+export const MAX_CREATION_OFFSET = 18;
+export const MAX_ACTIVE_CREATIONS = 80;
 export const MAX_LIBRARY_ENTRIES = 80;
 export const MAX_GAZE_FRAMES = 120;
+
+export const MIN_LAND_RADIUS = 14;
+export const MAX_LAND_RADIUS = 38;
+export const MAX_WORLD_COORD = 55;
+export const MIN_WORLD_Y = -22;
+export const MAX_WORLD_Y = 45;
+export const MAX_WORLD_FEATURES = 64;
+export const MAX_EXPEDITIONS = 80;
+
+export const WORLD_FEATURE_KINDS = ['island', 'cavern', 'sculpt', 'cosmos'] as const;
+export type WorldFeatureKind = (typeof WORLD_FEATURE_KINDS)[number];
+
+export const SCULPT_SUBKINDS = ['hill', 'cliff', 'pond', 'terrace', 'arch', 'garden_grove'] as const;
+export type SculptSubkind = (typeof SCULPT_SUBKINDS)[number];
+
+export const COSMOS_BODY_KINDS = [
+  'moon',
+  'ringed_planet',
+  'nebula',
+  'comet',
+  'constellation',
+  'station',
+  'sun_twin',
+] as const;
+export type CosmosBodyKind = (typeof COSMOS_BODY_KINDS)[number];
+
+export const EXPEDITION_REALMS = ['underground', 'horizon', 'sky', 'cosmos'] as const;
+export type ExpeditionRealm = (typeof EXPEDITION_REALMS)[number];
 
 export const SKILL_IDS = ['making', 'coding', 'noticing', 'learning', 'nature', 'expression'] as const;
 export type SkillId = (typeof SKILL_IDS)[number];

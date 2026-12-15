@@ -3,9 +3,11 @@ import type {
   BiomeId,
   BodyType,
   ClearingVisibility,
+  CosmosBodyKind,
   CreationAnimation,
   CreationKind,
   EarType,
+  ExpeditionRealm,
   GrowthStage,
   HornType,
   LegType,
@@ -19,10 +21,12 @@ import type {
   ProjectKind,
   ProviderId,
   ReactionKind,
+  SculptSubkind,
   SizeType,
   SkillId,
   TailType,
   WingType,
+  WorldFeatureKind,
 } from './catalog';
 
 export interface Vec2 {
@@ -125,7 +129,11 @@ export interface AtelierRequest {
   creation_id?: number;
   place?: PlaceId;
   offset_x?: number;
+  offset_y?: number;
   offset_z?: number;
+  world_x?: number;
+  world_y?: number;
+  world_z?: number;
   accent?: string;
 }
 
@@ -257,6 +265,7 @@ export interface WakeResponse {
   research?: ResearchRequest | null;
   core_proposal?: CoreProposalRequest | null;
   social?: SocialRequest | null;
+  world_edit?: WorldEditRequest | null;
 }
 
 export interface ReflectionResponse {
@@ -376,7 +385,9 @@ export interface Artifact {
 export interface CreationAnchor {
   place: PlaceId;
   offsetX: number;
+  offsetY?: number;
   offsetZ: number;
+  freeCoords?: boolean;
 }
 
 export interface ObjectShapeSpec {
@@ -400,7 +411,157 @@ export interface ObjectCreationSpec {
     distance?: number;
     position: [number, number, number];
   };
+  lights?: Array<{
+    color: string;
+    intensity: number;
+    distance?: number;
+    position: [number, number, number];
+  }>;
 }
+
+export interface WorldState {
+  landRadius: number;
+  turfColor: string | null;
+  earthColor: string | null;
+  skyTint: string | null;
+  auroraColor: string | null;
+  starDensity: number;
+  planetaryRing: boolean;
+  updatedAt: string;
+}
+
+export interface WorldFeatureSpec {
+  radius?: number;
+  height?: number;
+  turfColor?: string;
+  rockColor?: string;
+  bridgeToCenter?: boolean;
+  depth?: number;
+  wallColor?: string;
+  floorColor?: string;
+  glowColor?: string;
+  hasStairs?: boolean;
+  hasCrystal?: boolean;
+  subkind?: SculptSubkind;
+  color?: string;
+  secondaryColor?: string;
+  bodyKind?: CosmosBodyKind;
+  size?: number;
+  orbitRadius?: number;
+  elevation?: number;
+  angle?: number;
+  speed?: number;
+}
+
+export interface WorldFeature {
+  id: number;
+  kind: WorldFeatureKind;
+  name: string;
+  description: string;
+  x: number;
+  y: number;
+  z: number;
+  spec: WorldFeatureSpec;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ExpeditionRecord {
+  id: number;
+  ts: string;
+  realm: ExpeditionRealm;
+  destination: string;
+  vessel: string;
+  discovery: string;
+  relicTitle: string | null;
+}
+
+export type WorldEditRequest =
+  | {
+      action: 'expand_land';
+      radius_delta?: number;
+      turf_color?: string;
+      earth_color?: string;
+      reason?: string;
+    }
+  | {
+      action: 'add_island';
+      name: string;
+      description?: string;
+      x: number;
+      y: number;
+      z: number;
+      radius: number;
+      height?: number;
+      turf_color?: string;
+      rock_color?: string;
+      bridge_to_center?: boolean;
+    }
+  | {
+      action: 'dig';
+      name: string;
+      description?: string;
+      x: number;
+      z: number;
+      depth: number;
+      radius: number;
+      wall_color?: string;
+      floor_color?: string;
+      glow_color?: string;
+      has_stairs?: boolean;
+      has_crystal?: boolean;
+    }
+  | {
+      action: 'sculpt';
+      subkind: SculptSubkind;
+      name: string;
+      description?: string;
+      x: number;
+      y?: number;
+      z: number;
+      radius: number;
+      height: number;
+      color?: string;
+      secondary_color?: string;
+    }
+  | {
+      action: 'shape_cosmos';
+      sky_tint?: string | null;
+      aurora_color?: string | null;
+      star_density?: number;
+      planetary_ring?: boolean;
+      add_body?: {
+        name: string;
+        body_kind: CosmosBodyKind;
+        description?: string;
+        color?: string;
+        secondary_color?: string;
+        size?: number;
+        orbit_radius?: number;
+        elevation?: number;
+        angle?: number;
+        speed?: number;
+      };
+    }
+  | {
+      action: 'expedition';
+      realm: ExpeditionRealm;
+      destination: string;
+      vessel?: string;
+      discovery: string;
+      relic_title?: string;
+      sky_body?: {
+        name: string;
+        body_kind: CosmosBodyKind;
+        color?: string;
+        secondary_color?: string;
+        size?: number;
+      };
+    }
+  | {
+      action: 'remove_feature';
+      feature_id: number;
+    };
 
 export interface Creation {
   id: number;
@@ -550,6 +711,9 @@ export interface WorldSnapshot {
   postcards?: PostcardRecord[];
   activeVisit?: VisitSession | null;
   recentVisits?: VisitSession[];
+  worldState?: WorldState;
+  worldFeatures?: WorldFeature[];
+  expeditions?: ExpeditionRecord[];
 }
 
 export type ServerMessage =

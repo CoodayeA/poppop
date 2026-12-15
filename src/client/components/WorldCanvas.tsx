@@ -9,6 +9,8 @@ interface WorldCanvasProps {
   follow: boolean;
   gaze?: GazeMode | null;
   hatchPulseCounter?: number;
+  viewPreset?: { id: 'clearing' | 'underground' | 'cosmos' | 'wide'; seq: number } | null;
+  focusTarget?: { x: number; y: number; z: number; seq: number } | null;
   onSelectNote: (id: number) => void;
   onSelectOffering: (id: number) => void;
   onSelectCreation: (id: number) => void;
@@ -24,6 +26,8 @@ export function WorldCanvas({
   follow,
   gaze = null,
   hatchPulseCounter = 0,
+  viewPreset = null,
+  focusTarget = null,
   onSelectNote,
   onSelectOffering,
   onSelectCreation,
@@ -108,6 +112,14 @@ export function WorldCanvas({
   useEffect(() => {
     if (hatchPulseCounter > 0) sceneRef.current?.triggerHatchPulse();
   }, [hatchPulseCounter]);
+
+  useEffect(() => {
+    if (viewPreset) sceneRef.current?.setViewPreset(viewPreset.id);
+  }, [viewPreset]);
+
+  useEffect(() => {
+    if (focusTarget) sceneRef.current?.focusPoint(focusTarget.x, focusTarget.y, focusTarget.z);
+  }, [focusTarget]);
 
   if (failed) {
     return (

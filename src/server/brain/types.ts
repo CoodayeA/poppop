@@ -6,6 +6,7 @@ import type {
   CoreProposal,
   CoreProposalRequest,
   Creation,
+  ExpeditionRecord,
   GrowthInfo,
   JournalEntry,
   LibraryEntry,
@@ -18,6 +19,8 @@ import type {
   VisitorTie,
   VisitTurn,
   VisitTurnResult,
+  WorldFeature,
+  WorldState,
 } from '../../shared/types';
 import type { CreationKind } from '../../shared/catalog';
 import type { MemoryRow, EventRow } from '../repo';
@@ -62,6 +65,9 @@ export interface WakeInput {
   reactionSummary?: string[];
   neighbors?: NeighborRecord[];
   unseenPostcards?: PostcardRecord[];
+  worldState?: WorldState;
+  worldFeatures?: WorldFeature[];
+  expeditions?: ExpeditionRecord[];
 }
 
 export interface ReflectionInput {

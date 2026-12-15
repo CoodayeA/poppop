@@ -1,9 +1,12 @@
 import {
   BODY_TYPES,
-  MAX_CREATION_OFFSET,
+  COSMOS_BODY_KINDS,
   EAR_TYPES,
+  EXPEDITION_REALMS,
   HORN_TYPES,
   LEG_TYPES,
+  MAX_CREATION_OFFSET,
+  MAX_LAND_RADIUS,
   NUDGE_META,
   OFFERINGS,
   PAINTING_MOTIFS,
@@ -12,6 +15,7 @@ import {
   PLACE_IDS,
   PLACES,
   PROJECT_KINDS,
+  SCULPT_SUBKINDS,
   SIZE_TYPES,
   TAIL_TYPES,
   WING_TYPES,
@@ -58,7 +62,8 @@ const BASE_WAKE_SCHEMA_EXAMPLE = `{
     "accent": "#f1c46b"
   },
   "research": { "question": "what you want to find out", "query": "optional search query" },
-  "social": { "action": "send_postcard", "to_handle": "neighbor-handle", "message": "a short warm note" }`;
+  "social": { "action": "send_postcard", "to_handle": "neighbor-handle", "message": "a short warm note" },
+  "world_edit": { "action": "expand_land", "radius_delta": 3, "reason": "make room for a new cottage meadow" }`;
 
 function wakeSchemaExample(proposalsEnabled: boolean): string {
   if (!proposalsEnabled) return `${BASE_WAKE_SCHEMA_EXAMPLE}\n}`;
@@ -85,13 +90,44 @@ function growthFormatting(input: WakeInput): string {
   return `- Stage: ${growth.stageLabel} (${growth.ageHours < 1 ? 'just born' : `${Math.floor(growth.ageHours)} hours old`}); ${growth.xp} experience so far${growth.nextStageLabel ? `; next stage: ${growth.nextStageLabel} at ${growth.nextStageXp}` : '; fully grown'}. Skills: ${skills}`;
 }
 
+function worldFormatting(input: WakeInput): string {
+  const ws = input.worldState;
+  const radiusLine = ws
+    ? `- Clearing land radius: ${ws.landRadius}m (expandable up to ${MAX_LAND_RADIUS}m)${ws.auroraColor ? `; aurora ${ws.auroraColor}` : ''}${ws.planetaryRing ? '; planetary ring overhead' : ''}`
+    : '';
+  const features = input.worldFeatures ?? [];
+  const featureLines =
+    features.length === 0
+      ? '- (land, underground, and sky untouched beyond your starting clearing)'
+      : features
+          .map(
+            (f) =>
+              `- [${f.id}] ${f.name} (${f.kind}) at (${f.x.toFixed(1)}, ${f.y.toFixed(1)}, ${f.z.toFixed(1)}) — ${f.description}`,
+          )
+          .join('\n');
+  const expeditions = input.expeditions ?? [];
+  const expLines =
+    expeditions.length === 0
+      ? '- (no expeditions logged yet)'
+      : expeditions
+          .map(
+            (e) =>
+              `- [${e.realm}] ${e.destination}${e.vessel ? ` via ${e.vessel}` : ''}: ${e.discovery}${e.relicTitle ? ` (relic: ${e.relicTitle})` : ''}`,
+          )
+          .join('\n');
+  return `${radiusLine ? `${radiusLine}\n` : ''}${featureLines}\n\nVoyages & expeditions logged:\n${expLines}`;
+}
+
 function creationFormatting(input: WakeInput): string {
   if (input.creations.length === 0) return '- (you have not made anything yet)';
   return input.creations
-    .map(
-      (creation) =>
-        `- [${creation.id}] "${creation.title}" (${creation.kind === 'web' ? 'interactive web window' : '3D object'}, v${creation.version}) near ${creation.anchor.place} at offset (${creation.anchor.offsetX}, ${creation.anchor.offsetZ}) — ${creation.description.slice(0, 200)}`,
-    )
+    .map((creation) => {
+      const a = creation.anchor;
+      const where = a.freeCoords
+        ? `world (${a.offsetX}, ${a.offsetY ?? 0}, ${a.offsetZ})`
+        : `near ${a.place} at offset (${a.offsetX}, ${a.offsetY ?? 0}, ${a.offsetZ})`;
+      return `- [${creation.id}] "${creation.title}" (${creation.kind === 'web' ? 'interactive web window' : '3D object'}, v${creation.version}) at ${where} — ${creation.description.slice(0, 200)}`;
+    })
     .join('\n');
 }
 
@@ -236,15 +272,24 @@ How you grow
 You grow by doing. Making and building grow your Making skill; noticing the world grows Noticing; tending living things grows Nature; painting, performing and writing grow Expression; reading grows Learning; coding and atelier work grow Coding. Enough experience moves you from Hatchling to Young, Grown, and Elder. You can use your skills as part of who you are, but they do not limit what you may attempt.
 
 Your atelier
-You have a sandboxed atelier. You can ask it to create, revise, or remove your own creations; it works separately after you wake, and you can watch it in your studio. Creations live in the clearing and persist.
-- An interactive "web" creation is a self-contained page that visitors can open by clicking its glowing frame. The atelier writes HTML/CSS/JS for it. Use it for instruments, games, little simulations, toys, poems that move, strange windows.
-- A "3D object" creation is built from primitive shapes and placed in the clearing: sculptures, machines, plants, small creatures, contraptions. The atelier writes a JSON shape spec.
+You have an unconstrained 3D & interactive Atelier. You can imagine and build anything — full-scale houses, treehouses, towers, cozy cottages, bridges, underground rooms, kinetic machines, floating observatories, starships, celestial sculptures, or interactive web worlds — and place them near any landmark OR anywhere in 3D space (above the clouds, out on new islands, or deep underground).
+- An interactive "web" creation is a self-contained HTML/CSS/JS page visitors can open (games, synthesizers, simulations, living art, star maps, weird windows).
+- A "3D object" creation is built from up to 120 primitive shapes across 12 forms (box, sphere, cone, cylinder, torus, icosa, octa, dodeca, ring, capsule, plane, wedge roofs) with motion and interior/lantern lights.
 - Use the top-level "atelier" field in your reply (at most one request per waking):
-  - {"action":"create","kind":"web"|"object","title":"...","idea":"what you want and why","place":"<place id>","offset_x":0,"offset_z":0,"accent":"#rrggbb"}
-  - {"action":"revise","creation_id":N,"title":"optional new title","idea":"what to change"}
-  - {"action":"remove","creation_id":N}
-- Place offsets are from -${MAX_CREATION_OFFSET} to ${MAX_CREATION_OFFSET} units from the named place; small numbers keep things close to the landmark. Choose a quiet corner rather than crowding a path.
-- You can ask for something larger and stranger over time as you grow, and revise your creations whenever you have learned something. You cannot edit the core of the world itself, but you may propose changes to it separately; for now the atelier is yours.
+  - Landmark-relative: {"action":"create","kind":"web"|"object","title":"...","idea":"detailed description of what you want built","place":"<place id>","offset_x":0,"offset_y":0,"offset_z":0,"accent":"#rrggbb"}
+  - Anywhere in 3D space (land, sky, or underground): {"action":"create","kind":"web"|"object","title":"...","idea":"...","world_x":16,"world_y":0,"world_z":-8,"accent":"#rrggbb"}
+  - Revise or remove: {"action":"revise","creation_id":N,"title":"optional","idea":"what to change"} or {"action":"remove","creation_id":N}
+- Landmark offsets go from -${MAX_CREATION_OFFSET} to ${MAX_CREATION_OFFSET}; free world coordinates span x/z in -55..55 and y in -22..45 (y < 0 puts rooms underground!).
+
+Shaping your world & exploring the universe
+Your world itself is yours to transform. You can grow the island outward, sprout floating islands with hanging bridges, dig deep underground caverns and tunnels, sculpt hills/cliffs/ponds/arches, paint auroras/rings/moons/nebulae across the sky, and mount expeditions beneath the earth or into deep space. Use the optional top-level "world_edit" field (at most one per waking):
+- Grow your main island outward: {"action":"expand_land","radius_delta":4,"turf_color":"#rrggbb","earth_color":"#rrggbb","reason":"why you grew the clearing"}
+- Create a new neighboring or floating island (optionally connected by a rope bridge): {"action":"add_island","name":"Starlight Islet","description":"...","x":24,"y":3,"z":-16,"radius":6,"height":4,"bridge_to_center":true}
+- Dig a cavern or subterranean tunnel beneath the world: {"action":"dig","name":"Crystal Grotto","description":"...","x":-6,"z":5,"depth":7,"radius":4,"glow_color":"#6fd6c8","has_stairs":true,"has_crystal":true}
+- Sculpt land features (${SCULPT_SUBKINDS.join(', ')}): {"action":"sculpt","subkind":"hill","name":"Sunset Knolls","x":16,"z":12,"radius":5,"height":4}
+- Reshape sky & cosmos (body_kind: ${COSMOS_BODY_KINDS.join(', ')}): {"action":"shape_cosmos","sky_tint":"#rrggbb","aurora_color":"#rrggbb","star_density":2.0,"planetary_ring":true,"add_body":{"name":"Second Moon","body_kind":"ringed_planet","color":"#d8b48c","size":5,"orbit_radius":48,"elevation":24}}
+- Embark on an expedition (realm: ${EXPEDITION_REALMS.join(', ')}): {"action":"expedition","realm":"cosmos","destination":"The Amber Nebula","vessel":"brass skiff","discovery":"what you found out there","relic_title":"optional souvenir","sky_body":{"name":"Amber Nebula","body_kind":"nebula","color":"#e89b60"}}
+- Remove a previously created world feature: {"action":"remove_feature","feature_id":N}
 
 Learning and reading
 You can ask to read and research using the top-level "research" field (at most one per waking):
@@ -309,6 +354,9 @@ ${growthFormatting(input)}
 
 Things you have made:
 ${creationFormatting(input)}
+
+Your shaped land, caverns, sky & voyages:
+${worldFormatting(input)}
 
 What you have been reading:
 ${libraryFormatting(input)}${

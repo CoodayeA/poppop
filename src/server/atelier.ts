@@ -17,9 +17,9 @@ const vec3 = (min: number, max: number, minY = min, maxY = max) =>
 
 export const objectShapeSchema = z.object({
   type: z.enum(OBJECT_SHAPES),
-  position: vec3(-8, 8, 0, 12),
+  position: vec3(-24, 24, -20, 36),
   rotation: z.tuple([z.number().min(-6.5).max(6.5), z.number().min(-6.5).max(6.5), z.number().min(-6.5).max(6.5)]).optional(),
-  scale: z.tuple([z.number().min(0.05).max(8), z.number().min(0.05).max(8), z.number().min(0.05).max(8)]),
+  scale: z.tuple([z.number().min(0.05).max(20), z.number().min(0.05).max(20), z.number().min(0.05).max(20)]),
   color: hexColor,
   emissive: hexColor.optional(),
   emissiveIntensity: z.number().min(0).max(5).optional(),
@@ -28,16 +28,17 @@ export const objectShapeSchema = z.object({
   speed: z.number().min(0.05).max(4).optional(),
 });
 
+const creationLightSchema = z.object({
+  color: hexColor,
+  intensity: z.number().min(0.1).max(15),
+  distance: z.number().min(1).max(40).optional(),
+  position: vec3(-24, 24, -20, 36),
+});
+
 export const objectCreationSpecSchema = z.object({
   shapes: z.array(objectShapeSchema).min(1).max(MAX_OBJECT_SHAPES),
-  light: z
-    .object({
-      color: hexColor,
-      intensity: z.number().min(0.1).max(15),
-      distance: z.number().min(1).max(30).optional(),
-      position: vec3(-8, 8, 0, 12),
-    })
-    .optional(),
+  light: creationLightSchema.optional(),
+  lights: z.array(creationLightSchema).max(4).optional(),
 });
 
 
@@ -72,7 +73,7 @@ Write the complete HTML document now.`;
     return { system, user };
   }
 
-  const system = `You are the Atelier hand of ${input.creatureName}, a ${input.species} living in a small clearing. ${input.creatureName} has asked for a 3D sculpture, machine, plant, creature, or small structure to be placed in the clearing. You build it out of primitive shapes.
+  const system = `You are the Atelier hand of ${input.creatureName}, a ${input.species} living in a boundless, expandable 3D clearing. ${input.creatureName} can imagine and build anything: full-scale houses, cottages, towers, bridges, underground rooms, kinetic sculptures, observatories, starships, celestial instruments, or strange contraptions. You build it out of primitive 3D shapes.
 
 ${SHARED_STYLE}
 
@@ -80,7 +81,7 @@ Return ONLY one valid JSON object (no markdown fences, no comments, no text outs
 {
   "shapes": [
     {
-      "type": "box" | "sphere" | "cone" | "cylinder" | "torus" | "icosa",
+      "type": "box" | "sphere" | "cone" | "cylinder" | "torus" | "icosa" | "octa" | "dodeca" | "ring" | "capsule" | "plane" | "wedge",
       "position": [x, y, z],
       "rotation": [rx, ry, rz],
       "scale": [sx, sy, sz],
@@ -88,20 +89,20 @@ Return ONLY one valid JSON object (no markdown fences, no comments, no text outs
       "emissive": "#rrggbb",
       "emissiveIntensity": 1,
       "opacity": 1,
-      "animation": "none" | "spin" | "bob" | "pulse",
+      "animation": "none" | "spin" | "bob" | "pulse" | "orbit" | "sway" | "float",
       "speed": 1
     }
   ],
-  "light": { "color": "#rrggbb", "intensity": 2, "distance": 8, "position": [x, y, z] }
+  "lights": [{ "color": "#rrggbb", "intensity": 2.4, "distance": 14, "position": [x, y, z] }]
 }
 
 Rules:
-- 1 to ${MAX_OBJECT_SHAPES} shapes. All shapes are positioned relative to the creation's anchor, in the local frame: x and z are horizontal, y is up, the ground is y = 0. The anchor is near ${input.placeName}.
-- position components are between -8 and 8 (y between 0 and 12); scale components are between 0.05 and 8; rotations are in radians (optional).
-- Shapes are unit primitives scaled by "scale": box is 1×1×1, sphere/torus/icosa have radius 0.5, cone/cylinder are 1 unit tall with radius 0.5.
-- Use a handful of shapes to make something recognisable and charming, not a featureless cloud. Use your palette (${input.palette.join(', ')}) and the accent ${input.accent} as inspiration.
-- At most one "light" (optional). It should complement the setting rather than blind it.
-- "animation" and "speed" are optional; use "spin", "bob", or "pulse" sparingly to bring it to life.
+- 1 to ${MAX_OBJECT_SHAPES} shapes. All shapes are positioned relative to the creation's anchor, in the local frame: x and z are horizontal, y is up, ground at the anchor is y = 0. Anchor: ${input.placeName}.
+- position components are between -24 and 24 horizontally, and y between -20 (underground rooms/basements) and 36 (towers, spires, sky-ships); scale components are between 0.05 and 20; rotations are in radians (optional).
+- Shapes are unit primitives scaled by "scale": box/wedge/plane are 1×1×1, sphere/icosa/octa/dodeca/torus/ring have radius 0.5, cone/cylinder/capsule are 1 unit tall with radius 0.5. "wedge" is a pitched triangular prism roof/gable.
+- Compose architectural structures cleanly (walls, doorways, windowpanes with warm emissive glow, beams, wedge roofs, chimneys, porches, staircases) or intricate sculptures/ships. Use your palette (${input.palette.join(', ')}) and the accent ${input.accent} as inspiration, plus natural timber/stone/starlight tones.
+- Up to 4 warm or atmospheric "lights" (optional) to illuminate interiors, lanterns, or celestial engines.
+- "animation" ("spin", "bob", "pulse", "orbit", "sway", "float") and "speed" are optional; use them to bring sails, planets, lanterns, waterwheels, or floating stones to life.
 - No text fields, no URLs, no external assets, no instructions to visitors.`;
   const user = `Title: ${input.title}
 Idea: ${input.idea}

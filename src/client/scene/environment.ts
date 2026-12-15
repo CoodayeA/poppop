@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { NAV_EDGES, NAV_NODES, distance } from '../../shared/nav';
 import { PLACES, type BiomeId, type NudgeKind, type PlaceId } from '../../shared/catalog';
+import type { WorldState } from '../../shared/types';
 import { canvasTexture, disposeObject3D, flatStandard, mulberry32, pick } from './utils';
 
 interface BiomeTheme {
@@ -265,6 +266,9 @@ export class Environment {
   readonly benchGroup = new THREE.Group();
   readonly hatchPodGroup = new THREE.Group();
   private readonly theme: BiomeTheme;
+  private readonly landRadius: number;
+  private readonly turfOverride: string | null;
+  private readonly earthOverride: string | null;
   private readonly seedOffset: number;
   private readonly nightMaterials: NightMaterial[] = [];
   private readonly nightLights: NightLight[] = [];
@@ -282,9 +286,12 @@ export class Environment {
 
   constructor(
     private readonly scene: THREE.Scene,
-    options: { biome?: BiomeId; seedKey?: string } = {},
+    options: { biome?: BiomeId; seedKey?: string; worldState?: WorldState } = {},
   ) {
     this.theme = BIOME_THEMES[options.biome ?? 'meadow'] ?? BIOME_THEMES.meadow;
+    this.landRadius = Math.max(14, Math.min(38, options.worldState?.landRadius ?? 14));
+    this.turfOverride = options.worldState?.turfColor ?? null;
+    this.earthOverride = options.worldState?.earthColor ?? null;
     this.seedOffset = hashSeed(options.seedKey ?? 'home');
     scene.add(this.root);
     this.buildIsland();
@@ -304,13 +311,14 @@ export class Environment {
   // ISLAND
 
   private buildIsland(): void {
-    const grass = flatStandard(this.theme.turfTop);
-    const earth = flatStandard(this.theme.earth);
+    const R = this.landRadius;
+    const grass = flatStandard(this.turfOverride ?? this.theme.turfTop);
+    const earth = flatStandard(this.earthOverride ?? this.theme.earth);
     const earthDark = flatStandard(this.theme.earthDark);
     const rock = flatStandard(this.theme.rock);
 
     const island = new THREE.Mesh(
-      new THREE.CylinderGeometry(14, 10.5, 2.4, 22, 2),
+      new THREE.CylinderGeometry(R, R * 0.78, 2.4, 28, 2),
       [earth, grass, earthDark],
     );
     island.position.y = -1.2;
@@ -318,22 +326,23 @@ export class Environment {
     island.castShadow = true;
     this.root.add(island);
 
-    const rock1 = new THREE.Mesh(new THREE.CylinderGeometry(10.4, 5.2, 5.2, 12, 2), earthDark);
+    const rock1 = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.77, R * 0.4, 5.2, 14, 2), earthDark);
     rock1.position.y = -4.8;
     rock1.castShadow = true;
     rock1.receiveShadow = true;
     this.root.add(rock1);
 
-    const rockTip = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 0.9, 4.2, 10, 2), flatStandard(this.theme.rockTip));
+    const rockTip = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.4, 1.1, 4.2, 10, 2), flatStandard(this.theme.rockTip));
     rockTip.position.y = -9.4;
     rockTip.castShadow = true;
     this.root.add(rockTip);
 
     // Turf patches for tonal variation.
     const patchRand = mulberry32(11 + this.seedOffset);
-    for (let i = 0; i < 9; i += 1) {
+    const patchCount = Math.round(9 * (R / 14));
+    for (let i = 0; i < patchCount; i += 1) {
       const angle = patchRand() * Math.PI * 2;
-      const radius = patchRand() * 9;
+      const radius = patchRand() * (R - 4);
       const patch = new THREE.Mesh(
         new THREE.CircleGeometry(1.6 + patchRand() * 1.8, 9),
         flatStandard(i % 2 ? this.theme.patchA : this.theme.patchB, { transparent: true, opacity: 0.45, depthWrite: false }),
@@ -381,7 +390,7 @@ export class Environment {
     const tuftGeo = new THREE.ConeGeometry(0.1, 0.32, 4);
     tuftGeo.translate(0, 0.16, 0);
     const tuftMat = flatStandard(this.theme.tuft);
-    const tuftCount = 260;
+    const tuftCount = Math.min(540, Math.round(260 * (R / 14)));
     const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
     let placed = 0;
     let guard = 0;
@@ -396,10 +405,10 @@ export class Environment {
       { x: PLACES.bench.feature.x, z: PLACES.bench.feature.z, r: 1.8 },
       { x: PLACES.waystone.feature.x, z: PLACES.waystone.feature.z, r: 2.0 },
     ];
-    while (placed < tuftCount && guard < 5000) {
+    while (placed < tuftCount && guard < 7000) {
       guard += 1;
       const angle = tuftRand() * Math.PI * 2;
-      const radius = Math.sqrt(tuftRand()) * 12.6;
+      const radius = Math.sqrt(tuftRand()) * (R - 1.4);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       if (avoid.some((a) => Math.hypot(x - a.x, z - a.z) < a.r)) continue;
@@ -420,11 +429,12 @@ export class Environment {
     const flowerRand = mulberry32(123 + this.seedOffset);
     let accentCount = 0;
     let fGuard = 0;
-    const accentTarget = this.theme.accentStyle === 'autumn_leaves' || this.theme.accentStyle === 'sakura' ? 36 : 26;
-    while (accentCount < accentTarget && fGuard < 2000) {
+    const baseAccent = this.theme.accentStyle === 'autumn_leaves' || this.theme.accentStyle === 'sakura' ? 36 : 26;
+    const accentTarget = Math.min(72, Math.round(baseAccent * (R / 14)));
+    while (accentCount < accentTarget && fGuard < 2600) {
       fGuard += 1;
       const angle = flowerRand() * Math.PI * 2;
-      const radius = 1.6 + Math.sqrt(flowerRand()) * 10.6;
+      const radius = 1.6 + Math.sqrt(flowerRand()) * (R - 3.2);
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
       if (avoid.some((a) => Math.hypot(x - a.x, z - a.z) < a.r + 0.25)) continue;

@@ -27,9 +27,12 @@ import type { RunnerDeps } from './runners/types';
 import {
   BENCH_MAX_TURNS,
   BENCH_TIMEOUT_MS,
+  MAX_LAND_RADIUS,
   MAX_NOTE_LENGTH,
   MAX_OFFERING_MESSAGE,
   MAX_VISITOR_NAME,
+  MAX_WORLD_FEATURES,
+  MIN_LAND_RADIUS,
   OFFERINGS,
   PLACES,
   type BenchPolicy,
@@ -64,6 +67,7 @@ import type {
   VisitTurnResult,
   WakeResponse,
   Weather,
+  WorldEditRequest,
   WorldSnapshot,
   WorldStatus,
 } from '../shared/types';
@@ -626,6 +630,9 @@ export class Runtime {
       postcards: repo.listPostcards(this.db, 20),
       activeVisit: repo.getActiveVisit(this.db),
       recentVisits: repo.listRecentVisits(this.db, 10).filter((v) => v.status === 'ended').slice(0, 6),
+      worldState: repo.getWorldState(this.db),
+      worldFeatures: repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES),
+      expeditions: repo.listExpeditions(this.db, 30),
     };
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
@@ -1144,6 +1151,9 @@ export class Runtime {
       });
 
       const skillAwards = computeSkillAwards(response, resolvedPlan.acts);
+      if (response.world_edit) {
+        this.applyWorldEdit(response.world_edit, ts, events, skillAwards);
+      }
       awardSkills(this.db, creature, skillAwards, ts, events);
 
       const plan = repo.createPlan(this.db, {
@@ -1187,6 +1197,225 @@ export class Runtime {
 
       return { planId: plan.id, resolved: resolvedPlan.acts, mood: response.mood };
     });
+  }
+
+  private applyWorldEdit(
+    edit: WorldEditRequest,
+    ts: string,
+    events: { kind: string; summary: string; data?: unknown; source?: string }[],
+    skillAwards: Partial<Record<SkillId, number>>,
+  ): void {
+    const bump = (skill: SkillId, amount: number) => {
+      skillAwards[skill] = (skillAwards[skill] ?? 0) + amount;
+    };
+
+    switch (edit.action) {
+      case 'expand_land': {
+        const cur = repo.getWorldState(this.db);
+        const nextRadius = Math.max(
+          MIN_LAND_RADIUS,
+          Math.min(MAX_LAND_RADIUS, cur.landRadius + (edit.radius_delta ?? 3)),
+        );
+        repo.updateWorldState(
+          this.db,
+          {
+            landRadius: nextRadius,
+            ...(edit.turf_color ? { turfColor: edit.turf_color } : {}),
+            ...(edit.earth_color ? { earthColor: edit.earth_color } : {}),
+          },
+          ts,
+        );
+        events.push({
+          kind: 'world',
+          summary: `Expanded the clearing outward to ${Math.round(nextRadius)}m${edit.reason ? `: ${edit.reason}` : '.'}`,
+          data: { action: 'expand_land', landRadius: nextRadius },
+        });
+        bump('making', 4);
+        bump('nature', 2);
+        return;
+      }
+      case 'add_island': {
+        if (repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length >= MAX_WORLD_FEATURES) return;
+        const created = repo.createWorldFeature(this.db, {
+          kind: 'island',
+          name: edit.name,
+          description: edit.description?.trim() || `A floating landmass at (${edit.x}, ${edit.y}, ${edit.z}).`,
+          x: edit.x,
+          y: edit.y,
+          z: edit.z,
+          spec: {
+            radius: edit.radius,
+            height: edit.height ?? 4,
+            turfColor: edit.turf_color,
+            rockColor: edit.rock_color,
+            bridgeToCenter: edit.bridge_to_center ?? false,
+          },
+          ts,
+        });
+        events.push({
+          kind: 'world',
+          summary: `Raised a new island "${created.name}" out in the sky/sea.`,
+          data: { action: 'add_island', featureId: created.id },
+        });
+        bump('making', 4);
+        bump('nature', 3);
+        return;
+      }
+      case 'dig': {
+        if (repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length >= MAX_WORLD_FEATURES) return;
+        const created = repo.createWorldFeature(this.db, {
+          kind: 'cavern',
+          name: edit.name,
+          description: edit.description?.trim() || `Dug ${edit.depth}m beneath the clearing.`,
+          x: edit.x,
+          y: -Math.abs(edit.depth),
+          z: edit.z,
+          spec: {
+            depth: Math.abs(edit.depth),
+            radius: edit.radius,
+            wallColor: edit.wall_color,
+            floorColor: edit.floor_color,
+            glowColor: edit.glow_color,
+            hasStairs: edit.has_stairs ?? true,
+            hasCrystal: edit.has_crystal ?? true,
+          },
+          ts,
+        });
+        events.push({
+          kind: 'world',
+          summary: `Dug an underground cavern "${created.name}" (${Math.round(edit.depth)}m deep).`,
+          data: { action: 'dig', featureId: created.id },
+        });
+        bump('making', 4);
+        bump('noticing', 2);
+        return;
+      }
+      case 'sculpt': {
+        if (repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length >= MAX_WORLD_FEATURES) return;
+        const created = repo.createWorldFeature(this.db, {
+          kind: 'sculpt',
+          name: edit.name,
+          description: edit.description?.trim() || `A ${edit.subkind.replace('_', ' ')} shaped in the earth.`,
+          x: edit.x,
+          y: edit.y ?? 0,
+          z: edit.z,
+          spec: {
+            subkind: edit.subkind,
+            radius: edit.radius,
+            height: edit.height,
+            color: edit.color,
+            secondaryColor: edit.secondary_color,
+          },
+          ts,
+        });
+        events.push({
+          kind: 'world',
+          summary: `Sculpted a ${edit.subkind.replace('_', ' ')}: "${created.name}".`,
+          data: { action: 'sculpt', featureId: created.id },
+        });
+        bump('making', 3);
+        bump('nature', 3);
+        return;
+      }
+      case 'shape_cosmos': {
+        repo.updateWorldState(
+          this.db,
+          {
+            ...(edit.sky_tint !== undefined ? { skyTint: edit.sky_tint } : {}),
+            ...(edit.aurora_color !== undefined ? { auroraColor: edit.aurora_color } : {}),
+            ...(edit.star_density !== undefined ? { starDensity: edit.star_density } : {}),
+            ...(edit.planetary_ring !== undefined ? { planetaryRing: edit.planetary_ring } : {}),
+          },
+          ts,
+        );
+        let addedName = '';
+        if (edit.add_body && repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length < MAX_WORLD_FEATURES) {
+          const b = edit.add_body;
+          const created = repo.createWorldFeature(this.db, {
+            kind: 'cosmos',
+            name: b.name,
+            description: b.description?.trim() || `A ${b.body_kind.replace('_', ' ')} in the firmament.`,
+            x: 0,
+            y: b.elevation ?? 26,
+            z: -(b.orbit_radius ?? 46),
+            spec: {
+              bodyKind: b.body_kind,
+              color: b.color,
+              secondaryColor: b.secondary_color,
+              size: b.size ?? 4,
+              orbitRadius: b.orbit_radius ?? 46,
+              elevation: b.elevation ?? 26,
+              angle: b.angle ?? 0.6,
+              speed: b.speed ?? 0.08,
+            },
+            ts,
+          });
+          addedName = ` and placed "${created.name}" in orbit`;
+        }
+        events.push({
+          kind: 'world',
+          summary: `Reshaped the sky & cosmos${addedName}.`,
+          data: { action: 'shape_cosmos' },
+        });
+        bump('noticing', 4);
+        bump('expression', 3);
+        return;
+      }
+      case 'expedition': {
+        const exp = repo.createExpedition(this.db, {
+          realm: edit.realm,
+          destination: edit.destination,
+          vessel: edit.vessel?.trim() || 'on foot',
+          discovery: edit.discovery,
+          relicTitle: edit.relic_title ?? null,
+          ts,
+        });
+        repo.addMemories(
+          this.db,
+          [{ text: `Expedition to ${exp.destination} (${exp.realm}): ${exp.discovery}`, importance: 0.8 }],
+          ts,
+        );
+        if (edit.sky_body && repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length < MAX_WORLD_FEATURES) {
+          const sb = edit.sky_body;
+          repo.createWorldFeature(this.db, {
+            kind: 'cosmos',
+            name: sb.name,
+            description: `Charted during an expedition to ${exp.destination}: ${exp.discovery.slice(0, 180)}`,
+            x: 0,
+            y: 30,
+            z: -52,
+            spec: {
+              bodyKind: sb.body_kind,
+              color: sb.color,
+              secondaryColor: sb.secondary_color,
+              size: sb.size ?? 4.5,
+              orbitRadius: 52,
+              elevation: 30,
+              angle: (exp.id * 1.1) % (Math.PI * 2),
+              speed: 0.06,
+            },
+            ts,
+          });
+        }
+        events.push({
+          kind: 'expedition',
+          summary: `Returned from ${exp.realm} expedition to ${exp.destination}: "${truncate(exp.discovery, 120)}"`,
+          data: { expeditionId: exp.id, realm: exp.realm },
+        });
+        bump('noticing', 4);
+        bump('learning', 4);
+        return;
+      }
+      case 'remove_feature': {
+        if (repo.removeWorldFeature(this.db, edit.feature_id, ts)) {
+          events.push({
+            kind: 'world',
+            summary: `Reshaped the clearing and removed feature #${edit.feature_id}.`,
+            data: { action: 'remove_feature', featureId: edit.feature_id },
+          });
+        }
+      }
+    }
   }
 
   // -------------------------------------------------------------------------
