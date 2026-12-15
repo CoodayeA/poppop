@@ -682,6 +682,30 @@ export async function buildApp(target: Runtime | ClearingManager) {
       }
     });
 
+    app.post(`${prefix}/spawn-object`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const body = (request.body && typeof request.body === 'object' ? request.body : {}) as {
+        prompt?: string;
+        name?: string;
+        place?: string;
+      };
+      try {
+        const user = currentUser(request);
+        const { runtime } = resolveClearing(slugOf(request), user);
+        const created = runtime.spawnPromptObject(
+          {
+            prompt: typeof body.prompt === 'string' ? body.prompt : '',
+            name: typeof body.name === 'string' ? body.name : user?.displayName,
+            place: typeof body.place === 'string' ? (body.place as import('../shared/catalog').PlaceId) : undefined,
+          },
+          request.ip,
+        );
+        return reply.code(201).send(created);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
     app.post(`${prefix}/pond-lanterns`, async (request, reply) => {
       assertSameOrigin(request, config);
       const body = (request.body && typeof request.body === 'object' ? request.body : {}) as {

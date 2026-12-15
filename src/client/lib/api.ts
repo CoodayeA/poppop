@@ -208,6 +208,17 @@ export function deleteClearing(slug: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(`/api/clearings/${encodeURIComponent(slug)}`, { method: 'DELETE' });
 }
 
+export function spawnPromptObject(
+  input: { prompt: string; name?: string; place?: string },
+  slug?: string,
+): Promise<{ id: number; title: string; x: number; z: number }> {
+  return request<{ id: number; title: string; x: number; z: number }>(`${clearingApiBase(slug)}/spawn-object`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
 export function launchPondLantern(
   input: { name?: string; color?: string; message?: string } = {},
   slug?: string,

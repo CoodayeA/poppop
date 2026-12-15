@@ -8,6 +8,7 @@ import {
 } from '../src/server/pond-lanterns';
 import { describeActiveFeelingsForWake, listActiveFeelings, recordFeeling } from '../src/server/emotions';
 import { federationEnvelopeSchema, FEDERATION_PROTOCOL } from '../src/server/federation/protocol';
+import { synthesizePrompt3D } from '../src/shared/prompt-3d';
 
 describe('Living Sleeping Clearing (pond lanterns, coexisting emotions, federated sky signals)', () => {
   it('launches floating pond lanterns capped at 6 and marks them seen on morning wake', () => {
@@ -55,5 +56,20 @@ describe('Living Sleeping Clearing (pond lanterns, coexisting emotions, federate
       signature: 'base64signatureplaceholdervalue123456',
     });
     expect(parsed.success).toBe(true);
+  });
+
+  it('synthesizes recognizable glowing multi-part 3D specs from visitor prompts', () => {
+    const telescope = synthesizePrompt3D('a glowing brass telescope');
+    expect(telescope.spec.shapes.length).toBeGreaterThanOrEqual(4);
+    expect(telescope.spec.light).toBeDefined();
+    expect(telescope.accent).toBe('#e8be56');
+
+    const shroom = synthesizePrompt3D('a red mushroom house');
+    expect(shroom.spec.shapes.length).toBeGreaterThanOrEqual(5);
+    expect(shroom.accent).toBe('#d9534f');
+
+    const custom = synthesizePrompt3D('a spinning purple prism sculpture');
+    expect(custom.spec.shapes.length).toBeGreaterThanOrEqual(3);
+    expect(custom.accent).toBe('#9b72cf');
   });
 });

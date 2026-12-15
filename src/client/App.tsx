@@ -36,6 +36,7 @@ import {
   postNudge,
   postReaction,
   sendSocialPostcard,
+  spawnPromptObject,
   setNeighborBlocked,
   startBenchSession,
   startSocialVisit,
@@ -108,6 +109,10 @@ function ClearingScreen({
   const [leaveHomeSeq, setLeaveHomeSeq] = useState(0);
   const [activeDream, setActiveDream] = useState<DreamScene | null>(null);
   const [soundOn, setSoundOn] = useState(false);
+  const [spawnOpen, setSpawnOpen] = useState(false);
+  const [spawnPrompt, setSpawnPrompt] = useState('');
+  const [spawnPlace, setSpawnPlace] = useState<string>('garden');
+  const [spawnBusy, setSpawnBusy] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [offeringOpen, setOfferingOpen] = useState(false);
   const [selectedVisitor, setSelectedVisitor] = useState<SelectedVisitor>(null);
@@ -539,6 +544,29 @@ function ClearingScreen({
     }
   }, [user?.displayName, notify, slug]);
 
+  const handleSpawnObject = useCallback(
+    async (e?: React.FormEvent) => {
+      e?.preventDefault();
+      const text = spawnPrompt.trim();
+      if (text.length < 2 || spawnBusy) return;
+      setSpawnBusy(true);
+      try {
+        const created = await spawnPromptObject({ prompt: text, name: user?.displayName, place: spawnPlace }, slug);
+        clearingAudio.playLanternLaunch();
+        setSpawnOpen(false);
+        setSpawnPrompt('');
+        setFollow(false);
+        setFocusTarget((prev) => ({ x: created.x, y: 0.65, z: created.z, seq: (prev?.seq ?? 0) + 1 }));
+        notify(`Conjured "${created.title}" into the clearing!`);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : 'Could not conjure that right now.');
+      } finally {
+        setSpawnBusy(false);
+      }
+    },
+    [notify, slug, spawnBusy, spawnPlace, spawnPrompt, user?.displayName],
+  );
+
   return (
     <div
       className={`app${gazeMode ? ' gaze-mode' : ''}${!gazeMode && effectiveDeploymentMode === 'multi' ? ' has-top-nav' : ''}`}
@@ -908,6 +936,17 @@ function ClearingScreen({
             <button
               type="button"
               className="btn btn-paper"
+              onClick={() => setSpawnOpen(true)}
+              disabled={!snapshot}
+              title="Conjure any 3D object into the clearing by prompting"
+            >
+              <span aria-hidden="true">🪄</span>
+              <span className="label-full">Spawn object</span>
+              <span className="label-short">Spawn</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-paper"
               onClick={handleFloatLantern}
               disabled={!snapshot}
               title="Float a glowing paper lantern onto the pond"
@@ -1040,6 +1079,76 @@ function ClearingScreen({
         />
       )}
       {showIntro && snapshot && hasCreature && <IntroOverlay snapshot={snapshot} onDismiss={dismissIntro} />}
+      {spawnOpen && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Spawn an object into the clearing"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSpawnOpen(false);
+          }}
+        >
+          <div className="modal" style={{ maxWidth: '460px' }}>
+            <div className="modal-head">
+              <h2>Conjure into the clearing</h2>
+              <button type="button" className="icon-btn" onClick={() => setSpawnOpen(false)} aria-label="Close">
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSpawnObject} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <p className="muted" style={{ margin: 0 }}>
+                Describe anything to spawn a 3D miniature for {creature?.name ?? 'the resident'} to discover.
+              </p>
+              <input
+                type="text"
+                value={spawnPrompt}
+                onChange={(e) => setSpawnPrompt(e.target.value)}
+                placeholder="e.g. a glowing brass telescope, a red mushroom house..."
+                maxLength={120}
+                autoFocus
+                style={{ padding: '0.65rem 0.8rem', borderRadius: '10px', border: '1px solid rgba(0,0,0,0.18)', fontSize: '0.95rem' }}
+              />
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                {['Glowing brass telescope', 'Red mushroom house', 'Floating crystal chime', 'Cozy campfire'].map((idea) => (
+                  <button
+                    key={idea}
+                    type="button"
+                    className="btn-inline"
+                    onClick={() => setSpawnPrompt(idea)}
+                  >
+                    {idea}
+                  </button>
+                ))}
+              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem' }}>
+                <span>Place near:</span>
+                <select
+                  value={spawnPlace}
+                  onChange={(e) => setSpawnPlace(e.target.value)}
+                  style={{ padding: '0.35rem 0.55rem', borderRadius: '8px' }}
+                >
+                  <option value="garden">The Garden Patch</option>
+                  <option value="pond">The Quiet Pond</option>
+                  <option value="hollow">The Hollow</option>
+                  <option value="old_tree">The Old Tree</option>
+                  <option value="bench">The Tea Bench</option>
+                  <option value="workshop">The Workshop</option>
+                </select>
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
+                <button type="button" className="btn btn-paper" onClick={() => setSpawnOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={spawnBusy || spawnPrompt.trim().length < 2}>
+                  {spawnBusy ? 'Conjuring…' : 'Conjure into world'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {toast && <Toast message={toast} />}
     </div>
   );

@@ -69,6 +69,7 @@ export class Creature {
   private releasedFish: THREE.Mesh | null = null;
   private actTiming: Pick<PublicAct, 'startedAt' | 'endsAt'> | null = null;
   private fishingState = { caught: false, frozen: false };
+  private craftSparks: THREE.Mesh[] = [];
   private actElapsed = 0;
   private paused = false;
   private faceDir = 0;
@@ -391,6 +392,13 @@ export class Creature {
       this.buildOutfit(this.record.outfit, bodyY, shape);
     }
     this.buildAbilityVisuals(bodyY);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: '#ffe082', transparent: true, opacity: 0.9 });
+    for (let i = 0; i < 4; i += 1) {
+      const spark = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), sparkMat);
+      spark.visible = false;
+      this.rig.add(spark);
+      this.craftSparks.push(spark);
+    }
 
     // set all meshes to cast/receive shadows unless explicitly opted out (handled above)
     this.rig.traverse((object) => {
@@ -687,6 +695,39 @@ export class Creature {
       }
     }
     this.rig.position.y = bob + (isSleeping ? 0 : this.levitateOffset);
+
+    // Lively pottering during idle/think so the PopPop never looks frozen like a statue
+    if (act === 'idle' || isThinking) {
+      const potterX = Math.sin(elapsed * 0.55) * 0.42;
+      const potterZ = Math.sin(elapsed * 1.1) * 0.24;
+      const littleHop = Math.max(0, Math.sin(elapsed * 0.9) - 0.88) * 1.1;
+      this.rig.position.x = potterX;
+      this.rig.position.z = potterZ;
+      this.rig.position.y += littleHop;
+      this.rig.rotation.y = Math.cos(elapsed * 0.55) * 0.55;
+    } else if (isBusy) {
+      // Energetic crafting sway
+      this.rig.position.x = Math.sin(elapsed * 2.2) * 0.14;
+      this.rig.position.z = 0;
+      this.rig.rotation.y = Math.sin(elapsed * 3.1) * 0.28;
+    } else {
+      this.rig.position.x *= 0.88;
+      this.rig.position.z *= 0.88;
+      this.rig.rotation.y *= 0.88;
+    }
+
+    // Golden crafting/inspiration sparks while actively building, painting, tending, or foraging
+    const showSparks = isBusy || act === 'forage';
+    for (let i = 0; i < this.craftSparks.length; i += 1) {
+      const sp = this.craftSparks[i];
+      sp.visible = showSparks;
+      if (!showSparks) continue;
+      const phase = elapsed * 2.6 + (i * Math.PI) / 2;
+      const rise = (elapsed * 0.9 + i * 0.25) % 1;
+      sp.position.set(Math.cos(phase) * 0.55, 0.35 + rise * 0.85, Math.sin(phase) * 0.55);
+      sp.scale.setScalar(1 - rise * 0.55);
+      sp.rotation.y = phase * 2;
+    }
 
     for (const orb of this.orbiters) {
       const a = elapsed * orb.speed + orb.phase;

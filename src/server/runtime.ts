@@ -25,6 +25,7 @@ import { getMortalityPolicy, listEchoes } from './lifecycle';
 import { applyLawRevision, worldLawsView } from './world-laws';
 import { launchPondLantern as persistPondLantern, listActivePondLanterns, listUnseenPondLanterns, markPondLanternsSeen, type PondLantern } from './pond-lanterns';
 import { listActiveFeelings } from './emotions';
+import { synthesizePrompt3D } from '../shared/prompt-3d';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -2057,6 +2058,59 @@ export class Runtime {
     const key = repo.reactionTargetKey(input.targetKind, input.targetId);
     this.hub.broadcast({ type: 'reactions', data: { key, counts: result.counts } });
     return result;
+  }
+
+  spawnPromptObject(
+    input: { prompt: string; name?: string; place?: PlaceId },
+    ip: string,
+  ): { id: number; title: string; x: number; z: number } {
+    const prompt = input.prompt.trim().slice(0, 120);
+    if (prompt.length < 2) {
+      throw new HttpError(400, 'invalid_prompt', 'Describe what you would like to conjure (at least 2 characters).');
+    }
+    const ipHash = this.hashIp(ip);
+    const rate = this.limiter.consume('offering', ipHash, Date.now());
+    if (!rate.allowed) {
+      throw new HttpError(429, 'rate_limited', `Wait ${rate.retryAfterSeconds}s before conjuring another object.`);
+    }
+    const existing = repo.listPublicCreations(this.db, 80);
+    if (existing.length >= 80) {
+      throw new HttpError(400, 'clearing_full', 'The clearing is full of creations right now.');
+    }
+    const { title, accent, spec } = synthesizePrompt3D(prompt);
+    const place: PlaceId = input.place && input.place in PLACES ? input.place : 'garden';
+    const angle = ((existing.length * 1.618 + Date.now() * 0.001) % (Math.PI * 2));
+    const dist = 1.6 + (existing.length % 3) * 0.7;
+    const offsetX = Number((Math.cos(angle) * dist).toFixed(2));
+    const offsetZ = Number((Math.sin(angle) * dist).toFixed(2));
+    const visitor = input.name?.trim().slice(0, 32) || 'a visitor';
+    const ts = new Date().toISOString();
+
+    const record = repo.createCreationRecord(this.db, {
+      kind: 'object',
+      title,
+      description: `Conjured for the clearing by ${visitor}: "${prompt}"`,
+      accent,
+      anchor: { place, offsetX, offsetY: 0, offsetZ },
+      data: JSON.stringify(spec),
+      note: `Conjured by ${visitor}`,
+      ts,
+    });
+    repo.addEvent(this.db, {
+      ts,
+      kind: 'visitor_spawn',
+      summary: `${visitor} conjured "${title}" near ${PLACES[place].name}.`,
+      data: { creationId: record.id, prompt, visitor },
+      source: 'visitor',
+    });
+    repo.addMemoriesWithMeta(
+      this.db,
+      [{ text: `${visitor} conjured "${title}" near ${PLACES[place].name} for me to discover.`, importance: 0.65, cue: place, entityRef: `creation:${record.id}` }],
+      ts,
+    );
+    this.broadcastSnapshot();
+    const base = PLACES[place].feature;
+    return { id: record.id, title, x: base.x + offsetX, z: base.z + offsetZ };
   }
 
   launchPondLantern(

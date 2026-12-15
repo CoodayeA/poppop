@@ -7,18 +7,18 @@ import { activityEventKey } from '../shared/activity-result';
 const WALK_SPEED_UNITS_PER_SECOND = 1.3;
 
 const DEFAULT_DURATION: Record<string, number> = {
-  idle: 90,
-  think: 45,
+  idle: 25,
+  think: 25,
   sleep: 600,
-  eat: 30,
-  play: 60,
-  fish: 90,
-  forage: 60,
-  dance: 45,
-  tend: 90,
-  paint: 120,
-  write: 90,
-  build: 120,
+  eat: 25,
+  play: 45,
+  fish: 60,
+  forage: 45,
+  dance: 35,
+  tend: 50,
+  paint: 60,
+  write: 45,
+  build: 60,
 };
 
 export function clamp(value: number, lo: number, hi: number): number {
