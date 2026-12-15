@@ -12,19 +12,19 @@ The current clearing already has ripples, nudges, projects, terrain editing and 
 
 ## Build status (December 15, 2026)
 
-**Milestones 0, 1 and 2 are built and on `main`. Milestones 3–6 are not started.** The detailed record, test evidence and open checks live in `docs/universe-roadmap.md`. Production (`poppop.itsmecody.com`) is deployed by hand from `main`, so check what the server runs before assuming it has this work.
+**Milestones 0, 1, 2 and 3 are built and on `main`. Milestones 4–6 are not started.** The detailed record, test evidence and open checks live in `docs/universe-roadmap.md`. Production (`poppop.itsmecody.com`) is deployed by hand from `main`, so check what the server runs before assuming it has this work.
 
 | Milestone | Status | Built | Still to do |
 | --- | --- | --- | --- |
 | 0. Continuity | Done | Seeded landscape clock, stable event and front keys, 24-hour catch-up, pause intervals, restart-safe outcomes, export of all new state. | A browser check of administrative pause → reload → resume. |
 | 1. The sleeping pond | Done; gate passed | Moving sun and moon light, seasons, weather fronts, waterfall, living pond and fish leaps, storm glass found at dawn, fishing, foraging and dancing, pond taps shared between viewers, sighting notebook. Four one-minute acceptance takes passed at 16.7 ms median frames. | Frame timing on a busy, populated world. |
 | 2. The curious maker | Done in code | Four-patch watershed with a balanced water ledger; collector (flat or grooved), channel, vessel, float, hinge (a working sluice gate) and bell; plant cover and a tested dry season; pond food web (film → grazers → moonfin → herons) with reed shelter; meadow pollinators and berries; a resident-written Wonder Book that checks its own guesses; a home with four decorating spots, made lamps, seats and chimes, and keepsakes. Lamps at the home thin the next berry crop. The 24-drop fixture and the remove-the-invention test pass. | A wake with the real model that builds, wonders or decorates. In the browser: a lamp glowing at night, rain filling the cup, the bell swaying, water under an open hinge. Drawing pollinators in the scene (only counted now). Balancing meadow numbers over weeks. |
-| 3. Independent lives | Not started | Companions still orbit home. | Memory cues, dreams, an expressive pet, independent companions with their own needs, gifts, a local market, and a resident who can decline a trade. |
+| 3. Independent lives | Done in code | Memory provenance and cue-based recall slot (`memory_associations`); deterministic dreams keyed per sleep act, always labeled imagination, with at most one waking fragment and reversible "Watch dream" / "Replay dream" view; persistent expressive Pocket Kite pet (`pets`, rendered in 3D with ribbon ears and wind squeak); lazy migration of existing companions into server-timed independent errands (`companion_state`, replacing client-side orbit loops); object custody (`resident_inventory`), gifts, and atomic local market (`market_offers`, `market_transfers`) with private valuation, zero-cost refusal, and autonomous shortage resolution while the founder sleeps. | A live-model wake using `trade`; richer 3D dream-world transformations; balancing companion need decay and market cadence over weeks. |
 | 4. A village remembers | Not started | Memories and projects exist, but no Chronicle. | Seasonal succession, a flood and recovery, apprentices, households, institutions that grow from repeated choices, and the Chronicle. |
 | 5. Other skies | Not started | The Waystone and federation scaffolds exist. | Opt-in signals, first contact, visits, and carrying a discovery to another world. |
 | 6. Generations and creation | Not started | Growth epochs and world editing exist as scaffolds. | Wishseeds, inheritance, optional mortality, succession, echoes, earned changes to physical laws. |
 
-Systems from later chapters that are not built yet: dreams and the subconscious, emotions with causes, good and evil choices, trade and an economy, disasters beyond storms, magic and discovered laws, pets, aging, death and the afterlife, and the multiverse.
+Systems from later chapters that are not built yet: emotions with causes, good and evil choices, disasters beyond storms, magic and discovered laws, aging, death and the afterlife, and the multiverse.
 
 ## Start here: build one pond, then let it change history
 

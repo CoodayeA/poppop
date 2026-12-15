@@ -89,6 +89,12 @@ export interface WakeInput {
   homeKinds?: string[];
   /** Part ids the resident has installed, for the mock and validation hints. */
   partIds?: number[];
+  /** What the resident notices of the clearing's pocket kite pet. */
+  pet?: string | null;
+  /** What the resident sees at the local market blanket and its own supplies. */
+  market?: string;
+  /** What independent companions are currently doing. */
+  companionLives?: string;
 }
 
 export interface ReflectionInput {

@@ -23,6 +23,10 @@ export interface MemoryRow {
   importance: number;
   kind: string;
   lastRecalledAt: string | null;
+  source?: string;
+  cue?: string | null;
+  entityRef?: string | null;
+  eventRef?: string | null;
 }
 
 type MemoryDbRow = {
@@ -32,6 +36,10 @@ type MemoryDbRow = {
   importance: number;
   kind: string;
   last_recalled_at: string | null;
+  source?: string;
+  cue?: string | null;
+  entity_ref?: string | null;
+  event_ref?: string | null;
 };
 
 function mapMemory(r: MemoryDbRow): MemoryRow {
@@ -42,11 +50,17 @@ function mapMemory(r: MemoryDbRow): MemoryRow {
     importance: r.importance,
     kind: r.kind,
     lastRecalledAt: r.last_recalled_at,
+    source: r.source ?? 'experience',
+    cue: r.cue ?? null,
+    entityRef: r.entity_ref ?? null,
+    eventRef: r.event_ref ?? null,
   };
 }
 
 export function listMemories(db: Db): MemoryRow[] {
-  const rows = db.prepare('SELECT id, ts, text, importance, kind, last_recalled_at FROM memories').all() as unknown as MemoryDbRow[];
+  const rows = db
+    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at, source, cue, entity_ref, event_ref FROM memories')
+    .all() as unknown as MemoryDbRow[];
   return rows.map(mapMemory);
 }
 
@@ -56,10 +70,10 @@ export function listMemories(db: Db): MemoryRow[] {
  */
 export function listBoundedMemories(db: Db, recentLimit = 200, importantLimit = 200): MemoryRow[] {
   const recent = db
-    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at FROM memories ORDER BY id DESC LIMIT ?')
+    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at, source, cue, entity_ref, event_ref FROM memories ORDER BY id DESC LIMIT ?')
     .all(Math.max(1, recentLimit)) as unknown as MemoryDbRow[];
   const important = db
-    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at FROM memories ORDER BY importance DESC, id DESC LIMIT ?')
+    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at, source, cue, entity_ref, event_ref FROM memories ORDER BY importance DESC, id DESC LIMIT ?')
     .all(Math.max(1, importantLimit)) as unknown as MemoryDbRow[];
   const byId = new Map<number, MemoryRow>();
   for (const r of recent) byId.set(r.id, mapMemory(r));
@@ -75,12 +89,93 @@ export function addMemories(
   ts = new Date().toISOString(),
   kind = 'experience',
 ): void {
-  const insert = db.prepare('INSERT INTO memories (ts, text, importance, kind) VALUES (?, ?, ?, ?)');
+  const insert = db.prepare('INSERT INTO memories (ts, text, importance, kind, source) VALUES (?, ?, ?, ?, ?)');
   for (const draft of drafts) {
     const text = draft.text.trim();
     if (!text) continue;
-    insert.run(ts, text.slice(0, 400), Math.min(1, Math.max(0, draft.importance)), kind);
+    insert.run(ts, text.slice(0, 400), Math.min(1, Math.max(0, draft.importance)), kind, kind === 'dream' ? 'dream' : 'experience');
   }
+}
+
+export interface MemoryMetaDraft extends MemoryDraft {
+  source?: string;
+  cue?: string | null;
+  entityRef?: string | null;
+  eventRef?: string | null;
+}
+
+export function addMemoriesWithMeta(
+  db: Db,
+  drafts: MemoryMetaDraft[],
+  ts = new Date().toISOString(),
+  kind = 'experience',
+): number[] {
+  const insert = db.prepare(
+    'INSERT INTO memories (ts, text, importance, kind, source, cue, entity_ref, event_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  const ids: number[] = [];
+  for (const draft of drafts) {
+    const text = draft.text.trim();
+    if (!text) continue;
+    const res = insert.run(
+      ts,
+      text.slice(0, 400),
+      Math.min(1, Math.max(0, draft.importance)),
+      kind,
+      draft.source ?? (kind === 'dream' ? 'dream' : 'experience'),
+      draft.cue ? draft.cue.toLowerCase().trim().slice(0, 48) : null,
+      draft.entityRef ? draft.entityRef.slice(0, 64) : null,
+      draft.eventRef ? draft.eventRef.slice(0, 80) : null,
+    );
+    ids.push(idOf(res));
+  }
+  return ids;
+}
+
+export function recordMemoryAssociation(
+  db: Db,
+  cue: string,
+  memoryId: number,
+  strength = 0.6,
+  ts = new Date().toISOString(),
+): void {
+  const cleanCue = cue.toLowerCase().trim().slice(0, 48);
+  if (!cleanCue) return;
+  const clamped = Math.max(0.05, Math.min(1, strength));
+  db.prepare(
+    `INSERT INTO memory_associations (cue, memory_id, strength, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(cue, memory_id) DO UPDATE SET
+       strength = MIN(1.0, MAX(0.05, excluded.strength)),
+       updated_at = excluded.updated_at`,
+  ).run(cleanCue, memoryId, clamped, ts);
+}
+
+/** Finds up to `limit` memories associated with any of the active cues. */
+export function findCueMemories(db: Db, cues: string[], excludeIds: number[] = [], limit = 2): MemoryRow[] {
+  const cleaned = [...new Set(cues.map((c) => c.toLowerCase().trim().slice(0, 48)).filter(Boolean))];
+  if (cleaned.length === 0) return [];
+  const excluded = new Set(excludeIds);
+  const placeholders = cleaned.map(() => '?').join(', ');
+  const rows = db
+    .prepare(
+      `SELECT m.id, m.ts, m.text, m.importance, m.kind, m.last_recalled_at, m.source, m.cue, m.entity_ref, m.event_ref,
+              MAX(a.strength) AS assoc_strength
+       FROM memory_associations a
+       JOIN memories m ON m.id = a.memory_id
+       WHERE a.cue IN (${placeholders})
+       GROUP BY m.id
+       ORDER BY assoc_strength DESC, m.id DESC
+       LIMIT ?`,
+    )
+    .all(...cleaned, Math.max(1, limit + excluded.size)) as unknown as MemoryDbRow[];
+  const out: MemoryRow[] = [];
+  for (const r of rows) {
+    if (excluded.has(r.id)) continue;
+    out.push(mapMemory(r));
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 export function markMemoriesRecalled(db: Db, ids: number[], ts = new Date().toISOString()): void {

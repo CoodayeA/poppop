@@ -489,6 +489,117 @@ const MIGRATIONS: string[] = [
     moves INTEGER NOT NULL DEFAULT 0
   );
   `,
+  `
+  ALTER TABLE memories ADD COLUMN source TEXT NOT NULL DEFAULT 'experience';
+  ALTER TABLE memories ADD COLUMN cue TEXT;
+  ALTER TABLE memories ADD COLUMN entity_ref TEXT;
+  ALTER TABLE memories ADD COLUMN event_ref TEXT;
+
+  CREATE TABLE memory_associations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    cue TEXT NOT NULL,
+    memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+    strength REAL NOT NULL DEFAULT 0.6,
+    updated_at TEXT NOT NULL,
+    UNIQUE(cue, memory_id)
+  );
+  CREATE INDEX idx_memory_associations_cue ON memory_associations(cue);
+
+  CREATE TABLE dreams (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dream_key TEXT NOT NULL UNIQUE,
+    created_at TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ends_at TEXT NOT NULL,
+    seed INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    title TEXT NOT NULL,
+    motifs_json TEXT NOT NULL,
+    broken_rule TEXT NOT NULL,
+    transformation TEXT NOT NULL,
+    waking_fragment TEXT,
+    fragment_applied INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX idx_dreams_ends_at ON dreams(ends_at);
+  `,
+  `
+  CREATE TABLE pets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    species TEXT NOT NULL DEFAULT 'pocket_kite',
+    name TEXT,
+    stage TEXT NOT NULL DEFAULT 'wild',
+    home_place TEXT NOT NULL DEFAULT 'old_tree',
+    current_place TEXT NOT NULL DEFAULT 'old_tree',
+    x REAL NOT NULL DEFAULT 0,
+    z REAL NOT NULL DEFAULT 0,
+    interest TEXT NOT NULL DEFAULT 'wind_watch',
+    trust_json TEXT NOT NULL DEFAULT '{}',
+    favorite_places_json TEXT NOT NULL DEFAULT '["old_tree","hollow"]',
+    learned_routines_json TEXT NOT NULL DEFAULT '[]',
+    wind_squeak INTEGER NOT NULL DEFAULT 0,
+    last_step_minute INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  `,
+  `
+  CREATE TABLE companion_state (
+    companion_id INTEGER PRIMARY KEY REFERENCES companions(id) ON DELETE CASCADE,
+    x REAL NOT NULL,
+    z REAL NOT NULL,
+    place TEXT NOT NULL DEFAULT 'hollow',
+    mood TEXT NOT NULL DEFAULT 'settled',
+    needs_json TEXT NOT NULL,
+    preferences_json TEXT NOT NULL,
+    knowledge_json TEXT NOT NULL DEFAULT '[]',
+    errand_json TEXT NOT NULL,
+    last_step_minute INTEGER NOT NULL DEFAULT 0
+  );
+
+  CREATE TABLE resident_inventory (
+    owner_key TEXT NOT NULL,
+    item TEXT NOT NULL,
+    qty INTEGER NOT NULL DEFAULT 0 CHECK (qty >= 0),
+    reserved INTEGER NOT NULL DEFAULT 0 CHECK (reserved >= 0 AND reserved <= qty),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (owner_key, item)
+  );
+
+  CREATE TABLE market_offers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    offer_key TEXT NOT NULL UNIQUE,
+    seller_key TEXT NOT NULL,
+    seller_name TEXT NOT NULL,
+    buyer_key TEXT,
+    give_item TEXT NOT NULL,
+    give_qty INTEGER NOT NULL CHECK (give_qty > 0),
+    want_item TEXT NOT NULL,
+    want_qty INTEGER NOT NULL CHECK (want_qty > 0),
+    status TEXT NOT NULL DEFAULT 'open',
+    decline_reason TEXT,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    resolved_at TEXT
+  );
+  CREATE INDEX idx_market_offers_status ON market_offers(status);
+
+  CREATE TABLE market_transfers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    transfer_key TEXT NOT NULL UNIQUE,
+    kind TEXT NOT NULL,
+    offer_id INTEGER REFERENCES market_offers(id),
+    from_key TEXT NOT NULL,
+    from_name TEXT NOT NULL,
+    to_key TEXT NOT NULL,
+    to_name TEXT NOT NULL,
+    item TEXT NOT NULL,
+    qty INTEGER NOT NULL CHECK (qty > 0),
+    counter_item TEXT,
+    counter_qty INTEGER,
+    note TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_market_transfers_created ON market_transfers(created_at);
+  `,
 ];
 
 export function migrate(db: Db): void {

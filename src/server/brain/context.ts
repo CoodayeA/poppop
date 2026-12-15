@@ -18,6 +18,9 @@ import type { BrainPrompts, ReflectionInput, WakeInput } from './types';
 import { listLandscapeFinds } from '../landscape';
 import { describeWatershedForWake, listParts } from '../watershed';
 import { describeHomeForWake, homeView } from '../home';
+import { describePetForWake } from '../pet';
+import { describeMarketForWake } from '../market';
+import { describeCompanionsForWake } from '../residents';
 
 export interface WakeState {
   place: PlaceId | null;
@@ -65,12 +68,14 @@ function tokenize(text: string): string[] {
   return text.toLowerCase().match(/[a-z]{4,}/g) ?? [];
 }
 
-/** Salience-ranked recall: importance, recency, keyword overlap with what is on its mind, and novelty. */
+/** Salience-ranked recall: importance, recency, keyword overlap with what is on its mind, and novelty.
+ *  When `cueMemories` are supplied, reserves one bounded slot for a cue-triggered memory outside the top list. */
 export function selectMemories(
   memories: MemoryRow[],
   focus: string,
   nowMs: number,
   limit = 10,
+  cueMemories: MemoryRow[] = [],
 ): MemoryRow[] {
   const focusTokens = new Set(tokenize(focus));
   const scored = memories.map((memory) => {
@@ -84,7 +89,13 @@ export function selectMemories(
     return { memory, score };
   });
   scored.sort((a, b) => b.score - a.score || b.memory.importance - a.memory.importance);
-  return scored.slice(0, limit).map((s) => s.memory);
+  const top = scored.slice(0, limit).map((s) => s.memory);
+  const topIds = new Set(top.map((m) => m.id));
+  const cueHit = cueMemories.find((m) => !topIds.has(m.id));
+  if (cueHit && limit >= 2) {
+    return [...top.slice(0, limit - 1), cueHit];
+  }
+  return top;
 }
 
 export function assembleWakeContext(params: {
@@ -145,7 +156,15 @@ export function assembleWakeContext(params: {
     ...library.map((entry) => `${entry.title} ${entry.summary}`),
   ].join(' ');
 
-  const memories = selectMemories(repo.listBoundedMemories(db), focus, now.getTime(), 10);
+  const activeCues = [
+    state.place ?? '',
+    ...unseenNudges.map((n) => n.kind),
+    ...(rippleBatch.count > 0 ? ['ripple', 'pond'] : []),
+    ...unseenOfferings.map((o) => o.item),
+    ...homeView(db).items.filter((i) => i.spot !== null).map((i) => i.label),
+  ].filter(Boolean);
+  const cueMemories = repo.findCueMemories(db, activeCues, [], 2);
+  const memories = selectMemories(repo.listBoundedMemories(db), focus, now.getTime(), 10, cueMemories);
   const moment = localMoment(now, config.worldTz);
 
   const input: WakeInput = {
@@ -198,6 +217,9 @@ export function assembleWakeContext(params: {
     home: describeHomeForWake(db),
     looseKeepsakes: homeView(db).loose.map(k => k.source),
     homeKinds: homeView(db).items.map(i => i.kind),
+    pet: describePetForWake(db),
+    market: describeMarketForWake(db),
+    companionLives: describeCompanionsForWake(db),
   };
 
   const system = buildWakeSystemPrompt(input);

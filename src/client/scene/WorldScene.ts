@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { PatchGrowth, WaterParts } from './water-parts';
 import { HomeDecor } from './home-decor';
+import { PocketKiteMesh } from './pet';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
@@ -90,8 +91,9 @@ export class WorldScene {
   private creatureSig = '';
   private guestCreature: Creature | null = null;
   private guestSig = '';
-  private companionCreatures: { creature: Creature; homeX: number; homeZ: number; phase: number }[] = [];
+  private companionCreatures: { creature: Creature; homeX: number; homeZ: number; targetX: number; targetZ: number; phase: number }[] = [];
   private companionsSig = '';
+  private readonly petMesh = new PocketKiteMesh();
   private nest: THREE.Group | null = null;
   private notesGroup: THREE.Group | null = null;
   private notesSig = '';
@@ -218,7 +220,7 @@ export class WorldScene {
     this.scene.add(this.fillLight);
 
     this.sky = new Sky(this.scene);
-    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root);
+    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root, this.petMesh.root);
     this.env = new Environment(this.scene);
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
@@ -326,6 +328,7 @@ export class WorldScene {
     this.waterParts.set(snapshot.watershed?.parts ?? []);
     this.patchGrowth.set(snapshot.watershed?.cover ?? null);
     this.homeDecor.set(snapshot.home?.items ?? [], snapshot.offerings);
+    this.petMesh.setState(snapshot.pet ?? null);
     this.env.setPondPopulation(snapshot.watershed?.pondLife.visibleMoonfin ?? 5);
     if (this.creature) {
       this.creature.setAct(this.actType, snapshot.act, fishing);
@@ -500,16 +503,28 @@ export class WorldScene {
           createdAt: comp.createdAt,
         });
         companion.root.userData = { kind: 'companion', id: comp.id };
-        companion.root.position.set(comp.homeX, 0, comp.homeZ);
+        const startX = comp.live?.x ?? comp.homeX;
+        const startZ = comp.live?.z ?? comp.homeZ;
+        companion.root.position.set(startX, 0, startZ);
         this.scene.add(companion.root);
         this.companionCreatures.push({
           creature: companion,
           homeX: comp.homeX,
           homeZ: comp.homeZ,
+          targetX: startX,
+          targetZ: startZ,
           phase: comp.id * 1.45,
         });
       }
       this.rebuildClickables();
+    }
+    // Always sync each companion's server-authoritative errand target without rebuilding its mesh.
+    for (const comp of companions) {
+      const entry = this.companionCreatures.find((c) => c.creature.record.id === comp.id);
+      if (entry && comp.live) {
+        entry.targetX = comp.live.x;
+        entry.targetZ = comp.live.z;
+      }
     }
 
     // The latest painting lives on the easel.
@@ -852,15 +867,18 @@ export class WorldScene {
     }
     this.creature?.update(this.elapsed, dt, worldNow);
     this.guestCreature?.update(this.elapsed, dt);
+    this.petMesh.update(this.elapsed, dt);
     for (const entry of this.companionCreatures) {
-      const ang = this.elapsed * 0.25 + entry.phase;
-      const wx = entry.homeX + Math.cos(ang) * 0.9;
-      const wz = entry.homeZ + Math.sin(ang * 0.7) * 0.9;
-      entry.creature.root.position.set(wx, 0, wz);
-      entry.creature.root.rotation.y = Math.atan2(
-        -Math.sin(ang) * 0.25,
-        Math.cos(ang * 0.7) * 0.25 * 0.7,
-      );
+      const pos = entry.creature.root.position;
+      const dx = entry.targetX - pos.x;
+      const dz = entry.targetZ - pos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.05) {
+        const step = Math.min(dist, dt * 1.15);
+        pos.x += (dx / dist) * step;
+        pos.z += (dz / dist) * step;
+        entry.creature.root.rotation.y = Math.atan2(dx, dz);
+      }
       entry.creature.update(this.elapsed + entry.phase, dt);
     }
 

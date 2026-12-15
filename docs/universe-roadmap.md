@@ -2,7 +2,7 @@
 
 ## Resume here: latest handoff
 
-**Milestone 2 (Curious Maker) is feature-complete on `milestone-2-curious-maker`. On `main`: the four-patch watershed, six working parts, the pond food web and the Wonder Book (75a2fb7), plant cover and the dry-season test (4020181), grooved collectors and the 24-drop fixture (d653296). On the branch only: a home the resident decorates, hinges that work as sluice gates, and meadow pollinators and fruit that lamps at the Hollow can disturb.** The sleeping-pond gate passed on 2026-12-15 (results below). Milestones 3–6 are not implemented.
+**Milestones 0–3 are built on `main`. Milestone 3 (Independent lives) adds memory provenance and cue-based recall, deterministic dreams labeled imagination, an expressive Pocket Kite pet, server-timed independent companions, gifts, and an atomic local market with zero-cost refusal and autonomous shortage resolution while the founder sleeps.** Milestones 4–6 are not implemented.
 
 - What milestone 2 still lacks in verification is listed under "Curious maker: what exists and what is left". Milestone 3 (Independent lives) is next.
 - Still open from the pond gate: an administrative pause → reload → resume in the browser, and frame timing on a populated world.
@@ -48,7 +48,7 @@ At HEAD aa7d1b0: typecheck passed, 88 tests in 26 files passed, build passed wit
 | 0. Continuity | Implemented. Restart, catch-up and two-viewer checks passed on 2026-12-15. A browser check of administrative pause → reload → resume is still open. |
 | 1. Sleeping pond | Implemented; acceptance gate passed on 2026-12-15 (results below). Frame timing on a populated world is still open. |
 | 2. Curious maker | Feature-complete: watershed, parts, food webs, Wonder Book, home decorating, sluice hinges, meadow pollinators and fruit. Live-model wake and some browser states unverified (see below). |
-| 3. Independent lives | Not implemented. Existing companions still orbit, not independently simulate. |
+| 3. Independent lives | Implemented in code and verified locally: memory cues, dreams (imagination), Pocket Kite pet, independent companions with server-timed errands, gifts, and atomic local market with zero-cost refusal and shortage resolution while the founder sleeps. |
 | 4. Village remembers | Not implemented. Existing memories/projects are not a village Chronicle or institutions. |
 | 5. Other skies | Not implemented beyond existing federation/Waystone and expedition scaffolds. |
 | 6. Generations and creation | Not implemented beyond existing growth/epoch/world-edit scaffolds. |
@@ -166,6 +166,14 @@ The first pond species are time/weather representations, not a population model.
 - **Meadow pollinators and fruit** (`src/shared/meadow-life.ts`, hourly beside the pond web, `meta.meadow_life`): honey puffs forage by day in proportion to light, wickmoths by night. Both need meadow flowers, stop below 5°, and depend on ridge cover for refuge. Each day boundary sets berries from the previous day's pollen, so fruit lags pollination by one day. Every lamp set outdoors at the Hollow pulls night moths off the flowers, and abundant day puffs can make up most of the loss. A server test shows a doorstep lamp leaves fewer moths and fewer berries four days later. The resident sees the berry count when it wakes, and Field Notes shows puffs, moths and berries.
 - **Verified for these slices:** typecheck, 195 tests in 38 files, and the build pass. On a mock server (port 3400, mock brain) the resident made a moss lamp for the doorstep, placed Cody's offered pebble at the garden edge and hung a shell chime on its own; Field Notes listed all three and the Hollow view showed the lamp post and chime.
 - **Still unverified:** a live-model wake using `make`, `wonder` or `decorate`; in the browser, the lamp glowing at night, rain filling the cup, the bell swaying and an open hinge's water strip (all covered by tests or code review only); pollinators are not drawn in the scene yet, only counted in Field Notes; balancing of the meadow coefficients over weeks of real time.
+
+## Independent lives (Milestone 3): what exists and what is left
+
+- **Memory cues & dreams** (`src/shared/dreams.ts`, `src/server/dreams.ts`, `src/server/repos/mind.ts`, `src/server/brain/context.ts`): additive columns (`source`, `cue`, `entity_ref`, `event_ref`) on `memories`, `memory_associations` table, and one bounded cue-based recall slot in `selectMemories`. Dreams (`dreams` table) are keyed by `(planId, actStartMs)` so restarts and multiple viewers share one timeline, always carry `label: 'imagination'`, apply at most one waking fragment once at wake without mutating inventory or trust, and expose a reversible Watch/Replay view in Field Notes → World.
+- **Expressive Pocket Kite pet** (`src/shared/pet.ts`, `src/server/pet.ts`, `src/client/scene/pet.ts`, `pets` table): one persistent identity per clearing (`wild` → `familiar` → `companion` → `shared`), separate from anonymous wildlife, reacting to shifting weather fronts with a wind squeak, perching on sunny roofs or gliding along on errands, rendered in 3D with fluttering ribbon ears and focusable from Field Notes → World.
+- **Independent companions & atomic local market** (`src/shared/residents.ts`, `src/shared/market.ts`, `src/server/residents.ts`, `src/server/market.ts`, `companion_state`, `resident_inventory`, `market_offers`, `market_transfers`): lazily migrates existing companions without altering identity or home; replaces the client-side orbit loop in `WorldScene.ts` with server-timed errands; runs routine choices and local barter on the minute settlement tick with zero paid model calls. Private valuation supports zero-cost refusal, atomic reservation/settlement in one SQLite transaction, and idempotent gifts.
+- **Verified (2026-12-15):** `pnpm typecheck`, **205 tests in 41 files** (including `tests/dreams.test.ts`, `tests/pet.test.ts`, `tests/residents-market.test.ts` covering zero-cost refusal, simultaneous-accept conservation, two companions solving a shortage while the founder sleeps, and restart determinism), and `pnpm build` pass. Verified in a local mock world on port 3400 with zero console errors: Home, Wonder Book, Water, Pocket Kite ("Look at the kite" camera focus), and Local Market & Neighbors all render cleanly.
+- **Still unverified:** a live-model wake using `trade`; richer 3D dream-world transformations; balancing companion need decay and market cadence over weeks.
 
 ## Next playable increments
 

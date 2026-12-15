@@ -12,6 +12,10 @@ import { currentLandscape, landscapeContext, listLandscapeFinds, listLandscapeTr
 import { settleActivity } from './activities';
 import { applyDecorate, homeView } from './home';
 import { addWonder, applyMake, describeWatershedForWake, listWonderPages, settleWatershed, watershedView } from './watershed';
+import { applyDueDreamFragments, ensureDreamForSleep, getDreamView } from './dreams';
+import { getClearingPet, settlePet } from './pet';
+import { applyFounderTrade, marketView } from './market';
+import { listCompanionStates, settleResidents } from './residents';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -611,16 +615,51 @@ export class Runtime {
     });
   }
 
+  private ensureSleepDream(nowMs: number, seed: number): void {
+    const act = this.sim.getCurrentAct();
+    if (!act || act.type !== 'sleep') return;
+    const latest = repo.getLatestPlan(this.db);
+    if (!latest) return;
+    const creature = repo.getCreature(this.db);
+    ensureDreamForSleep(this.db, {
+      seed,
+      planId: latest.id,
+      actStartMs: Date.parse(act.startedAt),
+      actEndMs: Date.parse(act.endsAt),
+      place: act.place ?? this.sim.getPlace(),
+      mood: repo.getMood(this.db),
+      creaturePalette: creature?.palette,
+      nowMs,
+    });
+  }
+
   private ensureWeather(now: Date, broadcast: boolean, settleThrough = this.paused ? null : now): void {
     const landscape = currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime());
     const landscapeChanged = settleThrough !== null && settleLandscape(this.db, landscape.context, settleThrough.getTime());
     const waterChanged = settleThrough !== null && settleWatershed(this.db, landscape.context, settleThrough.getTime());
+    let lifeChanged = false;
+    if (settleThrough !== null) {
+      const ms = settleThrough.getTime();
+      if (settleResidents(this.db, landscape.context, ms)) lifeChanged = true;
+      const nearby: Array<{ key: string; place: PlaceId; calm: boolean }> = [];
+      const founderPlace = this.sim.getPlace();
+      if (founderPlace) {
+        const actType = this.sim.getCurrentAct()?.type;
+        nearby.push({ key: 'founder', place: founderPlace, calm: actType !== 'walk' && actType !== 'dance' });
+      }
+      for (const st of listCompanionStates(this.db).values()) {
+        nearby.push({ key: `companion:${st.companionId}`, place: st.place, calm: st.errand.kind !== 'deliver' });
+      }
+      settlePet(this.db, landscape.context, ms, nearby);
+      if (applyDueDreamFragments(this.db, ms) > 0) lifeChanged = true;
+      this.ensureSleepDream(ms, landscape.context.seed);
+    }
     const next = legacyWeather(landscape.sky.weather.condition);
     if (next !== this.weather) {
       this.weather = next;
       if (broadcast) this.broadcastMeta();
     }
-    if (broadcast && (landscapeChanged || waterChanged)) this.broadcastSnapshot();
+    if (broadcast && (landscapeChanged || waterChanged || lifeChanged)) this.broadcastSnapshot();
   }
 
   // -------------------------------------------------------------------------
@@ -666,12 +705,19 @@ export class Runtime {
       mood: repo.getMood(this.db),
       weather: this.weather,
       worldTime: now.toISOString(),
-      landscape: currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime()),
+      landscape: (() => {
+        const ls = currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime());
+        if (!this.paused) this.ensureSleepDream(now.getTime(), ls.context.seed);
+        return ls;
+      })(),
       landscapeTraces: listLandscapeTraces(this.db),
       landscapeFinds: listLandscapeFinds(this.db),
       watershed: watershedView(this.db, now.getTime()),
       wonderPages: listWonderPages(this.db),
       home: homeView(this.db),
+      dreams: getDreamView(this.db, now.getTime()),
+      pet: getClearingPet(this.db),
+      market: marketView(this.db),
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -707,7 +753,13 @@ export class Runtime {
       evolution: computeEvolutionInfo(this.db, now, this.testEpochFloor),
       abilities: repo.listCreatureAbilities(this.db),
       wardrobe: repo.listWardrobeOutfits(this.db, 24),
-      companions: repo.listCompanions(this.db, 16),
+      companions: (() => {
+        const states = listCompanionStates(this.db);
+        return repo.listCompanions(this.db, 16).map((c) => {
+          const live = states.get(c.id);
+          return live ? { ...c, live } : c;
+        });
+      })(),
     };
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
@@ -1300,6 +1352,12 @@ export class Runtime {
         events.push({ kind: decorated.ok ? 'home_changed' : 'home_refused', summary: decorated.summary, data: response.decorate });
         if (decorated.ok) skillAwards.expression = (skillAwards.expression ?? 0) + 1;
       }
+      if (response.trade) {
+        const traded = applyFounderTrade(this.db, response.trade, now.getTime(), creature.name);
+        events.push({ kind: traded.ok ? 'market_trade' : 'market_refused', summary: traded.summary, data: response.trade });
+        if (traded.ok) skillAwards.noticing = (skillAwards.noticing ?? 0) + 1;
+      }
+      applyDueDreamFragments(this.db, now.getTime());
       awardSkills(this.db, creature, skillAwards, ts, events);
 
       const plan = repo.createPlan(this.db, {

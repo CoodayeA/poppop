@@ -1,6 +1,10 @@
 import type { SkyState, WeatherContext } from './world-clock';
 import type { DecorateRequest, HomeView } from './home';
 import type { CollectorShape, PartKind, PatchId, WaterPart } from './watershed';
+import type { DreamScene } from './dreams';
+import type { PetState } from './pet';
+import type { CompanionLiveState } from './residents';
+import type { MarketView, TradeRequest } from './market';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -282,6 +286,7 @@ export interface WakeResponse {
   make?: MakeRequest | null;
   wonder?: WonderRequest | null;
   decorate?: DecorateRequest | null;
+  trade?: TradeRequest | null;
 }
 
 /** Install or remove one functional part. Parts only do what their kind supports. */
@@ -556,6 +561,7 @@ export interface CompanionCreature {
   homeX: number;
   homeZ: number;
   createdAt: string;
+  live?: CompanionLiveState;
 }
 
 export interface EvolutionInfo {
@@ -847,6 +853,9 @@ export interface WorldSnapshot {
   watershed?: WatershedView;
   home?: HomeView;
   wonderPages?: WonderPage[];
+  dreams?: { active: DreamScene | null; recent: DreamScene[] };
+  pet?: PetState | null;
+  market?: MarketView;
   landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
   watchers: number;

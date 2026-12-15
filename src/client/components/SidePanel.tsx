@@ -8,6 +8,9 @@ import { describeSky, moonPhaseName } from '../../shared/world-clock';
 import { readSightings } from '../lib/sightings';
 import { HOME_SPOT_META, HOME_SPOTS } from '../../shared/home';
 import { PART_META, PATCH_ANCHOR, PATCH_IDS, PATCH_META, type PartKind, type PatchId } from '../../shared/watershed';
+import { describePetInterest, describePetStage } from '../../shared/pet';
+import { GOOD_META, MARKET_GOODS } from '../../shared/residents';
+import type { DreamScene } from '../../shared/dreams';
 import { useWorldSky } from '../lib/world-sky';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
@@ -1007,6 +1010,136 @@ function WonderBook({ snapshot, creatureName, onFocusPoint }: {
   );
 }
 
+function IndependentLivesNotes({
+  snapshot,
+  creatureName,
+  onFocusPoint,
+}: {
+  snapshot: WorldSnapshot;
+  creatureName: string;
+  onFocusPoint?: (x: number, y: number, z: number) => void;
+}) {
+  const [watchingDream, setWatchingDream] = useState<DreamScene | null>(null);
+  const pet = snapshot.pet ?? null;
+  const dreams = snapshot.dreams;
+  const market = snapshot.market;
+  const companions = snapshot.companions ?? [];
+  const activeDream = dreams?.active ?? null;
+  const recentDreams = dreams?.recent ?? [];
+
+  return (
+    <>
+      {pet && (
+        <div className="panel-section">
+          <h3>Pocket Kite</h3>
+          <p>
+            <strong>{pet.name ?? 'Wild pocket kite'}</strong>{' '}
+            <small>({describePetStage(pet.stage)})</small> — {describePetInterest(pet.interest)} near{' '}
+            {pet.currentPlace.replace(/_/g, ' ')}.
+          </p>
+          {pet.windSqueak && <p className="empty-note">Its ribbon ears are lifted; it squeaks as the wind shifts.</p>}
+          {onFocusPoint && (
+            <button type="button" className="btn-inline" onClick={() => onFocusPoint(pet.x, 0.5, pet.z)}>
+              Look at the kite
+            </button>
+          )}
+        </div>
+      )}
+
+      {dreams && (activeDream || recentDreams.length > 0) && (
+        <div className="panel-section">
+          <h3>Dreams <small>(imagination)</small></h3>
+          {watchingDream ? (
+            <div className="wonder-page">
+              <p className="wonder-q">
+                {watchingDream.title} <small>· imagination ({watchingDream.kind})</small>
+              </p>
+              <p>
+                <span className="wonder-label">Familiar details</span> {watchingDream.motifs.join(' · ')}
+              </p>
+              <p>{watchingDream.brokenRule}</p>
+              {watchingDream.fragmentApplied && watchingDream.wakingFragment && (
+                <p className="empty-note">Carried into waking: {watchingDream.wakingFragment}</p>
+              )}
+              <button type="button" className="btn-inline" onClick={() => setWatchingDream(null)}>
+                Return to clearing
+              </button>
+            </div>
+          ) : (
+            <>
+              {activeDream ? (
+                <p>
+                  {creatureName} is dreaming right now.{' '}
+                  <button type="button" className="btn-inline" onClick={() => setWatchingDream(activeDream)}>
+                    Watch dream
+                  </button>
+                </p>
+              ) : (
+                <p className="empty-note">
+                  Last dream: <strong>{recentDreams[0].title}</strong>{' '}
+                  <button type="button" className="btn-inline" onClick={() => setWatchingDream(recentDreams[0])}>
+                    Replay dream
+                  </button>
+                </p>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
+      {market && (
+        <div className="panel-section">
+          <h3>Local Market &amp; Neighbors</h3>
+          {companions.length > 0 && (
+            <div style={{ marginBottom: '0.5rem' }}>
+              {companions.map((c) => (
+                <p key={c.id}>
+                  <strong>{c.name}</strong> <small>{c.role}{c.live ? ` · ${c.live.mood}` : ''}</small>
+                  {c.live ? ` — ${c.live.errand.note}` : ''}
+                  {onFocusPoint && c.live && (
+                    <>
+                      {' '}
+                      <button type="button" className="btn-inline" onClick={() => onFocusPoint(c.live!.x, 0.5, c.live!.z)}>
+                        Find
+                      </button>
+                    </>
+                  )}
+                </p>
+              ))}
+            </div>
+          )}
+          <p className="empty-note">
+            {creatureName}’s supplies:{' '}
+            {MARKET_GOODS.filter((g) => (market.founderStock[g] ?? 0) > 0)
+              .map((g) => `${market.founderStock[g]} ${g}`)
+              .join(', ') || 'none'}
+          </p>
+          {market.offers.filter((o) => o.status === 'open').length > 0 ? (
+            market.offers
+              .filter((o) => o.status === 'open')
+              .map((o) => (
+                <p key={o.id}>
+                  <span className="wonder-label">Offer</span> {o.sellerName} offers {o.giveQty} {GOOD_META[o.giveItem].label} for{' '}
+                  {o.wantQty} {GOOD_META[o.wantItem].label}
+                </p>
+              ))
+          ) : (
+            <p className="empty-note">No open offers on the market blanket right now.</p>
+          )}
+          {market.recentTransfers.slice(0, 4).map((t) => (
+            <p key={t.id} className="empty-note">
+              {t.kind === 'gift'
+                ? `${t.fromName} gifted ${t.qty} ${t.item} to ${t.toName}`
+                : `${t.fromName} & ${t.toName} traded ${t.qty} ${t.item} for ${t.counterQty} ${t.counterItem}`}{' '}
+              <small>{formatRelative(t.createdAt)}</small>
+            </p>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 function WorldTab({
   snapshot,
   onFocusPoint,
@@ -1064,6 +1197,7 @@ function WorldTab({
         </div>
         <HomeNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <WonderBook snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
+        <IndependentLivesNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <div className="world-stat-row">
           <div className="world-stat-pill">
             <span>Land radius</span>

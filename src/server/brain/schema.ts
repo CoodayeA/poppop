@@ -1,5 +1,6 @@
 import { COLLECTOR_SHAPES, PART_KINDS } from '../../shared/watershed';
 import { FURNISHING_KINDS, HOME_SPOTS } from '../../shared/home';
+import { MARKET_GOODS } from '../../shared/residents';
 import { z } from 'zod';
 import {
   ABILITY_VISUALS,
@@ -408,6 +409,33 @@ export const wakeResponseSchema = z.object({
       expect: z.enum(['rise', 'fall', 'same']),
       hours: z.number().int().min(1).max(24),
     })
+    .nullable()
+    .optional(),
+  trade: z
+    .discriminatedUnion('action', [
+      z.object({
+        action: z.literal('offer'),
+        give: z.enum(MARKET_GOODS),
+        give_qty: z.number().int().min(1).max(20),
+        want: z.enum(MARKET_GOODS),
+        want_qty: z.number().int().min(1).max(20),
+        to: z.string().trim().regex(/^companion:\d+$/).optional(),
+      }),
+      z.object({ action: z.literal('accept'), offer_id: z.coerce.number().int().positive() }),
+      z.object({
+        action: z.literal('decline'),
+        offer_id: z.coerce.number().int().positive(),
+        reason: z.string().trim().max(160).optional(),
+      }),
+      z.object({ action: z.literal('cancel'), offer_id: z.coerce.number().int().positive() }),
+      z.object({
+        action: z.literal('gift'),
+        to: z.string().trim().regex(/^companion:\d+$/),
+        item: z.enum(MARKET_GOODS),
+        qty: z.number().int().min(1).max(10),
+        note: z.string().trim().max(140).optional(),
+      }),
+    ])
     .nullable()
     .optional(),
 });

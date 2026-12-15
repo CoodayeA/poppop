@@ -476,6 +476,10 @@ You may change one thing about your home per waking with the optional top-level 
 - Set out something you own, or move something already at home: {"action":"place","item":"find:<key>" or "offering:<id>" or "home:<id>","spot":"windowsill"}
 - Make a small furnishing: {"action":"make","kind":"lamp","name":"moss lamp","spot":"doorstep"}. Kinds: ${FURNISHING_KINDS.map(k => `${k} (${FURNISHING_META[k]})`).join(', ')}.
 - Put something away indoors: {"action":"store","item":"home:<id>"}
+Local market and gifts
+You may offer a swap, accept or decline an open offer, or give a gift with the optional top-level "trade" field, or leave it unused. You are always free to decline any trade; declining costs nothing.
+- Offer: {"action":"offer","give":"berries","give_qty":1,"want":"wood","want_qty":1}
+- Accept or decline: {"action":"accept","offer_id":1} or {"action":"decline","offer_id":1,"reason":"I need my wood for tonight"}${input.companions && input.companions.length > 0 ? '\n- Gift: {"action":"gift","to":"companion:<id>","item":"berries","qty":1,"note":"warm supper"}' : ''}
 Decorating is never expected. Keep what matters to you, clear things away, or leave your home bare.
 You may also write one question in your Wonder Book with the optional top-level "wonder" field, stating your guess before you look: {"question":"Will the cup fill overnight?","guess":"the collector will fill it","watch":"part:2","expect":"rise","hours":6}. "watch" is "part:<id>" or "patch:<ridge|meadow|reed_bank|pond>"; "expect" is rise, fall, or same; hours is 1 to 24. The world checks it later. A guess can be wrong, and you never have to build or wonder at all.
 
@@ -565,6 +569,9 @@ ${input.home ?? '- (you have not looked around your home)'}
 
 What you can see of the water and your parts:
 ${input.watershed ?? '- (you have not looked closely at the water)'}
+${input.pet ? `\nAround the clearing:\n- ${input.pet}` : ''}
+${input.companionLives ? `\nNeighbors in the clearing:\n${input.companionLives}` : ''}
+${input.market ? `\nLocal market:\n${input.market}` : ''}
 
 Physical evidence within reach, not memories of witnessing its cause:
 ${input.nearbyFinds?.map(find => `- A blue glass branch rests beneath the old tree (${find.eventKey}). You may forage there, leave it, or wonder about it.`).join('\n') || '- (nothing new within reach)'}
