@@ -415,18 +415,21 @@ export function OfferingComposerModal({
           />
           <span className="char-count">{body.length}/140</span>
         </label>
-        <div className="field" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <span className="field-label">Attach a photo <span className="optional">optional</span></span>
-          <input
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            onChange={(e) => handlePhotoFile(e.target.files?.[0] ?? null)}
-          />
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+          <label className="btn btn-paper" style={{ padding: '7px 13px', fontSize: '0.76rem', cursor: 'pointer' }}>
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              style={{ display: 'none' }}
+              onChange={(e) => handlePhotoFile(e.target.files?.[0] ?? null)}
+            />
+            {imageData ? 'Change photo' : 'Attach a photo (optional)'}
+          </label>
           {imageData && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <img src={imageData} alt="Offering preview" style={{ width: '64px', height: '64px', objectFit: 'cover', borderRadius: '10px', border: '1px solid rgba(58,49,36,0.2)' }} />
-              <button type="button" className="btn btn-ghost" onClick={() => setImageData(null)}>
-                Remove photo
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <img src={imageData} alt="Offering preview" style={{ width: '40px', height: '40px', objectFit: 'cover', borderRadius: '8px', border: '1px solid rgba(58,49,36,0.2)' }} />
+              <button type="button" className="btn btn-ghost" style={{ padding: '4px 8px', fontSize: '0.74rem' }} onClick={() => setImageData(null)}>
+                Remove
               </button>
             </div>
           )}
