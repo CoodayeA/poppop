@@ -5,6 +5,9 @@ import type {
   ClearingSettingsPatch,
   ClearingSettingsPublic,
   ClearingSummary,
+  FriendEntry,
+  FriendInviteRecord,
+  FriendsOverviewResponse,
   HatchInput,
   NeighborRecord,
   Note,
@@ -15,6 +18,7 @@ import type {
   PostcardRecord,
   ProviderTestInput,
   ProviderTestResult,
+  PublicInvitePreview,
   PublicUser,
   ReactionCounts,
   VisitSession,
@@ -246,4 +250,61 @@ export function importClearingBundle(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ bundle, slug }),
   });
+}
+
+export function getInvitePreview(code: string): Promise<PublicInvitePreview> {
+  return request<PublicInvitePreview>(`/api/invites/${encodeURIComponent(code)}`);
+}
+
+export function createFriendInvite(input: {
+  clearingSlug?: string;
+  message?: string;
+  maxUses?: number;
+  expiresInDays?: number;
+}): Promise<FriendInviteRecord> {
+  return request<FriendInviteRecord>('/api/invites', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function revokeFriendInvite(id: number): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/invites/${id}`, { method: 'DELETE' });
+}
+
+export function acceptFriendInvite(
+  code: string,
+): Promise<{ friend: FriendEntry; inviterClearingSlug: string | null; alreadyFriends: boolean }> {
+  return request<{ friend: FriendEntry; inviterClearingSlug: string | null; alreadyFriends: boolean }>(
+    `/api/invites/${encodeURIComponent(code)}/accept`,
+    { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' },
+  );
+}
+
+export function getFriends(): Promise<FriendsOverviewResponse> {
+  return request<FriendsOverviewResponse>('/api/friends');
+}
+
+export function requestFriend(identifier: string): Promise<FriendEntry> {
+  return request<FriendEntry>('/api/friends/request', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ identifier }),
+  });
+}
+
+export function respondFriendRequest(
+  userId: number,
+  accept: boolean,
+): Promise<{ ok: boolean; status: 'accepted' | 'declined' }> {
+  return request<{ ok: boolean; status: 'accepted' | 'declined' }>(`/api/friends/${userId}/respond`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ accept }),
+  });
+}
+
+export function removeFriend(userId: number): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/friends/${userId}`, { method: 'DELETE' });
 }

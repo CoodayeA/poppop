@@ -150,9 +150,10 @@ export function registerAuthRoutes(
     hubDb: HubDb;
     config: Config;
     listOwnedClearings: (userId: number) => ClearingSummary[];
+    onUserSeen?: (userId: number) => void;
   },
 ): void {
-  const { hubDb, config, listOwnedClearings } = opts;
+  const { hubDb, config, listOwnedClearings, onUserSeen } = opts;
   const limiter = new AuthLimiter();
 
   app.post('/api/auth/register', async (request, reply) => {
@@ -184,6 +185,7 @@ export function registerAuthRoutes(
     createSession(hubDb, { userId: user.id, tokenHash, expiresAt });
     pruneExpiredSessions(hubDb);
     setSessionCookie(reply, request, config, token);
+    onUserSeen?.(user.id);
     return reply.code(201).send({ user: toPublicUser(user), clearings: listOwnedClearings(user.id) });
   });
 
@@ -210,6 +212,7 @@ export function registerAuthRoutes(
     createSession(hubDb, { userId: user.id, tokenHash, expiresAt });
     pruneExpiredSessions(hubDb);
     setSessionCookie(reply, request, config, token);
+    onUserSeen?.(user.id);
     return reply.send({ user: toPublicUser(user), clearings: listOwnedClearings(user.id) });
   });
 
@@ -226,6 +229,7 @@ export function registerAuthRoutes(
     reply.header('cache-control', 'no-store');
     const user = resolveSessionUser(request, hubDb);
     if (!user) return { user: null, clearings: [] };
+    onUserSeen?.(user.id);
     return { user: toPublicUser(user), clearings: listOwnedClearings(user.id) };
   });
 }

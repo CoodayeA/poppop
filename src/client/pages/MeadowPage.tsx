@@ -162,6 +162,9 @@ export function MeadowPage({
                     </button>
                   </>
                 )}
+                <button type="button" className="btn btn-ghost" onClick={() => navigate('/friends')}>
+                  Friends &amp; Invites
+                </button>
                 <button type="button" className="btn btn-primary" onClick={() => navigate('/hatch')}>
                   Hatch your own
                 </button>

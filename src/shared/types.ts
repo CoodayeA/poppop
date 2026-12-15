@@ -652,6 +652,7 @@ export interface HatchInput {
   visibility?: ClearingVisibility;
   directoryListed?: boolean;
   whisper?: string;
+  inviteCode?: string;
   brainMode: 'live' | 'mock';
   provider?: ProviderId;
   providerBaseUrl?: string;
@@ -705,4 +706,79 @@ export interface ClearingExportBundle {
   ed25519PublicKey: string;
   ed25519PrivateKeyPem: string;
   sqliteBase64: string;
+}
+
+export interface FriendInviteRecord {
+  id: number;
+  code: string;
+  inviterUserId: number;
+  inviterClearingSlug: string | null;
+  message: string;
+  maxUses: number;
+  usesCount: number;
+  expiresAt: string;
+  createdAt: string;
+  inviteUrl: string;
+  expired: boolean;
+  exhausted: boolean;
+}
+
+export interface PublicInvitePreview {
+  code: string;
+  valid: boolean;
+  reason?: 'not_found' | 'expired' | 'exhausted';
+  inviterUsername: string;
+  inviterDisplayName: string;
+  message: string;
+  expiresAt: string;
+  remainingUses: number;
+  clearing: {
+    slug: string;
+    handle: string;
+    isFlagship: boolean;
+    biome: BiomeId;
+    creatureName: string | null;
+    creatureSpecies: string | null;
+    palette: string[];
+    mood: string | null;
+    actLabel: string | null;
+    status: WorldStatus;
+  } | null;
+}
+
+export interface FriendClearingStatus {
+  slug: string;
+  handle: string;
+  isFlagship: boolean;
+  visibility: ClearingVisibility;
+  biome: BiomeId;
+  paused: boolean;
+  status: WorldStatus;
+  mood: string | null;
+  actLabel: string | null;
+  watchers: number;
+  inVisit: boolean;
+  visitPeerName: string | null;
+  creatureName: string | null;
+  creatureSpecies: string | null;
+  palette: string[];
+  growthLabel: string | null;
+}
+
+export interface FriendEntry {
+  userId: number;
+  username: string;
+  displayName: string;
+  online: boolean;
+  lastSeenAt: string | null;
+  friendshipStatus: 'accepted' | 'pending_incoming' | 'pending_outgoing';
+  since: string;
+  clearings: FriendClearingStatus[];
+}
+
+export interface FriendsOverviewResponse {
+  friends: FriendEntry[];
+  incomingRequests: FriendEntry[];
+  outgoingRequests: FriendEntry[];
+  invites: FriendInviteRecord[];
 }

@@ -86,6 +86,33 @@ const HUB_MIGRATIONS: string[] = [
   `
   ALTER TABLE clearings ADD COLUMN biome TEXT NOT NULL DEFAULT 'meadow';
   `,
+  `
+  CREATE TABLE friend_invites (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    inviter_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    inviter_clearing_slug TEXT,
+    message TEXT NOT NULL DEFAULT '',
+    max_uses INTEGER NOT NULL DEFAULT 1,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_friend_invites_inviter ON friend_invites(inviter_user_id, created_at DESC);
+
+  CREATE TABLE friendships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_a_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    user_b_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'accepted',
+    requested_by_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at TEXT NOT NULL,
+    accepted_at TEXT,
+    UNIQUE(user_a_id, user_b_id)
+  );
+  CREATE INDEX idx_friendships_a ON friendships(user_a_id, status);
+  CREATE INDEX idx_friendships_b ON friendships(user_b_id, status);
+  `,
 ];
 
 export function migrateHubDb(db: HubDb): void {
@@ -732,4 +759,209 @@ export function listOnlineDirectoryEntries(db: HubDb, limit = 100): DirectoryEnt
       lastSeenAt: r.last_seen_at,
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// friend invites & friendships
+
+export interface FriendInviteDbRecord {
+  id: number;
+  code: string;
+  inviterUserId: number;
+  inviterClearingSlug: string | null;
+  message: string;
+  maxUses: number;
+  usesCount: number;
+  expiresAt: string;
+  createdAt: string;
+}
+
+type FriendInviteDbRow = {
+  id: number;
+  code: string;
+  inviter_user_id: number;
+  inviter_clearing_slug: string | null;
+  message: string;
+  max_uses: number;
+  uses_count: number;
+  expires_at: string;
+  created_at: string;
+};
+
+function mapFriendInvite(row: FriendInviteDbRow): FriendInviteDbRecord {
+  return {
+    id: row.id,
+    code: row.code,
+    inviterUserId: row.inviter_user_id,
+    inviterClearingSlug: row.inviter_clearing_slug,
+    message: row.message,
+    maxUses: row.max_uses,
+    usesCount: row.uses_count,
+    expiresAt: row.expires_at,
+    createdAt: row.created_at,
+  };
+}
+
+export function createFriendInviteRecord(
+  db: HubDb,
+  input: {
+    code: string;
+    inviterUserId: number;
+    inviterClearingSlug: string | null;
+    message: string;
+    maxUses: number;
+    expiresAt: string;
+    ts?: string;
+  },
+): FriendInviteDbRecord {
+  const ts = input.ts ?? new Date().toISOString();
+  const result = db
+    .prepare(
+      `INSERT INTO friend_invites (code, inviter_user_id, inviter_clearing_slug, message, max_uses, uses_count, expires_at, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+    )
+    .run(
+      input.code,
+      input.inviterUserId,
+      input.inviterClearingSlug,
+      input.message,
+      input.maxUses,
+      input.expiresAt,
+      ts,
+    );
+  const row = db
+    .prepare('SELECT * FROM friend_invites WHERE id = ?')
+    .get(Number(result.lastInsertRowid)) as FriendInviteDbRow;
+  return mapFriendInvite(row);
+}
+
+export function getFriendInviteByCode(db: HubDb, code: string): FriendInviteDbRecord | null {
+  const row = db
+    .prepare('SELECT * FROM friend_invites WHERE code = ?')
+    .get(code) as FriendInviteDbRow | undefined;
+  return row ? mapFriendInvite(row) : null;
+}
+
+export function listFriendInvitesByUser(db: HubDb, inviterUserId: number, limit = 50): FriendInviteDbRecord[] {
+  const rows = db
+    .prepare('SELECT * FROM friend_invites WHERE inviter_user_id = ? ORDER BY id DESC LIMIT ?')
+    .all(inviterUserId, limit) as unknown as FriendInviteDbRow[];
+  return rows.map(mapFriendInvite);
+}
+
+export function incrementFriendInviteUses(db: HubDb, inviteId: number): boolean {
+  const result = db
+    .prepare('UPDATE friend_invites SET uses_count = uses_count + 1 WHERE id = ? AND uses_count < max_uses')
+    .run(inviteId);
+  return Number(result.changes) > 0;
+}
+
+export function deleteFriendInviteRecord(db: HubDb, inviteId: number, inviterUserId: number): boolean {
+  const result = db
+    .prepare('DELETE FROM friend_invites WHERE id = ? AND inviter_user_id = ?')
+    .run(inviteId, inviterUserId);
+  return Number(result.changes) > 0;
+}
+
+export interface FriendshipRecord {
+  id: number;
+  userAId: number;
+  userBId: number;
+  status: 'pending' | 'accepted';
+  requestedByUserId: number;
+  createdAt: string;
+  acceptedAt: string | null;
+}
+
+type FriendshipDbRow = {
+  id: number;
+  user_a_id: number;
+  user_b_id: number;
+  status: string;
+  requested_by_user_id: number;
+  created_at: string;
+  accepted_at: string | null;
+};
+
+function mapFriendship(row: FriendshipDbRow): FriendshipRecord {
+  return {
+    id: row.id,
+    userAId: row.user_a_id,
+    userBId: row.user_b_id,
+    status: row.status === 'accepted' ? 'accepted' : 'pending',
+    requestedByUserId: row.requested_by_user_id,
+    createdAt: row.created_at,
+    acceptedAt: row.accepted_at,
+  };
+}
+
+export function canonicalFriendPair(a: number, b: number): [number, number] {
+  return a < b ? [a, b] : [b, a];
+}
+
+export function getFriendship(db: HubDb, userOneId: number, userTwoId: number): FriendshipRecord | null {
+  const [a, b] = canonicalFriendPair(userOneId, userTwoId);
+  const row = db
+    .prepare('SELECT * FROM friendships WHERE user_a_id = ? AND user_b_id = ?')
+    .get(a, b) as FriendshipDbRow | undefined;
+  return row ? mapFriendship(row) : null;
+}
+
+export function upsertAcceptedFriendship(
+  db: HubDb,
+  userOneId: number,
+  userTwoId: number,
+  requestedByUserId: number,
+  ts = new Date().toISOString(),
+): FriendshipRecord {
+  const [a, b] = canonicalFriendPair(userOneId, userTwoId);
+  db.prepare(
+    `INSERT INTO friendships (user_a_id, user_b_id, status, requested_by_user_id, created_at, accepted_at)
+     VALUES (?, ?, 'accepted', ?, ?, ?)
+     ON CONFLICT(user_a_id, user_b_id) DO UPDATE SET
+       status = 'accepted',
+       accepted_at = COALESCE(friendships.accepted_at, excluded.accepted_at)`,
+  ).run(a, b, requestedByUserId, ts, ts);
+  return getFriendship(db, a, b)!;
+}
+
+export function createPendingFriendship(
+  db: HubDb,
+  fromUserId: number,
+  toUserId: number,
+  ts = new Date().toISOString(),
+): FriendshipRecord {
+  const [a, b] = canonicalFriendPair(fromUserId, toUserId);
+  db.prepare(
+    `INSERT INTO friendships (user_a_id, user_b_id, status, requested_by_user_id, created_at, accepted_at)
+     VALUES (?, ?, 'pending', ?, ?, NULL)`,
+  ).run(a, b, fromUserId, ts);
+  return getFriendship(db, a, b)!;
+}
+
+export function acceptPendingFriendship(
+  db: HubDb,
+  userOneId: number,
+  userTwoId: number,
+  ts = new Date().toISOString(),
+): FriendshipRecord | null {
+  const [a, b] = canonicalFriendPair(userOneId, userTwoId);
+  db.prepare(
+    `UPDATE friendships SET status = 'accepted', accepted_at = COALESCE(accepted_at, ?)
+     WHERE user_a_id = ? AND user_b_id = ? AND status = 'pending'`,
+  ).run(ts, a, b);
+  return getFriendship(db, a, b);
+}
+
+export function deleteFriendship(db: HubDb, userOneId: number, userTwoId: number): boolean {
+  const [a, b] = canonicalFriendPair(userOneId, userTwoId);
+  const result = db.prepare('DELETE FROM friendships WHERE user_a_id = ? AND user_b_id = ?').run(a, b);
+  return Number(result.changes) > 0;
+}
+
+export function listFriendshipsForUser(db: HubDb, userId: number): FriendshipRecord[] {
+  const rows = db
+    .prepare('SELECT * FROM friendships WHERE user_a_id = ? OR user_b_id = ? ORDER BY id DESC')
+    .all(userId, userId) as unknown as FriendshipDbRow[];
+  return rows.map(mapFriendship);
 }

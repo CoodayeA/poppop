@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
@@ -15,7 +15,12 @@ import type {
   ClearingSettingsPatch,
   ClearingSettingsPublic,
   ClearingSummary,
+  FriendClearingStatus,
+  FriendEntry,
+  FriendInviteRecord,
+  FriendsOverviewResponse,
   HatchInput,
+  PublicInvitePreview,
   SketchSpec,
   VisitTurn,
 } from '../shared/types';
@@ -40,19 +45,32 @@ import { RelayClient } from './federation/relay-client';
 import { RelayServer } from './federation/relay-server';
 import { Hub } from './hub';
 import {
+  acceptPendingFriendship,
   countAllClearings,
   countClearingsByOwner,
   createClearingRecord,
+  createFriendInviteRecord,
+  createPendingFriendship,
   deleteClearingRecord,
+  deleteFriendInviteRecord,
+  deleteFriendship,
+  findUserByIdentifier,
   getClearingBySlug,
   getFlagshipClearing,
+  getFriendInviteByCode,
+  getFriendship,
   getUserById,
+  incrementFriendInviteUses,
   listClearingRecords,
   listClearingsByOwner,
+  listFriendInvitesByUser,
+  listFriendshipsForUser,
   listOnlineDirectoryEntries,
   openHubDb,
   updateClearingRecord,
+  upsertAcceptedFriendship,
   type ClearingRecord,
+  type FriendInviteDbRecord,
   type HubDb,
   type UserRecord,
 } from './hub-db';
@@ -95,6 +113,8 @@ export class ClearingManager {
   private readonly federatedTransport: FederatedSocialTransport;
   private readonly masterKey: Buffer;
   private readonly clearings = new Map<string, ManagedClearing>();
+  private readonly activeUserSockets = new Map<number, number>();
+  private readonly lastUserActivityMs = new Map<number, number>();
   private flagshipSlug: string | null = null;
 
   constructor(
@@ -497,7 +517,10 @@ export class ClearingManager {
       genesisWhisper,
       eyesPathPrefix: record.isFlagship ? '' : `/c/${record.slug}`,
       onSocialAction: (fromSlug, social) => this.social.handleCreatureSocialAction(fromSlug, social),
-      onGenesisComplete: () => this.relayClient?.refreshRegistrations(),
+      onGenesisComplete: () => {
+        this.relayClient?.refreshRegistrations();
+        void this.introduceNewClearingToFriends(record.slug);
+      },
     });
     const managed: ManagedClearing = { record, db, hub, runtime };
     this.clearings.set(record.slug, managed);
@@ -795,6 +818,10 @@ export class ClearingManager {
       }
     }
 
+    if (input.inviteCode?.trim()) {
+      await this.redeemFriendInvite(input.inviteCode.trim(), user, { tolerateMissingOrExhausted: false });
+    }
+
     const clearingDir = path.join(this.config.dataDir, 'clearings', slug);
     mkdirSync(clearingDir, { recursive: true });
     const dbPath = path.join(clearingDir, 'poppop.db');
@@ -838,6 +865,7 @@ export class ClearingManager {
     const managed = this.mountClearing(record, input.whisper?.trim() || null);
     managed.runtime.start();
     this.relayClient?.refreshRegistrations();
+    void this.introduceNewClearingToFriends(record.slug);
     return this.toSummary(managed);
   }
 
@@ -952,5 +980,388 @@ export class ClearingManager {
     deleteClearingRecord(this.hubDb, managed.record.slug);
     const clearingDir = path.join(this.config.dataDir, 'clearings', managed.record.slug);
     rmSync(clearingDir, { recursive: true, force: true });
+  }
+
+  // ---------------------------------------------------------------------------
+  // User online presence, friend invites & mutual neighborhoods
+
+  markUserActive(userId: number, nowMs = Date.now()): void {
+    this.lastUserActivityMs.set(userId, nowMs);
+  }
+
+  attachUserSocket(userId: number): void {
+    this.activeUserSockets.set(userId, (this.activeUserSockets.get(userId) ?? 0) + 1);
+    this.markUserActive(userId);
+  }
+
+  detachUserSocket(userId: number): void {
+    const next = (this.activeUserSockets.get(userId) ?? 1) - 1;
+    if (next <= 0) this.activeUserSockets.delete(userId);
+    else this.activeUserSockets.set(userId, next);
+    this.markUserActive(userId);
+  }
+
+  getUserPresence(userId: number, nowMs = Date.now()): { online: boolean; lastSeenAt: string | null } {
+    const sockets = this.activeUserSockets.get(userId) ?? 0;
+    const lastMs = this.lastUserActivityMs.get(userId) ?? null;
+    const online = sockets > 0 || (lastMs !== null && nowMs - lastMs < 120_000);
+    return {
+      online,
+      lastSeenAt: lastMs !== null ? new Date(lastMs).toISOString() : null,
+    };
+  }
+
+  private getUserMountedClearings(userId: number, includePrivate = false): ManagedClearing[] {
+    const owner = getUserById(this.hubDb, userId);
+    const out: ManagedClearing[] = [];
+    for (const managed of this.clearings.values()) {
+      const owns =
+        managed.record.ownerUserId === userId ||
+        (owner?.role === 'admin' && managed.record.isFlagship && managed.record.ownerUserId === null);
+      if (!owns) continue;
+      if (!includePrivate && managed.record.visibility === 'private') continue;
+      out.push(managed);
+    }
+    return out;
+  }
+
+  private toFriendClearingStatus(managed: ManagedClearing): FriendClearingStatus {
+    const summary = this.toSummary(managed);
+    const activeVisit = repo.getActiveVisit(managed.db);
+    return {
+      slug: summary.slug,
+      handle: summary.handle ?? summary.slug,
+      isFlagship: summary.isFlagship,
+      visibility: summary.visibility,
+      biome: summary.biome ?? 'meadow',
+      paused: summary.paused,
+      status: summary.status,
+      mood: summary.mood,
+      actLabel: summary.actLabel,
+      watchers: summary.watchers,
+      inVisit: Boolean(activeVisit && activeVisit.status === 'active'),
+      visitPeerName: activeVisit && activeVisit.status === 'active' ? activeVisit.peerName : null,
+      creatureName: summary.creatureName,
+      creatureSpecies: summary.creatureSpecies,
+      palette: summary.palette,
+      growthLabel: summary.growthLabel,
+    };
+  }
+
+  private buildFriendEntry(
+    otherUserId: number,
+    friendshipStatus: FriendEntry['friendshipStatus'],
+    since: string,
+  ): FriendEntry | null {
+    const other = getUserById(this.hubDb, otherUserId);
+    if (!other) return null;
+    const presence = this.getUserPresence(other.id);
+    const clearings =
+      friendshipStatus === 'accepted'
+        ? this.getUserMountedClearings(other.id, false).map((m) => this.toFriendClearingStatus(m))
+        : [];
+    return {
+      userId: other.id,
+      username: other.username,
+      displayName: other.displayName,
+      online: presence.online,
+      lastSeenAt: presence.lastSeenAt,
+      friendshipStatus,
+      since,
+      clearings,
+    };
+  }
+
+  private toPublicInvite(record: FriendInviteDbRecord, requestOrigin?: string): FriendInviteRecord {
+    const nowMs = Date.now();
+    const expired = Date.parse(record.expiresAt) <= nowMs;
+    const exhausted = record.usesCount >= record.maxUses;
+    const origin = (this.getPublicOrigin() ?? requestOrigin ?? '').replace(/\/$/, '');
+    return {
+      ...record,
+      inviteUrl: `${origin}/invite/${record.code}`,
+      expired,
+      exhausted,
+    };
+  }
+
+  private async linkFriendsClearings(
+    userAId: number,
+    userBId: number,
+    preferredSlugA?: string | null,
+    preferredSlugB?: string | null,
+  ): Promise<void> {
+    const listA = this.getUserMountedClearings(userAId, false).filter((m) =>
+      this.getLocalActorCard(m.record.slug),
+    );
+    const listB = this.getUserMountedClearings(userBId, false).filter((m) =>
+      this.getLocalActorCard(m.record.slug),
+    );
+    if (!listA.length || !listB.length) return;
+
+    const orderedA = preferredSlugA
+      ? [...listA].sort((x, y) => (x.record.slug === preferredSlugA ? -1 : y.record.slug === preferredSlugA ? 1 : 0))
+      : listA;
+    const orderedB = preferredSlugB
+      ? [...listB].sort((x, y) => (x.record.slug === preferredSlugB ? -1 : y.record.slug === preferredSlugB ? 1 : 0))
+      : listB;
+
+    const ownerA = getUserById(this.hubDb, userAId)?.displayName ?? 'friend';
+    const ownerB = getUserById(this.hubDb, userBId)?.displayName ?? 'friend';
+
+    for (const a of orderedA) {
+      for (const b of orderedB) {
+        if (a.record.slug === b.record.slug) continue;
+        try {
+          await this.social.introduceNeighbor(a.record.slug, this.getClearingHandle(b.record.slug), `friend:${ownerB}`);
+        } catch {
+          // Ignore individual intro failures if busy or unhatched.
+        }
+        try {
+          await this.social.introduceNeighbor(b.record.slug, this.getClearingHandle(a.record.slug), `friend:${ownerA}`);
+        } catch {
+          // Ignore individual intro failures.
+        }
+      }
+    }
+  }
+
+  private async introduceNewClearingToFriends(slug: string): Promise<void> {
+    const managed = this.getClearing(slug);
+    if (!managed || managed.record.visibility === 'private') return;
+    if (!this.getLocalActorCard(managed.record.slug)) return;
+    const ownerId = managed.record.ownerUserId;
+    if (!ownerId) return;
+
+    const friendships = listFriendshipsForUser(this.hubDb, ownerId).filter((f) => f.status === 'accepted');
+    for (const f of friendships) {
+      const friendId = f.userAId === ownerId ? f.userBId : f.userAId;
+      await this.linkFriendsClearings(ownerId, friendId, managed.record.slug, null);
+    }
+  }
+
+  createFriendInvite(
+    user: UserRecord,
+    input: { clearingSlug?: string | null; message?: string; maxUses?: number; expiresInDays?: number },
+    requestOrigin?: string,
+  ): FriendInviteRecord {
+    this.markUserActive(user.id);
+    let clearingSlug: string | null = null;
+    if (input.clearingSlug?.trim()) {
+      const target = this.getClearing(input.clearingSlug.trim().toLowerCase());
+      if (!target || !this.isOwner(target.record, user)) {
+        throw new HttpError(403, 'forbidden', 'You can only attach a clearing you care for to an invite.');
+      }
+      clearingSlug = target.record.slug;
+    } else {
+      const owned = this.getUserMountedClearings(user.id, true);
+      clearingSlug = owned[0]?.record.slug ?? null;
+    }
+
+    const code = randomBytes(9).toString('base64url');
+    const maxUses = Math.min(25, Math.max(1, input.maxUses ?? 1));
+    const expiresDays = Math.min(30, Math.max(1, input.expiresInDays ?? 14));
+    const expiresAt = new Date(Date.now() + expiresDays * 86_400_000).toISOString();
+    const message = (input.message ?? '').trim().slice(0, 240);
+
+    const record = createFriendInviteRecord(this.hubDb, {
+      code,
+      inviterUserId: user.id,
+      inviterClearingSlug: clearingSlug,
+      message,
+      maxUses,
+      expiresAt,
+    });
+    return this.toPublicInvite(record, requestOrigin);
+  }
+
+  revokeFriendInvite(user: UserRecord, inviteId: number): void {
+    const deleted = deleteFriendInviteRecord(this.hubDb, inviteId, user.id);
+    if (!deleted) {
+      throw new HttpError(404, 'invite_not_found', 'No such invite link on your account.');
+    }
+  }
+
+  getInvitePreview(code: string): PublicInvitePreview {
+    const clean = code.trim();
+    const invite = getFriendInviteByCode(this.hubDb, clean);
+    if (!invite) {
+      throw new HttpError(404, 'invite_not_found', 'This invite link does not exist or has been revoked.');
+    }
+    const inviter = getUserById(this.hubDb, invite.inviterUserId);
+    if (!inviter) {
+      throw new HttpError(404, 'invite_not_found', 'The caretaker who sent this invite no longer exists.');
+    }
+    const expired = Date.parse(invite.expiresAt) <= Date.now();
+    const exhausted = invite.usesCount >= invite.maxUses;
+    const valid = !expired && !exhausted;
+
+    const inviterClearings = this.getUserMountedClearings(inviter.id, false);
+    const featured =
+      (invite.inviterClearingSlug
+        ? inviterClearings.find((m) => m.record.slug === invite.inviterClearingSlug)
+        : null) ?? inviterClearings[0] ?? null;
+
+    let clearingPreview: PublicInvitePreview['clearing'] = null;
+    if (featured) {
+      const summary = this.toSummary(featured);
+      clearingPreview = {
+        slug: summary.slug,
+        handle: summary.handle ?? summary.slug,
+        isFlagship: summary.isFlagship,
+        biome: summary.biome ?? 'meadow',
+        creatureName: summary.creatureName,
+        creatureSpecies: summary.creatureSpecies,
+        palette: summary.palette,
+        mood: summary.mood,
+        actLabel: summary.actLabel,
+        status: summary.status,
+      };
+    }
+
+    return {
+      code: invite.code,
+      valid,
+      reason: expired ? 'expired' : exhausted ? 'exhausted' : undefined,
+      inviterUsername: inviter.username,
+      inviterDisplayName: inviter.displayName,
+      message: invite.message,
+      expiresAt: invite.expiresAt,
+      remainingUses: Math.max(0, invite.maxUses - invite.usesCount),
+      clearing: clearingPreview,
+    };
+  }
+
+  async redeemFriendInvite(
+    code: string,
+    user: UserRecord,
+    _opts?: { tolerateMissingOrExhausted?: boolean },
+  ): Promise<{ friend: FriendEntry; inviterClearingSlug: string | null; alreadyFriends: boolean }> {
+    this.markUserActive(user.id);
+    const invite = getFriendInviteByCode(this.hubDb, code.trim());
+    if (!invite) {
+      throw new HttpError(404, 'invite_not_found', 'This invite link does not exist or has been revoked.');
+    }
+    if (invite.inviterUserId === user.id) {
+      throw new HttpError(400, 'self_invite', 'You cannot accept your own friend invite link.');
+    }
+
+    const existing = getFriendship(this.hubDb, invite.inviterUserId, user.id);
+    if (existing && existing.status === 'accepted') {
+      await this.linkFriendsClearings(invite.inviterUserId, user.id, invite.inviterClearingSlug, null);
+      const friend = this.buildFriendEntry(invite.inviterUserId, 'accepted', existing.acceptedAt ?? existing.createdAt);
+      if (!friend) throw new HttpError(404, 'invite_not_found', 'Inviter account not found.');
+      return { friend, inviterClearingSlug: invite.inviterClearingSlug, alreadyFriends: true };
+    }
+
+    if (Date.parse(invite.expiresAt) <= Date.now()) {
+      throw new HttpError(410, 'invite_expired', 'This invite link has expired.');
+    }
+    if (!incrementFriendInviteUses(this.hubDb, invite.id)) {
+      throw new HttpError(410, 'invite_exhausted', 'This invite link has already been used.');
+    }
+
+    const friendship = upsertAcceptedFriendship(this.hubDb, invite.inviterUserId, user.id, invite.inviterUserId);
+    await this.linkFriendsClearings(invite.inviterUserId, user.id, invite.inviterClearingSlug, null);
+    const friend = this.buildFriendEntry(invite.inviterUserId, 'accepted', friendship.acceptedAt ?? friendship.createdAt);
+    if (!friend) throw new HttpError(404, 'invite_not_found', 'Inviter account not found.');
+    return { friend, inviterClearingSlug: invite.inviterClearingSlug, alreadyFriends: false };
+  }
+
+  listFriendsOverview(user: UserRecord, requestOrigin?: string): FriendsOverviewResponse {
+    this.markUserActive(user.id);
+    const rows = listFriendshipsForUser(this.hubDb, user.id);
+    const friends: FriendEntry[] = [];
+    const incomingRequests: FriendEntry[] = [];
+    const outgoingRequests: FriendEntry[] = [];
+
+    for (const row of rows) {
+      const otherId = row.userAId === user.id ? row.userBId : row.userAId;
+      if (row.status === 'accepted') {
+        const entry = this.buildFriendEntry(otherId, 'accepted', row.acceptedAt ?? row.createdAt);
+        if (entry) friends.push(entry);
+      } else if (row.requestedByUserId === user.id) {
+        const entry = this.buildFriendEntry(otherId, 'pending_outgoing', row.createdAt);
+        if (entry) outgoingRequests.push(entry);
+      } else {
+        const entry = this.buildFriendEntry(otherId, 'pending_incoming', row.createdAt);
+        if (entry) incomingRequests.push(entry);
+      }
+    }
+
+    friends.sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return a.displayName.localeCompare(b.displayName);
+    });
+
+    const invites = listFriendInvitesByUser(this.hubDb, user.id).map((inv) =>
+      this.toPublicInvite(inv, requestOrigin),
+    );
+
+    return { friends, incomingRequests, outgoingRequests, invites };
+  }
+
+  async sendFriendRequest(user: UserRecord, rawIdentifier: string): Promise<FriendEntry> {
+    this.markUserActive(user.id);
+    const clean = rawIdentifier.trim().replace(/^@+/, '');
+    if (!clean) {
+      throw new HttpError(400, 'invalid_username', 'Enter a caretaker username or email.');
+    }
+    const target = findUserByIdentifier(this.hubDb, clean);
+    if (!target) {
+      throw new HttpError(404, 'user_not_found', `No caretaker "${clean}" was found.`);
+    }
+    if (target.id === user.id) {
+      throw new HttpError(400, 'self_friend', 'You cannot add yourself as a friend.');
+    }
+
+    const existing = getFriendship(this.hubDb, user.id, target.id);
+    if (existing) {
+      if (existing.status === 'accepted') {
+        return this.buildFriendEntry(target.id, 'accepted', existing.acceptedAt ?? existing.createdAt)!;
+      }
+      if (existing.requestedByUserId !== user.id) {
+        const accepted = acceptPendingFriendship(this.hubDb, user.id, target.id)!;
+        await this.linkFriendsClearings(user.id, target.id);
+        return this.buildFriendEntry(target.id, 'accepted', accepted.acceptedAt ?? accepted.createdAt)!;
+      }
+      return this.buildFriendEntry(target.id, 'pending_outgoing', existing.createdAt)!;
+    }
+
+    const pending = createPendingFriendship(this.hubDb, user.id, target.id);
+    return this.buildFriendEntry(target.id, 'pending_outgoing', pending.createdAt)!;
+  }
+
+  async respondFriendRequest(
+    user: UserRecord,
+    otherUserId: number,
+    accept: boolean,
+  ): Promise<{ ok: boolean; status: 'accepted' | 'declined' }> {
+    this.markUserActive(user.id);
+    const existing = getFriendship(this.hubDb, user.id, otherUserId);
+    if (!existing) {
+      throw new HttpError(404, 'request_not_found', 'No friend request found.');
+    }
+    if (existing.status === 'accepted') {
+      return { ok: true, status: 'accepted' };
+    }
+    if (existing.requestedByUserId === user.id && accept) {
+      throw new HttpError(403, 'forbidden', 'Waiting for the other caretaker to accept.');
+    }
+    if (!accept) {
+      deleteFriendship(this.hubDb, user.id, otherUserId);
+      return { ok: true, status: 'declined' };
+    }
+    acceptPendingFriendship(this.hubDb, user.id, otherUserId);
+    await this.linkFriendsClearings(user.id, otherUserId);
+    return { ok: true, status: 'accepted' };
+  }
+
+  removeFriend(user: UserRecord, otherUserId: number): void {
+    this.markUserActive(user.id);
+    const removed = deleteFriendship(this.hubDb, user.id, otherUserId);
+    if (!removed) {
+      throw new HttpError(404, 'friendship_not_found', 'Not connected with that caretaker.');
+    }
   }
 }

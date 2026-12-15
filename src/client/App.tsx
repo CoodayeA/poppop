@@ -19,6 +19,7 @@ import { AuthModal } from './components/AuthModal';
 import { EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, SunIcon } from './components/Icons';
 import { LiveState } from './lib/live';
 import {
+  getFriends,
   getMe,
   getMeadow,
   getWorld,
@@ -34,7 +35,9 @@ import {
 } from './lib/api';
 import { capitalize, formatAge, formatClock, getLocalHour, phaseLabel, phaseOfHour } from './lib/format';
 import { navigate, useRoute } from './lib/router';
+import { FriendsPage } from './pages/FriendsPage';
 import { HatchPage } from './pages/HatchPage';
+import { InvitePage } from './pages/InvitePage';
 import { MeadowPage } from './pages/MeadowPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -68,12 +71,16 @@ function ClearingScreen({
   slug,
   deploymentMode,
   user,
+  friendsCount,
+  pendingRequestsCount,
   onOpenAuth,
   onLogout,
 }: {
   slug?: string;
   deploymentMode: 'single' | 'multi';
   user: PublicUser | null;
+  friendsCount: number;
+  pendingRequestsCount: number;
   onOpenAuth: (mode: 'login' | 'register') => void;
   onLogout: () => void;
 }) {
@@ -485,6 +492,18 @@ function ClearingScreen({
           <button type="button" className="nav-pill" onClick={() => navigate('/meadow')}>
             Meadow
           </button>
+          <button type="button" className="nav-pill" onClick={() => navigate('/friends')}>
+            Friends
+            {pendingRequestsCount > 0 ? (
+              <span className="nav-badge alert" title="Incoming friend requests">
+                {pendingRequestsCount}
+              </span>
+            ) : friendsCount > 0 ? (
+              <span className="nav-badge" title="Online friends">
+                {friendsCount}
+              </span>
+            ) : null}
+          </button>
           <button type="button" className="nav-pill accent" onClick={() => navigate('/hatch')}>
             Hatch yours
           </button>
@@ -776,13 +795,29 @@ export default function App() {
   const [deploymentMode, setDeploymentMode] = useState<'single' | 'multi'>('single');
   const [needsOnboarding, setNeedsOnboarding] = useState(false);
   const [meadowLoaded, setMeadowLoaded] = useState(false);
+  const [onlineFriendsCount, setOnlineFriendsCount] = useState(0);
+  const [pendingRequestsCount, setPendingRequestsCount] = useState(0);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | null>(null);
+
+  const refreshFriendsCounts = useCallback(() => {
+    getFriends()
+      .then((res) => {
+        setOnlineFriendsCount(res.friends.filter((f) => f.online).length);
+        setPendingRequestsCount(res.incomingRequests.length);
+      })
+      .catch(() => undefined);
+  }, []);
 
   const refreshSession = useCallback(() => {
     getMe()
       .then((res) => {
         setUser(res.user);
         setOwnedClearings(res.clearings);
+        if (res.user) refreshFriendsCounts();
+        else {
+          setOnlineFriendsCount(0);
+          setPendingRequestsCount(0);
+        }
       })
       .catch(() => undefined);
     getMeadow()
@@ -792,7 +827,7 @@ export default function App() {
       })
       .catch(() => undefined)
       .finally(() => setMeadowLoaded(true));
-  }, []);
+  }, [refreshFriendsCounts]);
 
   useEffect(() => {
     refreshSession();
@@ -801,21 +836,41 @@ export default function App() {
   const handleAuthenticated = useCallback((session: AuthSessionResponse) => {
     setUser(session.user);
     setOwnedClearings(session.clearings);
-  }, []);
+    if (session.user) refreshFriendsCounts();
+  }, [refreshFriendsCounts]);
 
   const handleLogout = useCallback(async () => {
     await logoutAccount().catch(() => undefined);
     setUser(null);
     setOwnedClearings([]);
+    setOnlineFriendsCount(0);
+    setPendingRequestsCount(0);
   }, []);
 
   return (
     <>
       {route.page === 'meadow' && <MeadowPage user={user} ownedClearings={ownedClearings} />}
+      {route.page === 'friends' && (
+        <FriendsPage
+          user={user}
+          ownedClearings={ownedClearings}
+          onOpenAuth={(mode) => setAuthModalMode(mode)}
+        />
+      )}
+      {route.page === 'invite' && (
+        <InvitePage
+          code={route.code}
+          user={user}
+          ownedClearings={ownedClearings}
+          onAuthenticated={handleAuthenticated}
+          onRefreshSession={refreshSession}
+        />
+      )}
       {route.page === 'hatch' && (
         <HatchPage
           user={user}
           deploymentMode={deploymentMode}
+          inviteCode={route.inviteCode}
           onRequireAuth={(mode) => setAuthModalMode(mode)}
           onHatched={refreshSession}
         />
@@ -847,6 +902,8 @@ export default function App() {
           slug={route.slug}
           deploymentMode={deploymentMode}
           user={user}
+          friendsCount={onlineFriendsCount}
+          pendingRequestsCount={pendingRequestsCount}
           onOpenAuth={(mode) => setAuthModalMode(mode)}
           onLogout={handleLogout}
         />

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   BIOME_IDS,
   BIOMES,
@@ -10,8 +10,8 @@ import {
   type ClearingVisibility,
   type ProviderId,
 } from '../../shared/catalog';
-import type { ProviderTestResult, PublicUser } from '../../shared/types';
-import { hatchClearing, testProvider } from '../lib/api';
+import type { ProviderTestResult, PublicInvitePreview, PublicUser } from '../../shared/types';
+import { getInvitePreview, hatchClearing, testProvider } from '../lib/api';
 import { navigate } from '../lib/router';
 import { LeafMark } from '../components/Icons';
 import { TimezoneSelect } from '../components/TimezoneSelect';
@@ -29,16 +29,19 @@ export function HatchPage({
   user,
   deploymentMode,
   isFlagshipOnboarding,
+  inviteCode,
   onRequireAuth,
   onHatched,
 }: {
   user: PublicUser | null;
   deploymentMode: 'single' | 'multi';
   isFlagshipOnboarding?: boolean;
+  inviteCode?: string;
   onRequireAuth: (mode: 'login' | 'register') => void;
   onHatched: () => void;
 }) {
   const defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
+  const [invitePreview, setInvitePreview] = useState<PublicInvitePreview | null>(null);
   const [addressChoice, setAddressChoice] = useState<string>(CLEARING_ADDRESS_PRESETS[0].slug);
   const [customDescription, setCustomDescription] = useState('');
   const [biome, setBiome] = useState<BiomeId>('meadow');
@@ -56,6 +59,22 @@ export function HatchPage({
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!inviteCode) {
+      setInvitePreview(null);
+      return;
+    }
+    let cancelled = false;
+    getInvitePreview(inviteCode)
+      .then((res) => {
+        if (!cancelled) setInvitePreview(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [inviteCode]);
 
   const selectProvider = (next: ProviderId) => {
     setProvider(next);
@@ -109,6 +128,7 @@ export function HatchPage({
         visibility,
         directoryListed: visibility === 'public',
         whisper: whisper.trim() || undefined,
+        inviteCode: inviteCode || undefined,
         brainMode,
         provider,
         providerBaseUrl: baseUrl.trim() || undefined,
@@ -149,6 +169,16 @@ export function HatchPage({
               ? 'Create the first caretaker account (admin) and prepare the main clearing at /. Your creature chooses its own name, body, fears, and longings on its very first breath.'
               : 'You prepare the clearing and choose what kind of mind wakes inside it. The creature chooses its own name, body, fears, and longings on its very first breath.'}
           </p>
+          {invitePreview && (
+            <div className="notice-box invite-hatch-banner">
+              <p>
+                Invited by <strong>{invitePreview.inviterDisplayName}</strong> (@{invitePreview.inviterUsername})
+                {invitePreview.clearing
+                  ? ` — your PopPop will automatically meet ${invitePreview.clearing.creatureName ?? `@${invitePreview.clearing.slug}`} across The Waystone as soon as it hatches!`
+                  : ' — your accounts are connected as friends across The Waystone.'}
+              </p>
+            </div>
+          )}
         </header>
 
         {deploymentMode !== 'multi' ? (

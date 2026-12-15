@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactionCounts, WorldSnapshot } from '../../shared/types';
 import { OFFERINGS, PLACES, PROJECT_KINDS, REACTION_KINDS, REACTION_META, type ReactionKind } from '../../shared/catalog';
 import { capitalize, formatAge, formatDateTime, formatRelative } from '../lib/format';
+import { navigate } from '../lib/router';
 import { CloseIcon } from './Icons';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'eyes' | 'visitors' | 'neighbors';
@@ -745,6 +746,13 @@ function NeighborsTab({
               Introduce
             </button>
           </form>
+        )}
+        {snapshot.deploymentMode === 'multi' && (
+          <div className="neighbors-friends-bar">
+            <button type="button" className="btn-inline" onClick={() => navigate('/friends')}>
+              Invite a friend / Friends list →
+            </button>
+          </div>
         )}
       </section>
 

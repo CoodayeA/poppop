@@ -3417,3 +3417,343 @@ textarea:focus-visible {
   font-size: 0.82rem;
   color: var(--ink-soft);
 }
+
+/* Friends & Invites ------------------------------------------------------- */
+
+.nav-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 5px;
+  margin-left: 6px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  background: rgba(95, 125, 87, 0.22);
+  color: var(--moss-deep);
+}
+
+.nav-badge.alert {
+  background: #c2613f;
+  color: #fffaf2;
+}
+
+.neighbors-friends-bar {
+  margin-top: 8px;
+}
+
+.friends-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.success-banner {
+  border-color: rgba(95, 125, 87, 0.35);
+  background: rgba(95, 125, 87, 0.1);
+  color: var(--moss-deep);
+}
+
+.invite-creator {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.invite-link-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(95, 125, 87, 0.3);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.invite-link-box code {
+  font-size: 0.82rem;
+  word-break: break-all;
+  color: var(--moss-deep);
+}
+
+.invite-history-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.invite-history-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(38, 35, 28, 0.1);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.invite-history-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.invite-history-info code {
+  font-size: 0.78rem;
+  color: var(--ink);
+}
+
+.section-head-split {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.section-head-split h2 {
+  margin-bottom: 2px;
+}
+
+.inline-select {
+  display: inline-block;
+  width: auto;
+  padding: 3px 8px;
+  font-size: 0.8rem;
+}
+
+.friend-add-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.friend-add-form input {
+  width: 190px;
+}
+
+.friend-requests-block {
+  margin-bottom: 16px;
+}
+
+.friend-request-list {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.friend-request-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(38, 35, 28, 0.12);
+  background: rgba(255, 255, 255, 0.62);
+}
+
+.muted-inline {
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+}
+
+.friends-list {
+  display: grid;
+  gap: 16px;
+}
+
+.friend-card {
+  padding: 16px 18px;
+  border-radius: 18px;
+  border: 1px solid rgba(38, 35, 28, 0.12);
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.friend-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.friend-identity {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.presence-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.presence-dot.online {
+  background: #4e9a59;
+  box-shadow: 0 0 0 3px rgba(78, 154, 89, 0.22);
+}
+
+.presence-dot.offline {
+  background: #a9a192;
+}
+
+.friend-meta-line {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.friend-clearings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.friend-clearing-card {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(38, 35, 28, 0.11);
+  background: rgba(252, 249, 242, 0.86);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.friend-clearing-title h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+}
+
+.friend-clearing-sub {
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.friend-clearing-activity {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+
+.friend-clearing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.friend-inline-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(38, 35, 28, 0.14);
+}
+
+.visit-transcript-card {
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid rgba(95, 125, 87, 0.3);
+  background: rgba(255, 255, 255, 0.74);
+}
+
+.visit-transcript-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.visit-transcript-head h2 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+}
+
+.visit-summary-copy {
+  margin: 0 0 10px;
+  font-size: 0.86rem;
+  color: var(--ink-soft);
+}
+
+.invite-page-card {
+  max-width: 640px;
+}
+
+.invite-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.invite-quote {
+  margin: 0;
+  padding: 12px 16px;
+  border-left: 3px solid rgba(95, 125, 87, 0.5);
+  background: rgba(255, 255, 255, 0.56);
+  border-radius: 0 12px 12px 0;
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-style: italic;
+  color: var(--ink);
+}
+
+.invite-clearing-preview {
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(38, 35, 28, 0.12);
+  background: rgba(255, 255, 255, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+}
+
+.invite-clearing-preview h2 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+}
+
+.invite-cta p {
+  margin: 0 0 12px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+  color: var(--ink-soft);
+}
+
+.invite-hatch-banner {
+  margin-top: 12px;
+  border-color: rgba(95, 125, 87, 0.3);
+  background: rgba(95, 125, 87, 0.08);
+}
+
+@media (max-width: 768px) {
+  .friend-add-form {
+    width: 100%;
+  }
+
+  .friend-add-form input {
+    flex: 1;
+    width: auto;
+  }
+}

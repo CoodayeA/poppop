@@ -81,6 +81,7 @@ const hatchSchema = z.object({
   visibility: z.enum(CLEARING_VISIBILITIES).optional(),
   directoryListed: z.boolean().optional(),
   whisper: z.string().trim().max(180).optional(),
+  inviteCode: z.string().trim().max(40).optional(),
   brainMode: z.enum(['live', 'mock']),
   provider: z.enum(PROVIDER_IDS).optional(),
   providerBaseUrl: z.string().trim().max(240).optional(),
@@ -119,6 +120,21 @@ const providerTestSchema = z.object({
 
 const limitSchema = z.coerce.number().int().min(1).max(300).default(100);
 
+const createInviteSchema = z.object({
+  clearingSlug: z.string().trim().max(30).optional().nullable(),
+  message: z.string().trim().max(240).optional(),
+  maxUses: z.coerce.number().int().min(1).max(25).optional(),
+  expiresInDays: z.coerce.number().int().min(1).max(30).optional(),
+});
+
+const friendRequestSchema = z.object({
+  identifier: z.string().trim().min(1).max(120),
+});
+
+const friendRespondSchema = z.object({
+  accept: z.boolean(),
+});
+
 function sendRouteError(reply: FastifyReply, error: unknown): void {
   if (error instanceof HttpError) {
     if (error.retryAfterSeconds) reply.header('retry-after', String(error.retryAfterSeconds));
@@ -154,7 +170,9 @@ export async function buildApp(target: Runtime | ClearingManager) {
 
   const currentUser = (request: FastifyRequest): UserRecord | null => {
     if (!manager) return null;
-    return resolveSessionUser(request, manager.hubDb);
+    const user = resolveSessionUser(request, manager.hubDb);
+    if (user) manager.markUserActive(user.id);
+    return user;
   };
 
   const requireUser = (request: FastifyRequest): UserRecord => {
@@ -215,10 +233,18 @@ export async function buildApp(target: Runtime | ClearingManager) {
   });
 
   if (manager) {
+    const requestOrigin = (request: FastifyRequest): string => {
+      const configured = manager.getPublicOrigin();
+      if (configured) return configured;
+      const host = request.headers.host;
+      return host ? `${request.protocol}://${host}` : '';
+    };
+
     registerAuthRoutes(app, {
       hubDb: manager.hubDb,
       config,
       listOwnedClearings: (userId) => manager.listOwnedClearings(userId),
+      onUserSeen: (userId) => manager.markUserActive(userId),
     });
 
     app.get('/api/meadow', async (_request, reply) => {
@@ -284,6 +310,109 @@ export async function buildApp(target: Runtime | ClearingManager) {
       const user = requireUser(request);
       try {
         manager.deleteClearing(request.params.slug, user);
+        return { ok: true };
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get<{ Params: { code: string } }>('/api/invites/:code', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      try {
+        return manager.getInvitePreview(request.params.code);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post('/api/invites', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const parsed = createInviteSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_invite', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const invite = manager.createFriendInvite(user, parsed.data, requestOrigin(request));
+        return reply.code(201).send(invite);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.delete<{ Params: { id: string } }>('/api/invites/:id', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const id = Number(request.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(404).send({ error: { code: 'invite_not_found', message: 'No such invite.' } });
+      }
+      try {
+        manager.revokeFriendInvite(user, id);
+        return { ok: true };
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post<{ Params: { code: string } }>('/api/invites/:code/accept', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      try {
+        return await manager.redeemFriendInvite(request.params.code, user);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get('/api/friends', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const user = requireUser(request);
+      return manager.listFriendsOverview(user, requestOrigin(request));
+    });
+
+    app.post('/api/friends/request', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const parsed = friendRequestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_friend_request', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const entry = await manager.sendFriendRequest(user, parsed.data.identifier);
+        return reply.code(201).send(entry);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post<{ Params: { userId: string } }>('/api/friends/:userId/respond', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const otherId = Number(request.params.userId);
+      if (!Number.isInteger(otherId) || otherId <= 0) {
+        return reply.code(404).send({ error: { code: 'request_not_found', message: 'Invalid user ID.' } });
+      }
+      const parsed = friendRespondSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_friend_response', message: zodMessage(parsed.error) } });
+      }
+      try {
+        return await manager.respondFriendRequest(user, otherId, parsed.data.accept);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.delete<{ Params: { userId: string } }>('/api/friends/:userId', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const otherId = Number(request.params.userId);
+      if (!Number.isInteger(otherId) || otherId <= 0) {
+        return reply.code(404).send({ error: { code: 'friendship_not_found', message: 'Invalid user ID.' } });
+      }
+      try {
+        manager.removeFriend(user, otherId);
         return { ok: true };
       } catch (error) {
         return sendRouteError(reply, error);
@@ -811,9 +940,10 @@ export async function buildApp(target: Runtime | ClearingManager) {
   }
 
   const handleWs = (socket: import('ws').WebSocket, request: FastifyRequest, slug?: string) => {
+    const wsUser = currentUser(request);
     let resolved: { runtime: Runtime; isOwner: boolean };
     try {
-      resolved = resolveClearing(slug, currentUser(request));
+      resolved = resolveClearing(slug, wsUser);
     } catch {
       try {
         socket.close(1008, 'Clearing unavailable');
@@ -837,6 +967,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
       return;
     }
     wsConnectionsByIp.set(ip, activeForIp + 1);
+    if (manager && wsUser && !silent) manager.attachUserSocket(wsUser.id);
     runtime.hub.add(socket, { silent });
     try {
       socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot({ isOwner }) }));
@@ -852,14 +983,19 @@ export async function buildApp(target: Runtime | ClearingManager) {
       const nextCount = (wsConnectionsByIp.get(ip) ?? 1) - 1;
       if (nextCount <= 0) wsConnectionsByIp.delete(ip);
       else wsConnectionsByIp.set(ip, nextCount);
+      if (manager && wsUser && !silent) manager.detachUserSocket(wsUser.id);
       runtime.hub.remove(socket);
       if (!silent) runtime.broadcastPresence();
     };
-    socket.on('pong', () => runtime.hub.markAlive(socket));
+    socket.on('pong', () => {
+      runtime.hub.markAlive(socket);
+      if (manager && wsUser && !silent) manager.markUserActive(wsUser.id);
+    });
     socket.on('close', cleanup);
     socket.on('error', cleanup);
     socket.on('message', (raw) => {
       runtime.hub.markAlive(socket);
+      if (manager && wsUser && !silent) manager.markUserActive(wsUser.id);
       try {
         const parsed = JSON.parse(raw.toString()) as { type?: string };
         if (parsed.type === 'ping') socket.send(JSON.stringify({ type: 'pong' }));

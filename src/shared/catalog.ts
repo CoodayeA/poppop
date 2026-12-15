@@ -425,6 +425,8 @@ export const RESERVED_SLUGS = new Set([
   'ws',
   'hatch',
   'meadow',
+  'friends',
+  'invite',
   'settings',
   'auth',
   'login',
