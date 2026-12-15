@@ -8,6 +8,7 @@ import type { MarketView, TradeRequest } from './market';
 import type { ChronicleEntry } from './chronicle';
 import type { BankProtection, FloodEventRecord, SuccessionState } from './flood';
 import type { ApprenticeshipRecord, HouseholdRecord, TraditionRecord } from './culture';
+import type { SkyAtlasView, SkySignalRequest } from './other-skies';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -291,6 +292,7 @@ export interface WakeResponse {
   decorate?: DecorateRequest | null;
   trade?: TradeRequest | null;
   village_work?: { action: 'levee' | 'raised_shelf' | 'repair_path' } | null;
+  sky?: SkySignalRequest | null;
 }
 
 /** Install or remove one functional part. Parts only do what their kind supports. */
@@ -869,6 +871,7 @@ export interface WorldSnapshot {
     apprenticeships: ApprenticeshipRecord[];
     households: HouseholdRecord[];
   };
+  skyAtlas?: SkyAtlasView;
   landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
   watchers: number;
@@ -984,6 +987,7 @@ export interface ClearingSettingsPublic {
   visibility: ClearingVisibility;
   biome?: BiomeId;
   directoryListed: boolean;
+  ambientDiscoverable?: boolean;
   worldTz: string;
   brainMode: 'live' | 'mock';
   provider: ProviderId;
@@ -1024,6 +1028,7 @@ export interface ClearingSettingsPatch {
   visibility?: ClearingVisibility;
   biome?: BiomeId;
   directoryListed?: boolean;
+  ambientDiscoverable?: boolean;
   worldTz?: string;
   brainMode?: 'live' | 'mock';
   provider?: ProviderId;

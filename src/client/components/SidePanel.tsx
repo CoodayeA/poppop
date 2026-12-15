@@ -11,6 +11,7 @@ import { PART_META, PATCH_ANCHOR, PATCH_IDS, PATCH_META, type PartKind, type Pat
 import { describePetInterest, describePetStage } from '../../shared/pet';
 import { GOOD_META, MARKET_GOODS } from '../../shared/residents';
 import type { DreamScene } from '../../shared/dreams';
+import { describeSkyStage } from '../../shared/other-skies';
 import { useWorldSky } from '../lib/world-sky';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
@@ -1202,6 +1203,34 @@ function VillageMemoryNotes({
           ))}
         </div>
       )}
+
+      <div className="panel-section">
+        <h3>Sky Atlas <small>({snapshot.skyAtlas?.discoverable ? 'opt-in active' : 'private sky'})</small></h3>
+        {!snapshot.skyAtlas || snapshot.skyAtlas.contacts.length === 0 ? (
+          <p className="empty-note">
+            {snapshot.skyAtlas?.discoverable
+              ? 'Watching the night sky for answering lights from other opted-in clearings.'
+              : 'This clearing keeps its sky private. Caretakers can opt into ambient sky signals in Settings.'}
+          </p>
+        ) : (
+          snapshot.skyAtlas.contacts.map((c) => (
+            <div key={c.pairRef} className="wonder-page">
+              <p className="wonder-q">
+                <strong>{c.localStarName}</strong> <small>· {describeSkyStage(c.stage)}</small>
+                {c.peerDisplayName ? <small> · {c.peerDisplayName}</small> : null}
+              </p>
+              {c.observations.length > 0 && (
+                <p className="empty-note">{c.observations[c.observations.length - 1]}</p>
+              )}
+              {c.receivedClues.map((clue) => (
+                <p key={clue.clueKey} className="empty-note">
+                  <span className="wonder-label">{clue.testedWonderId ? 'Tested clue' : 'Clue'}</span> {clue.question}
+                </p>
+              ))}
+            </div>
+          ))
+        )}
+      </div>
 
       <div className="panel-section">
         <h3>Village Chronicle</h3>

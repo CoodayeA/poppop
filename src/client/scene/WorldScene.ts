@@ -96,6 +96,7 @@ export class WorldScene {
   private readonly petMesh = new PocketKiteMesh();
   private readonly bankWorksGroup = new THREE.Group();
   private bankWorksSig = '';
+  private readonly answeringStar: THREE.Mesh;
   private nest: THREE.Group | null = null;
   private notesGroup: THREE.Group | null = null;
   private notesSig = '';
@@ -222,7 +223,13 @@ export class WorldScene {
     this.scene.add(this.fillLight);
 
     this.sky = new Sky(this.scene);
-    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root, this.petMesh.root, this.bankWorksGroup);
+    this.answeringStar = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.18, 0),
+      new THREE.MeshBasicMaterial({ color: '#9ee2ff' }),
+    );
+    this.answeringStar.position.set(PLACES.waystone.feature.x, 7.5, PLACES.waystone.feature.z - 2.5);
+    this.answeringStar.visible = false;
+    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root, this.petMesh.root, this.bankWorksGroup, this.answeringStar);
     this.env = new Environment(this.scene);
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
@@ -331,6 +338,10 @@ export class WorldScene {
     this.patchGrowth.set(snapshot.watershed?.cover ?? null);
     this.homeDecor.set(snapshot.home?.items ?? [], snapshot.offerings);
     this.petMesh.setState(snapshot.pet ?? null);
+    const hasAnsweringStar = Boolean(
+      snapshot.skyAtlas?.contacts.some((c) => !c.quiet && c.stage !== 'odd'),
+    );
+    this.answeringStar.visible = hasAnsweringStar;
     const prot = snapshot.village?.bankProtection;
     const nextBankSig = prot ? `${prot.bankHeight}:${prot.raisedShelves}:${prot.pathClosed ? 1 : 0}` : '';
     if (nextBankSig !== this.bankWorksSig) {
@@ -901,6 +912,11 @@ export class WorldScene {
     this.creature?.update(this.elapsed, dt, worldNow);
     this.guestCreature?.update(this.elapsed, dt);
     this.petMesh.update(this.elapsed, dt);
+    if (this.answeringStar.visible) {
+      const pulse = 0.85 + Math.sin(this.elapsed * 2.8) * 0.25;
+      this.answeringStar.scale.setScalar(pulse);
+      this.answeringStar.rotation.y += dt * 0.9;
+    }
     for (const entry of this.companionCreatures) {
       const pos = entry.creature.root.position;
       const dx = entry.targetX - pos.x;

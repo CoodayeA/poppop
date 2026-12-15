@@ -97,6 +97,8 @@ export interface WakeInput {
   companionLives?: string;
   /** Village traditions, households, and bank protection state. */
   village?: string;
+  /** Per-world handmade sky atlas observations and received clues. */
+  skyAtlas?: string;
 }
 
 export interface ReflectionInput {

@@ -677,6 +677,25 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE sky_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pair_ref TEXT NOT NULL UNIQUE,
+    local_star_name TEXT NOT NULL,
+    motif TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'odd',
+    signal_count INTEGER NOT NULL DEFAULT 0,
+    last_signal_at TEXT,
+    peer_handle TEXT,
+    peer_display_name TEXT,
+    observations_json TEXT NOT NULL DEFAULT '[]',
+    received_clues_json TEXT NOT NULL DEFAULT '[]',
+    shared_clues_json TEXT NOT NULL DEFAULT '[]',
+    quiet INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function migrate(db: Db): void {

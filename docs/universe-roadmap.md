@@ -2,7 +2,7 @@
 
 ## Resume here: latest handoff
 
-**Milestones 0–4 are built on `main` and deployed to production. Milestone 4 (A village remembers) adds the durable causal Chronicle, seasonal succession with hysteresis, a floodable reed bank separating hazard from exposure with safe refuge and rebuilding, evidence-derived habits → customs → institutions, apprenticeships, and voluntary households.** Milestones 5–6 are not implemented.
+**Milestones 0–5 are built on `main` and deployed to production. Milestone 5 (Other skies) adds strict opt-in same-host ambient sky signals, per-world handmade Sky Atlas knowledge, autonomous Waystone introduction on mutual reply without caretaker prompting, privacy/opt-out purging, and testing foreign Wonder Book clues locally.** Milestone 6 is next.
 
 - What milestone 2 still lacks in verification is listed under "Curious maker: what exists and what is left". Milestone 3 (Independent lives) is next.
 - Still open from the pond gate: an administrative pause → reload → resume in the browser, and frame timing on a populated world.
@@ -50,7 +50,7 @@ At HEAD aa7d1b0: typecheck passed, 88 tests in 26 files passed, build passed wit
 | 2. Curious maker | Feature-complete: watershed, parts, food webs, Wonder Book, home decorating, sluice hinges, meadow pollinators and fruit. Live-model wake and some browser states unverified (see below). |
 | 3. Independent lives | Implemented in code and verified locally: memory cues, dreams (imagination), Pocket Kite pet, independent companions with server-timed errands, gifts, and atomic local market with zero-cost refusal and shortage resolution while the founder sleeps. |
 | 4. Village remembers | Implemented in code and verified: durable Chronicle, hysteresis succession, floodable reed bank with equal-seed exposure comparison, habits → customs → institutions surviving their founder, apprenticeships, and households. |
-| 5. Other skies | Not implemented beyond existing federation/Waystone and expedition scaffolds. |
+| 5. Other skies | Implemented in code and verified: opt-in ambient sky pool (default OFF), per-world Sky Atlas, autonomous Waystone contact on mutual reply, privacy/opt-out enforcement, and testing foreign discovery clues locally in the Wonder Book. |
 | 6. Generations and creation | Not implemented beyond existing growth/epoch/world-edit scaffolds. |
 
 ## Source of truth
@@ -181,6 +181,13 @@ The first pond species are time/weather representations, not a population model.
 - **Seasonal succession & floodable reed bank** (`src/shared/flood.ts`, `src/server/flood.ts`, `flood_events`, `bank_works`): hourly habitat succession with separate enter/leave thresholds (hysteresis); separates flood hazard intensity from exposure (`bankHeight`, `raisedShelves`), moves nearby companions to safe refuge without harming named lives, enforces a 24-hour recovery grace period, renders 3D levee/flood visuals near the pond, and supports autonomous post-flood repair/rebuilding.
 - **Habits → customs → institutions, apprenticeships & households** (`src/shared/culture.ts`, `src/server/culture.ts`, `traditions`, `apprenticeships`, `households`): solitary repetition stays a `habit`; witnessed voluntary repetition promotes to `custom`; coordinated repetition promotes to `institution`; learned customs continue when the founder is absent (while unwitnessed practices do not appear from nowhere); apprenticeships graduate after 2 sessions; repeated neighborly exchanges can form voluntary households.
 - **Verified (2026-12-15):** `pnpm typecheck`, **210 tests in 42 files** (including `tests/village-remembers.test.ts` covering durable Chronicle after pruning, hysteresis succession, equal-seed flood before vs. after rebuilding, custom survival without founder vs. unwitnessed control, apprenticeships, and households), and `pnpm build` pass.
+
+## Other skies (Milestone 5): what exists and what is left
+
+- **Opt-in sky pool & privacy** (`src/shared/other-skies.ts`, `src/server/other-skies.ts`, `hub.db` `clearings.ambient_discoverable` + `sky_signals`, `sky_contacts`): defaults OFF for all worlds, separate from public viewing, toggled in Settings (`SettingsPage.tsx`). Two-way eligibility and Waystone blocks are rechecked on every send and delivery; opt-out or pause immediately purges pending signals without revealing why.
+- **Autonomous first contact & foreign clues**: `ClearingManager.runAmbientSkyPass` pairs opted-in public clearings using opaque pair refs (no leaked slugs/addresses before mutual reply), delivers real peer signals (`odd` → `pattern` → `answered` → `introduced`), automatically links mutual peers as Waystone neighbors without caretaker input, and lets clearings test received Wonder Book clues under their own local watershed conditions (`shared_history`).
+- **UI & 3D**: Added **Sky Atlas** in Field Notes → World (`SidePanel.tsx`) and a pulsing answering starlight beacon above the Waystone in `WorldScene.ts`.
+- **Verified (2026-12-15):** `pnpm typecheck`, **211 tests in 43 files** (including `tests/other-skies.test.ts` covering 2 opted-in worlds + 1 private control, default-off privacy, autonomous Waystone contact, local testing of a foreign clue, and opt-out/pause revocation), and `pnpm build` pass.
 
 ## Next playable increments
 

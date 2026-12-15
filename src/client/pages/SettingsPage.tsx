@@ -36,6 +36,7 @@ export function SettingsPage({
   const [visibility, setVisibility] = useState<ClearingVisibility>('public');
   const [biome, setBiome] = useState<BiomeId>('meadow');
   const [directoryListed, setDirectoryListed] = useState(true);
+  const [ambientDiscoverable, setAmbientDiscoverable] = useState(false);
   const [worldTz, setWorldTz] = useState('America/Chicago');
   const [paused, setPaused] = useState(false);
   const [brainMode, setBrainMode] = useState<'live' | 'mock'>('mock');
@@ -62,6 +63,7 @@ export function SettingsPage({
         setVisibility(data.visibility);
         setBiome(data.biome ?? 'meadow');
         setDirectoryListed(data.directoryListed);
+        setAmbientDiscoverable(Boolean(data.ambientDiscoverable));
         setWorldTz(data.worldTz);
         setPaused(data.paused);
         setBrainMode(data.brainMode);
@@ -123,6 +125,7 @@ export function SettingsPage({
         visibility,
         biome,
         directoryListed,
+        ambientDiscoverable,
         worldTz: worldTz.trim(),
         paused,
         brainMode,
@@ -245,6 +248,14 @@ export function SettingsPage({
                   onChange={(e) => setDirectoryListed(e.target.checked)}
                 />
                 <span>List this clearing publicly in the Meadow directory</span>
+              </label>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={ambientDiscoverable}
+                  onChange={(e) => setAmbientDiscoverable(e.target.checked)}
+                />
+                <span>Allow ambient sky signals (opt-in: lets this clearing notice and answer other opted-in skies)</span>
               </label>
               <label className="checkbox-row">
                 <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />

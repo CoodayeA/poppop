@@ -78,6 +78,15 @@ import { exportClearingBundle, importClearingBundle, type PortabilityHost } from
 import * as repo from './repo';
 import { Runtime } from './runtime';
 import { SocialCoordinator, type ClearingHostAdapter } from './social/visit-coordinator';
+import { isEligibleForSkyPool, opaquePairRef } from '../shared/other-skies';
+import {
+  clueFromWonderPage,
+  deliverIncomingSkySignals,
+  noticeAmbientLight,
+  purgeSkySignalsForClearing,
+  sendSkySignal,
+} from './other-skies';
+import { currentLandscape } from './landscape';
 
 export interface ManagedClearing {
   record: ClearingRecord;
@@ -785,6 +794,7 @@ export class ClearingManager {
       visibility: r.visibility,
       biome: r.biome,
       directoryListed: r.directoryListed,
+      ambientDiscoverable: r.ambientDiscoverable,
       worldTz: r.worldTz,
       brainMode: r.brainMode,
       provider: r.provider,
@@ -966,6 +976,7 @@ export class ClearingManager {
       visibility: patch.visibility,
       biome: patch.biome,
       directoryListed: patch.directoryListed,
+      ambientDiscoverable: patch.ambientDiscoverable,
       worldTz: nextTz,
       brainMode: nextMode,
       provider: nextProvider,
@@ -991,9 +1002,137 @@ export class ClearingManager {
       biome: updated.biome,
       benchPolicy: updated.benchTalkPolicy,
       paused: updated.paused,
+      ambientDiscoverable: updated.ambientDiscoverable,
     });
+    if (!updated.ambientDiscoverable || updated.visibility !== 'public') {
+      purgeSkySignalsForClearing(this.hubDb, updated.slug);
+    }
 
     return this.getSettings(updated.slug, user);
+  }
+
+  /**
+   * Sends an opt-in ambient sky signal (optionally carrying one Wonder Book clue)
+   * between two mutually eligible same-host clearings.
+   */
+  sendAmbientSkySignal(
+    fromSlug: string,
+    toSlug: string,
+    rhythm: string,
+    clueWonderId?: number | null,
+    nowMs = Date.now(),
+  ): { ok: boolean; pairRef?: string; reason?: string } {
+    const from = this.getClearing(fromSlug);
+    if (!from) return { ok: false, reason: 'Clearing not found.' };
+    const ls = currentLandscape(from.db, from.record.slug, from.record.biome, from.record.worldTz, nowMs);
+    const pairRef = opaquePairRef(fromSlug, toSlug);
+    const clue = clueWonderId
+      ? clueFromWonderPage(from.db, clueWonderId, from.runtime.getSummaryFields().creatureName ?? 'a distant star')
+      : null;
+    const res = sendSkySignal(this.hubDb, from.db, {
+      fromSlug: from.record.slug,
+      toSlug: toSlug.toLowerCase(),
+      seed: ls.context.seed,
+      rhythm,
+      clue,
+      nowMs,
+    });
+    if (res.ok) from.runtime.broadcastSnapshot();
+    return res;
+  }
+
+  /**
+   * Runs one same-host ambient sky pass: pairs mutually opted-in public clearings,
+   * delivers pending peer signals, and upgrades mutual replies into Waystone neighbors
+   * without any caretaker prompt. Private or non-opted-in clearings exchange nothing.
+   */
+  runAmbientSkyPass(nowMs = Date.now()): { eligible: number; delivered: number } {
+    const eligible = [...this.clearings.values()].filter((m) =>
+      isEligibleForSkyPool({
+        visibility: m.record.visibility,
+        ambientDiscoverable: m.record.ambientDiscoverable,
+        paused: m.record.paused,
+      }),
+    );
+
+    // Pair eligible clearings so each can notice a distant light without revealing slugs
+    for (let i = 0; i < eligible.length; i += 1) {
+      for (let j = i + 1; j < eligible.length; j += 1) {
+        const a = eligible[i];
+        const b = eligible[j];
+        const pairRef = opaquePairRef(a.record.slug, b.record.slug);
+        const lsA = currentLandscape(a.db, a.record.slug, a.record.biome, a.record.worldTz, nowMs);
+        const lsB = currentLandscape(b.db, b.record.slug, b.record.biome, b.record.worldTz, nowMs);
+        noticeAmbientLight(a.db, {
+          seed: lsA.context.seed,
+          pairRef,
+          motif: 'a faint light that drifts against the stars',
+          observation: 'Noticed an unfamiliar pinpoint glowing steadily above the Waystone.',
+          nowMs,
+        });
+        noticeAmbientLight(b.db, {
+          seed: lsB.context.seed,
+          pairRef,
+          motif: 'a faint light that drifts against the stars',
+          observation: 'Noticed an unfamiliar pinpoint glowing steadily above the Waystone.',
+          nowMs,
+        });
+      }
+    }
+
+    let delivered = 0;
+    for (const m of eligible) {
+      const ls = currentLandscape(m.db, m.record.slug, m.record.biome, m.record.worldTz, nowMs);
+      const count = deliverIncomingSkySignals(this.hubDb, m.db, {
+        toSlug: m.record.slug,
+        seed: ls.context.seed,
+        nowMs,
+        resolvePeerIdentity: (peerSlug) => {
+          const peer = this.getClearing(peerSlug);
+          if (!peer) return null;
+          return {
+            handle: this.getClearingHandle(peer.record.slug),
+            displayName: peer.runtime.getSummaryFields().creatureName ?? peer.record.slug,
+          };
+        },
+        onMutualIntroduction: (fromSlug, toSlug) => {
+          const peerA = this.getClearing(fromSlug);
+          const peerB = this.getClearing(toSlug);
+          if (!peerA || !peerB) return;
+          const cardA = this.getLocalActorCard(peerA.record.slug);
+          const cardB = this.getLocalActorCard(peerB.record.slug);
+          if (cardA && cardB) {
+            repo.upsertNeighbor(peerA.db, {
+              handle: cardB.handle,
+              slug: cardB.slug,
+              serverUrl: cardB.serverUrl,
+              displayName: cardB.name,
+              species: cardB.species,
+              accent: cardB.appearance.palette[0] ?? '#8ad2dc',
+              stage: cardB.stage,
+              publicKey: cardB.publicKeyPem,
+              introducedBy: 'sky_signal',
+            });
+            repo.upsertNeighbor(peerB.db, {
+              handle: cardA.handle,
+              slug: cardA.slug,
+              serverUrl: cardA.serverUrl,
+              displayName: cardA.name,
+              species: cardA.species,
+              accent: cardA.appearance.palette[0] ?? '#8ad2dc',
+              stage: cardA.stage,
+              publicKey: cardA.publicKeyPem,
+              introducedBy: 'sky_signal',
+            });
+          }
+        },
+      });
+      if (count > 0) {
+        delivered += count;
+        m.runtime.broadcastSnapshot();
+      }
+    }
+    return { eligible: eligible.length, delivered };
   }
 
   deleteClearing(slug: string, user: UserRecord): void {

@@ -113,6 +113,21 @@ const HUB_MIGRATIONS: string[] = [
   CREATE INDEX idx_friendships_a ON friendships(user_a_id, status);
   CREATE INDEX idx_friendships_b ON friendships(user_b_id, status);
   `,
+  `
+  ALTER TABLE clearings ADD COLUMN ambient_discoverable INTEGER NOT NULL DEFAULT 0;
+
+  CREATE TABLE sky_signals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    pair_ref TEXT NOT NULL,
+    from_slug TEXT NOT NULL,
+    to_slug TEXT NOT NULL,
+    rhythm TEXT NOT NULL,
+    clue_json TEXT,
+    delivered INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_sky_signals_to ON sky_signals(to_slug, delivered);
+  `,
 ];
 
 export function migrateHubDb(db: HubDb): void {
@@ -294,6 +309,7 @@ export interface ClearingRecord {
   visibility: ClearingVisibility;
   biome: BiomeId;
   directoryListed: boolean;
+  ambientDiscoverable: boolean;
   worldTz: string;
   brainMode: 'live' | 'mock';
   provider: ProviderId;
@@ -322,6 +338,7 @@ type ClearingDbRow = {
   visibility: string;
   biome?: string;
   directory_listed: number;
+  ambient_discoverable?: number;
   world_tz: string;
   brain_mode: string;
   provider: string;
@@ -364,6 +381,7 @@ function mapClearing(row: ClearingDbRow): ClearingRecord {
     visibility,
     biome,
     directoryListed: row.directory_listed === 1,
+    ambientDiscoverable: row.ambient_discoverable === 1,
     worldTz: row.world_tz,
     brainMode: row.brain_mode === 'live' ? 'live' : 'mock',
     provider,
@@ -394,6 +412,7 @@ export function createClearingRecord(
     visibility?: ClearingVisibility;
     biome?: BiomeId;
     directoryListed?: boolean;
+    ambientDiscoverable?: boolean;
     worldTz: string;
     brainMode: 'live' | 'mock';
     provider: ProviderId;
@@ -416,12 +435,12 @@ export function createClearingRecord(
   const result = db
     .prepare(
       `INSERT INTO clearings (
-        slug, owner_user_id, db_path, is_flagship, visibility, biome, directory_listed, world_tz,
+        slug, owner_user_id, db_path, is_flagship, visibility, biome, directory_listed, ambient_discoverable, world_tz,
         brain_mode, provider, provider_base_url, provider_model, api_key_enc, api_key_last4,
         thinking_effort, max_calls_per_hour, max_calls_per_day, max_tokens_per_day,
         bench_talk_policy, paused, ed25519_public_key, ed25519_private_key_enc,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.slug.toLowerCase(),
@@ -431,6 +450,7 @@ export function createClearingRecord(
       input.visibility ?? 'public',
       input.biome ?? 'meadow',
       input.directoryListed === false ? 0 : 1,
+      input.ambientDiscoverable === true ? 1 : 0,
       input.worldTz,
       input.brainMode,
       input.provider,
@@ -500,6 +520,7 @@ export function updateClearingRecord(
     visibility: ClearingVisibility;
     biome: BiomeId;
     directoryListed: boolean;
+    ambientDiscoverable: boolean;
     worldTz: string;
     brainMode: 'live' | 'mock';
     provider: ProviderId;
@@ -523,6 +544,7 @@ export function updateClearingRecord(
     visibility: patch.visibility ?? existing.visibility,
     biome: patch.biome ?? existing.biome,
     directoryListed: patch.directoryListed ?? existing.directoryListed,
+    ambientDiscoverable: patch.ambientDiscoverable ?? existing.ambientDiscoverable,
     worldTz: patch.worldTz ?? existing.worldTz,
     brainMode: patch.brainMode ?? existing.brainMode,
     provider: patch.provider ?? existing.provider,
@@ -540,7 +562,7 @@ export function updateClearingRecord(
   };
   db.prepare(
     `UPDATE clearings SET
-      visibility = ?, biome = ?, directory_listed = ?, world_tz = ?, brain_mode = ?,
+      visibility = ?, biome = ?, directory_listed = ?, ambient_discoverable = ?, world_tz = ?, brain_mode = ?,
       provider = ?, provider_base_url = ?, provider_model = ?,
       api_key_enc = ?, api_key_last4 = ?, thinking_effort = ?,
       max_calls_per_hour = ?, max_calls_per_day = ?, max_tokens_per_day = ?,
@@ -550,6 +572,7 @@ export function updateClearingRecord(
     next.visibility,
     next.biome,
     next.directoryListed ? 1 : 0,
+    next.ambientDiscoverable ? 1 : 0,
     next.worldTz,
     next.brainMode,
     next.provider,

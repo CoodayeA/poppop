@@ -442,6 +442,20 @@ export const wakeResponseSchema = z.object({
     .object({ action: z.enum(['levee', 'raised_shelf', 'repair_path']) })
     .nullable()
     .optional(),
+  sky: z
+    .discriminatedUnion('action', [
+      z.object({
+        action: z.literal('signal'),
+        pair_ref: z.string().trim().min(1).max(64),
+        rhythm: z.string().trim().min(1).max(80),
+        clue_wonder_id: z.coerce.number().int().positive().optional(),
+      }),
+      z.object({ action: z.literal('name_star'), pair_ref: z.string().trim().min(1).max(64), name: z.string().trim().min(1).max(40) }),
+      z.object({ action: z.literal('test_clue'), pair_ref: z.string().trim().min(1).max(64), clue_key: z.string().trim().min(1).max(80) }),
+      z.object({ action: z.literal('go_quiet'), pair_ref: z.string().trim().min(1).max(64) }),
+    ])
+    .nullable()
+    .optional(),
 });
 
 export const reflectionResponseSchema = z.object({

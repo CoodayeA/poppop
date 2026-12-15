@@ -19,6 +19,7 @@ import { listCompanionStates, settleResidents } from './residents';
 import { listChronicle } from './chronicle';
 import { applyBankWork, getBankProtection, listFloodEvents, loadSuccession, settleVillageEcologyAndFloods } from './flood';
 import { listApprenticeships, listHouseholds, listTraditions, recordPractice, settleVillageCulture } from './culture';
+import { applyLocalSkyAction, skyAtlasView } from './other-skies';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -111,6 +112,7 @@ export interface RuntimeOptions {
   benchPolicy?: BenchPolicy;
   benchCooldownMs?: number;
   paused?: boolean;
+  ambientDiscoverable?: boolean;
   lazyTick?: boolean;
   providerConfig?: ResolvedProviderConfig;
   genesisWhisper?: string | null;
@@ -260,6 +262,7 @@ export class Runtime {
   private status: Exclude<WorldStatus, 'sleeping'> = 'awake';
   private lastBroadcastStatus: WorldStatus = 'awake';
   private weather: Weather = 'clear';
+  private ambientDiscoverable = false;
   private started = false;
   private busy = false;
   private landscapeSnapshotQueued = false;
@@ -298,6 +301,7 @@ export class Runtime {
     this.deploymentMode = opts.deploymentMode ?? config.deploymentMode;
     this.visibility = opts.visibility ?? 'public';
     this.biome = opts.biome ?? 'meadow';
+    this.ambientDiscoverable = opts.ambientDiscoverable ?? false;
     this.benchPolicy = opts.benchPolicy ?? 'everyone';
     this.benchCooldownMs = opts.benchCooldownMs ?? 5 * 60 * 1000;
     this.paused = opts.paused ?? false;
@@ -365,6 +369,7 @@ export class Runtime {
     biome?: BiomeId;
     benchPolicy?: BenchPolicy;
     paused?: boolean;
+    ambientDiscoverable?: boolean;
   }): void {
     if (params.configPatch) {
       this.config = { ...this.config, ...params.configPatch };
@@ -381,6 +386,9 @@ export class Runtime {
     }
     if (params.benchPolicy) {
       this.benchPolicy = params.benchPolicy;
+    }
+    if (typeof params.ambientDiscoverable === 'boolean') {
+      this.ambientDiscoverable = params.ambientDiscoverable;
     }
     if (typeof params.paused === 'boolean') {
       this.setPaused(params.paused);
@@ -732,6 +740,7 @@ export class Runtime {
         apprenticeships: listApprenticeships(this.db),
         households: listHouseholds(this.db),
       },
+      skyAtlas: skyAtlasView(this.db, this.ambientDiscoverable),
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -1408,6 +1417,11 @@ export class Runtime {
         const traded = applyFounderTrade(this.db, response.trade, now.getTime(), creature.name);
         events.push({ kind: traded.ok ? 'market_trade' : 'market_refused', summary: traded.summary, data: response.trade });
         if (traded.ok) skillAwards.noticing = (skillAwards.noticing ?? 0) + 1;
+      }
+      if (response.sky) {
+        const skyRes = applyLocalSkyAction(this.db, response.sky, now.getTime());
+        events.push({ kind: skyRes.ok ? 'sky_action' : 'sky_refused', summary: skyRes.summary, data: response.sky });
+        if (skyRes.ok) skillAwards.noticing = (skillAwards.noticing ?? 0) + 1;
       }
       applyDueDreamFragments(this.db, now.getTime());
       awardSkills(this.db, creature, skillAwards, ts, events);
