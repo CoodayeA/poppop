@@ -14,6 +14,8 @@ import type { DreamScene } from '../../shared/dreams';
 import { describeSkyStage } from '../../shared/other-skies';
 import { LAW_META } from '../../shared/world-laws';
 import { useWorldSky } from '../lib/world-sky';
+import { computeMoodArc } from '../../shared/needs';
+import { composeClearingDialogue } from '../../shared/dialogues';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
 
@@ -250,27 +252,63 @@ function JournalTab({
   snapshot: WorldSnapshot;
   onToggleReaction?: (targetKind: 'artifact' | 'journal' | 'creation', targetId: number, kind: ReactionKind) => void;
 }) {
-  if (snapshot.journal.length === 0) {
-    return (
-      <div className="tab-content">
-        <Empty>Nothing written yet. It will find a page when it has something to say.</Empty>
-      </div>
-    );
-  }
+  const arc = computeMoodArc(snapshot);
+  const dialogue = composeClearingDialogue(snapshot);
+  const arcPath = arc.points
+    .map((v, i) => {
+      const x = (i / Math.max(1, arc.points.length - 1)) * 260;
+      const y = 26 - v * 22;
+      return `${i === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+    })
+    .join(' ');
+
   return (
     <div className="tab-content">
-      <p className="tab-intro">Written in its own hand, when it had a moment.</p>
-      {snapshot.journal.map((entry) => (
-        <article className="journal-entry" key={entry.id}>
+      <div className="mood-arc-card" aria-label="Mood arc">
+        <div className="mood-arc-head">
+          <span>Mood Arc</span>
+          <strong>{arc.label}</strong>
+        </div>
+        <svg viewBox="0 0 260 30" width="100%" height="30" preserveAspectRatio="none" aria-hidden="true">
+          <path d={arcPath} fill="none" stroke="#4f7c54" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      </div>
+
+      {dialogue && (
+        <article className="dialogue-card">
           <header>
-            <time dateTime={entry.createdAt}>{formatDateTime(entry.createdAt)}</time>
-            {entry.mood && <span className="mood-pill small">{capitalize(entry.mood)}</span>}
+            <strong>{dialogue.title}</strong>
+            <span className="dialogue-badge">Talked</span>
           </header>
-          <h3>{entry.title}</h3>
-          <p>{entry.body}</p>
-          <ReactionBar snapshot={snapshot} targetKind="journal" targetId={entry.id} onToggle={onToggleReaction} />
+          <p className="dialogue-place">{dialogue.place}</p>
+          <div className="dialogue-turns">
+            {dialogue.turns.map((t, idx) => (
+              <p key={idx} className={t.isPrimary ? 'turn primary' : 'turn partner'}>
+                <strong>{t.speaker}:</strong> {t.line}
+              </p>
+            ))}
+          </div>
         </article>
-      ))}
+      )}
+
+      {snapshot.journal.length === 0 ? (
+        <Empty>Nothing written yet. It will find a page when it has something to say.</Empty>
+      ) : (
+        <>
+          <p className="tab-intro">Written in its own hand, when it had a moment.</p>
+          {snapshot.journal.map((entry) => (
+            <article className="journal-entry" key={entry.id}>
+              <header>
+                <time dateTime={entry.createdAt}>{formatDateTime(entry.createdAt)}</time>
+                {entry.mood && <span className="mood-pill small">{capitalize(entry.mood)}</span>}
+              </header>
+              <h3>{entry.title}</h3>
+              <p>{entry.body}</p>
+              <ReactionBar snapshot={snapshot} targetKind="journal" targetId={entry.id} onToggle={onToggleReaction} />
+            </article>
+          ))}
+        </>
+      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { WorldSnapshot } from '../../shared/types';
 import type { DreamScene } from '../../shared/dreams';
 import type { LiveState } from '../lib/live';
-import { WorldScene, type GazeMode } from '../scene/WorldScene';
+import { WorldScene, type CameraMode, type GazeMode, type MinimapState } from '../scene/WorldScene';
 
 interface WorldCanvasProps {
   snapshot: WorldSnapshot | null;
@@ -29,9 +29,13 @@ interface WorldCanvasProps {
   onPondSighting?: (key: string) => void;
   activeDream?: DreamScene | null;
   dreamChimeSeq?: number;
+  cameraMode?: CameraMode;
+  whistleSeq?: number;
   onSelectDreamBubble?: () => void;
   onDreamChime?: (count: number) => void;
   onSelectPet?: () => void;
+  onMinimapUpdate?: (state: MinimapState) => void;
+  onWhistle?: () => void;
 }
 
 export function WorldCanvas({
@@ -58,9 +62,13 @@ export function WorldCanvas({
   onPondSighting,
   activeDream = null,
   dreamChimeSeq = 0,
+  cameraMode = 'orbit',
+  whistleSeq = 0,
   onSelectDreamBubble,
   onDreamChime,
   onSelectPet,
+  onMinimapUpdate,
+  onWhistle,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
@@ -79,6 +87,8 @@ export function WorldCanvas({
     onSelectDreamBubble,
     onDreamChime,
     onSelectPet,
+    onMinimapUpdate,
+    onWhistle,
   });
   callbacksRef.current = {
     onSelectNote,
@@ -95,6 +105,8 @@ export function WorldCanvas({
     onSelectDreamBubble,
     onDreamChime,
     onSelectPet,
+    onMinimapUpdate,
+    onWhistle,
   };
   const [failed, setFailed] = useState(false);
   const gazeRef = useRef<GazeMode | null>(gaze);
@@ -122,6 +134,8 @@ export function WorldCanvas({
         onSelectDreamBubble: () => callbacksRef.current.onSelectDreamBubble?.(),
         onDreamChime: (count) => callbacksRef.current.onDreamChime?.(count),
         onSelectPet: () => callbacksRef.current.onSelectPet?.(),
+        onMinimapUpdate: (state) => callbacksRef.current.onMinimapUpdate?.(state),
+        onWhistle: () => callbacksRef.current.onWhistle?.(),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -182,6 +196,14 @@ export function WorldCanvas({
   useEffect(() => {
     if (dreamChimeSeq > 0) sceneRef.current?.ringDreamChime();
   }, [dreamChimeSeq]);
+
+  useEffect(() => {
+    sceneRef.current?.setCameraMode(cameraMode);
+  }, [cameraMode]);
+
+  useEffect(() => {
+    if (whistleSeq > 0) sceneRef.current?.whistle();
+  }, [whistleSeq]);
 
   if (failed) {
     return (

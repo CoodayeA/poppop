@@ -43,9 +43,24 @@ export interface WorldSceneCallbacks {
   onSelectDreamBubble?: () => void;
   onDreamChime?: (count: number) => void;
   onSelectPet?: () => void;
+  onMinimapUpdate?: (state: MinimapState) => void;
+  onWhistle?: () => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
+export type CameraMode = 'orbit' | 'walk';
+
+export interface MinimapState {
+  mode: CameraMode;
+  playerX: number;
+  playerZ: number;
+  playerYaw: number;
+  creatureX: number;
+  creatureZ: number;
+  creatureName: string;
+  companions: { x: number; z: number; name: string }[];
+  landRadius: number;
+}
 
 interface PointerDown {
   x: number;
@@ -156,6 +171,15 @@ export class WorldScene {
   private facing = 0;
   private follow = false;
   private gazeMode: GazeMode | null = null;
+  private cameraMode: CameraMode = 'orbit';
+  private walkPos = new THREE.Vector3(0, 1.55, 8.8);
+  private walkYaw = 0;
+  private walkPitch = -0.05;
+  private walkLandRadius = 14;
+  private readonly keysDown = new Set<string>();
+  private walkDragLast: { x: number; y: number } | null = null;
+  private savedOrbitCam: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  private minimapAcc = 0;
 
   private timezone = 'America/Chicago';
   private weather: Weather = 'clear';
@@ -293,6 +317,8 @@ export class WorldScene {
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('pointermove', this.handlePointerMove);
     dom.addEventListener('pointerleave', this.handlePointerLeave);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
 
     this.applyTimeStyle();
     this.loop();
@@ -317,6 +343,7 @@ export class WorldScene {
       : { caught: false, frozen: this.landscape?.pondFrozen ?? false };
 
     const ws = snapshot.worldState;
+    this.walkLandRadius = ws?.landRadius ?? 14;
     const nextEnvSig = `${snapshot.biome ?? 'meadow'}:${snapshot.slug ?? 'home'}:${ws?.landRadius ?? 14}:${ws?.turfColor ?? ''}:${ws?.earthColor ?? ''}`;
     if (nextEnvSig !== this.envSig) {
       this.envSig = nextEnvSig;
@@ -793,6 +820,85 @@ export class WorldScene {
   setFollow(follow: boolean): void {
     this.follow = follow;
   }
+
+  setCameraMode(mode: CameraMode): void {
+    if (this.gazeMode !== null || this.dreamWorld.isOpen() || this.inside) return;
+    if (mode === this.cameraMode) return;
+    this.cameraMode = mode;
+    this.keysDown.clear();
+    this.walkDragLast = null;
+    if (mode === 'walk') {
+      this.savedOrbitCam = {
+        pos: this.camera.position.clone(),
+        target: this.controls.target.clone(),
+      };
+      this.controls.enabled = false;
+      this.cameraFly = null;
+      // Place explorer at an inviting eye-level spot facing the resident
+      const cx = this.current.x;
+      const cz = this.current.z;
+      const ang = Math.atan2(cz, cx) + 0.35;
+      const dist = Math.min(this.walkLandRadius - 2.6, Math.max(4.4, Math.hypot(cx, cz) + 4.8));
+      const wx = Math.max(-this.walkLandRadius + 2, Math.min(this.walkLandRadius - 2, cx + Math.cos(ang) * 4.4));
+      const wz = Math.max(-this.walkLandRadius + 2, Math.min(this.walkLandRadius - 2, cz + Math.sin(ang) * 4.4));
+      this.walkPos.set(Math.hypot(wx, wz) < this.walkLandRadius - 1.5 ? wx : 0, 1.52, Math.hypot(wx, wz) < this.walkLandRadius - 1.5 ? wz : Math.min(8.5, dist));
+      this.walkYaw = Math.atan2(-(cx - this.walkPos.x), -(cz - this.walkPos.z));
+      this.walkPitch = -0.04;
+      this.camera.fov = 58;
+      this.camera.updateProjectionMatrix();
+      this.applyWalkCamera();
+    } else {
+      this.controls.enabled = true;
+      this.camera.fov = 42;
+      this.camera.updateProjectionMatrix();
+      if (this.savedOrbitCam) {
+        this.camera.position.copy(this.savedOrbitCam.pos);
+        this.controls.target.copy(this.savedOrbitCam.target);
+        this.savedOrbitCam = null;
+      }
+      this.controls.update();
+    }
+    this.emitMinimap();
+  }
+
+  whistle(): void {
+    if (this.dreamWorld.isOpen()) return;
+    clearingAudio.playChime(5, false);
+    const px = this.cameraMode === 'walk' ? this.walkPos.x : this.current.x;
+    const pz = this.cameraMode === 'walk' ? this.walkPos.z : this.current.z;
+    this.env.triggerPulseAt(px, pz, '#f4cf7a');
+    if (this.creature) {
+      this.creature.triggerWave();
+      if (this.cameraMode === 'walk') {
+        this.facing = Math.atan2(this.walkPos.x - this.current.x, this.walkPos.z - this.current.z);
+      }
+    }
+    this.callbacks.onWhistle?.();
+  }
+
+  private applyWalkCamera(): void {
+    const euler = new THREE.Euler(this.walkPitch, this.walkYaw, 0, 'YXZ');
+    this.camera.position.copy(this.walkPos);
+    this.camera.quaternion.setFromEuler(euler);
+  }
+
+  private emitMinimap(): void {
+    this.callbacks.onMinimapUpdate?.({
+      mode: this.cameraMode,
+      playerX: this.walkPos.x,
+      playerZ: this.walkPos.z,
+      playerYaw: this.walkYaw,
+      creatureX: this.current.x,
+      creatureZ: this.current.z,
+      creatureName: this.creature?.record.name ?? 'PopPop',
+      companions: this.companionCreatures.map((c) => ({
+        x: c.creature.root.position.x,
+        z: c.creature.root.position.z,
+        name: c.creature.record.name,
+      })),
+      landRadius: this.walkLandRadius,
+    });
+  }
   setVisualOptions(gentleMotion: boolean, flashes: boolean): void {
     this.gentleMotion = gentleMotion;
     this.flashes = flashes;
@@ -1020,7 +1126,41 @@ export class WorldScene {
       entry.creature.update(this.elapsed + entry.phase, dt);
     }
 
-    if (this.gazeMode === 'creature' && this.creature) {
+    if (this.cameraMode === 'walk' && !this.inside && this.gazeMode === null) {
+      const speed = 5.4 * dt;
+      const forward = new THREE.Vector3(-Math.sin(this.walkYaw), 0, -Math.cos(this.walkYaw));
+      const right = new THREE.Vector3(Math.cos(this.walkYaw), 0, -Math.sin(this.walkYaw));
+      const move = new THREE.Vector3();
+      if (this.keysDown.has('w') || this.keysDown.has('arrowup')) move.add(forward);
+      if (this.keysDown.has('s') || this.keysDown.has('arrowdown')) move.sub(forward);
+      if (this.keysDown.has('d')) move.add(right);
+      if (this.keysDown.has('a')) move.sub(right);
+      if (this.keysDown.has('arrowleft')) this.walkYaw += 1.9 * dt;
+      if (this.keysDown.has('arrowright')) this.walkYaw -= 1.9 * dt;
+      if (move.lengthSq() > 0.0001) {
+        move.normalize().multiplyScalar(speed);
+        const nx = this.walkPos.x + move.x;
+        const nz = this.walkPos.z + move.z;
+        const maxR = Math.max(8, this.walkLandRadius - 1.15);
+        const pond = PLACES.pond.feature;
+        const inPond = Math.hypot(nx - pond.x, nz - pond.z) < 3.4;
+        if (!inPond) {
+          const r = Math.hypot(nx, nz);
+          if (r <= maxR) {
+            this.walkPos.x = nx;
+            this.walkPos.z = nz;
+          } else {
+            this.walkPos.x = (nx / r) * maxR;
+            this.walkPos.z = (nz / r) * maxR;
+          }
+        }
+        // Subtle walking head-bob
+        this.walkPos.y = 1.52 + Math.sin(this.elapsed * 9.5) * 0.04;
+      } else {
+        this.walkPos.y += (1.52 - this.walkPos.y) * Math.min(1, dt * 8);
+      }
+      this.applyWalkCamera();
+    } else if (this.gazeMode === 'creature' && this.creature) {
       this.tmpVecA.set(this.current.x, 1.1, this.current.z);
       this.tmpVecB.set(this.current.x + 1.25, 5.2, this.current.z + 9.7);
       const settle = Math.min(1, dt * 2.6);
@@ -1044,9 +1184,14 @@ export class WorldScene {
       this.controls.target.add(this.tmpVecB);
       this.camera.position.add(this.tmpVecB);
     }
-    this.controls.update();
+    if (this.cameraMode !== 'walk') this.controls.update();
     this.renderer.render(this.scene, this.camera);
     this.updateOverheads(dt);
+    this.minimapAcc += dt;
+    if (this.minimapAcc >= 0.12) {
+      this.minimapAcc = 0;
+      this.emitMinimap();
+    }
   };
 
   private updateOverheads(dt: number): void {
@@ -1263,17 +1408,31 @@ export class WorldScene {
 
   private handlePointerDown = (event: PointerEvent): void => {
     this.pointerDown = { x: event.clientX, y: event.clientY, button: event.button };
+    if (this.cameraMode === 'walk' && event.button === 0) {
+      this.walkDragLast = { x: event.clientX, y: event.clientY };
+    }
   };
 
   private handlePointerUp = (event: PointerEvent): void => {
     const down = this.pointerDown;
     this.pointerDown = null;
+    this.walkDragLast = null;
     if (!down || down.button !== 0 || event.button !== 0) return;
     if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 6) return;
     this.pickAt(event.clientX, event.clientY);
   };
 
   private handlePointerMove = (event: PointerEvent): void => {
+    if (this.cameraMode === 'walk' && this.walkDragLast && event.buttons === 1) {
+      const dx = event.clientX - this.walkDragLast.x;
+      const dy = event.clientY - this.walkDragLast.y;
+      this.walkDragLast = { x: event.clientX, y: event.clientY };
+      this.walkYaw -= dx * 0.0045;
+      this.walkPitch = Math.max(-0.55, Math.min(0.65, this.walkPitch - dy * 0.0038));
+      this.applyWalkCamera();
+      this.renderer.domElement.style.cursor = 'grabbing';
+      return;
+    }
     if (event.buttons !== 0) {
       this.renderer.domElement.style.cursor = 'grabbing';
       return;
@@ -1289,7 +1448,24 @@ export class WorldScene {
   };
 
   private handlePointerLeave = (): void => {
+    this.walkDragLast = null;
     this.renderer.domElement.style.cursor = 'grab';
+  };
+
+  private handleKeyDown = (event: KeyboardEvent): void => {
+    const tag = (event.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const key = event.key.toLowerCase();
+    if (this.cameraMode === 'walk' && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+      this.keysDown.add(key);
+    }
+    if (key === 'e' && this.cameraMode === 'walk' && !event.repeat) {
+      this.whistle();
+    }
+  };
+
+  private handleKeyUp = (event: KeyboardEvent): void => {
+    this.keysDown.delete(event.key.toLowerCase());
   };
 
   // -------------------------------------------------------------------------
@@ -1304,6 +1480,8 @@ export class WorldScene {
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointermove', this.handlePointerMove);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
     this.controls.dispose();
     this.sky.dispose();
     this.waterParts.dispose();

@@ -71,6 +71,7 @@ export class Creature {
   private fishingState = { caught: false, frozen: false };
   private craftSparks: THREE.Mesh[] = [];
   private actElapsed = 0;
+  private waveTimer = 0;
   private paused = false;
   private faceDir = 0;
   private readonly baseSizeScale: number;
@@ -151,6 +152,11 @@ export class Creature {
   }
 
   setPaused(paused: boolean): void { this.paused = paused; }
+
+  /** Joyful hop & head-perk reaction when a visitor whistles or waves nearby. */
+  triggerWave(): void {
+    this.waveTimer = 2.2;
+  }
 
   setGrowthStage(stage: GrowthStage | null): void {
     const next = stage ? GROWTH_SCALE[stage] ?? 1 : 1;
@@ -695,6 +701,11 @@ export class Creature {
       }
     }
     this.rig.position.y = bob + (isSleeping ? 0 : this.levitateOffset);
+    if (this.waveTimer > 0) {
+      this.waveTimer = Math.max(0, this.waveTimer - _dt);
+      const p = this.waveTimer / 2.2;
+      this.rig.position.y += Math.abs(Math.sin(p * Math.PI * 3)) * 0.28;
+    }
 
     // Lively pottering during idle/think so the PopPop never looks frozen like a statue
     if (act === 'idle' || isThinking) {
@@ -740,6 +751,9 @@ export class Creature {
     }
 
     this.rig.rotation.z = isWalking ? Math.sin(elapsed * 6.2) * 0.035 : 0;
+    if (this.waveTimer > 0) {
+      this.rig.rotation.z = Math.sin(elapsed * 11) * 0.16;
+    }
     this.rig.rotation.x = isWalking ? 0.04 : 0;
     this.rig.rotation.y = act === 'dance' ? (this.actElapsed % 10 > 4 && this.actElapsed % 10 < 7 ? ((this.actElapsed % 10 - 4) / 3) * Math.PI * 2 : 0) : 0;
     if (act === 'dance' || act === 'play') this.rig.rotation.z = Math.sin(elapsed * 4.5) * 0.16;

@@ -5,7 +5,10 @@ import type { DreamScene } from '../shared/dreams';
 import { clearingAudio } from './lib/audio';
 import { WorldCanvas } from './components/WorldCanvas';
 import { SidePanel, type PanelTab } from './components/SidePanel';
-import type { GazeMode } from './scene/WorldScene';
+import { NeedsBar } from './components/NeedsBar';
+import { RightNowCard } from './components/RightNowCard';
+import { Minimap } from './components/Minimap';
+import type { CameraMode, GazeMode, MinimapState } from './scene/WorldScene';
 import {
   ArtifactModal,
   BenchTalkModal,
@@ -110,6 +113,9 @@ function ClearingScreen({
   const [activeDream, setActiveDream] = useState<DreamScene | null>(null);
   const [dreamChimeSeq, setDreamChimeSeq] = useState(0);
   const [dreamCaption, setDreamCaption] = useState<string>('');
+  const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
+  const [whistleSeq, setWhistleSeq] = useState(0);
+  const [minimapState, setMinimapState] = useState<MinimapState | null>(null);
   const [soundOn, setSoundOn] = useState(false);
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [spawnPrompt, setSpawnPrompt] = useState('');
@@ -526,6 +532,18 @@ function ClearingScreen({
   const clearingSlug = snapshot?.slug ?? slug;
 
   useEffect(() => {
+    const onTabKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || activeDream || insideHome || gazeMode) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON') return;
+      e.preventDefault();
+      setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'));
+    };
+    window.addEventListener('keydown', onTabKey);
+    return () => window.removeEventListener('keydown', onTabKey);
+  }, [activeDream, insideHome, gazeMode]);
+
+  useEffect(() => {
     if (!activeDream) {
       setDreamCaption('');
       return;
@@ -613,6 +631,13 @@ function ClearingScreen({
         }}
         activeDream={activeDream}
         dreamChimeSeq={dreamChimeSeq}
+        cameraMode={cameraMode}
+        whistleSeq={whistleSeq}
+        onMinimapUpdate={setMinimapState}
+        onWhistle={() => {
+          const name = snapshot?.creature?.name ?? 'Your PopPop';
+          notify(`You whistled gently — ${name} perked up and waved!`);
+        }}
         onSelectDreamBubble={() => {
           if (snapshot?.dreams?.active) {
             setPanelOpen(false);
@@ -825,18 +850,66 @@ function ClearingScreen({
         </div>
       )}
 
+      {snapshot && hasCreature && !activeDream && !gazeMode && (
+        <NeedsBar snapshot={snapshot} />
+      )}
+
+      {snapshot && hasCreature && !activeDream && !insideHome && !gazeMode && (
+        <RightNowCard
+          snapshot={snapshot}
+          onOpenDiary={() => {
+            setActiveTab('journal');
+            setPanelOpen(true);
+          }}
+          onEnterDream={
+            snapshot.status === 'sleeping' && snapshot.dreams?.active
+              ? () => {
+                  clearingAudio.playChime(4, true);
+                  setPanelOpen(false);
+                  setActiveDream(snapshot.dreams!.active!);
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {snapshot && hasCreature && !insideHome && !activeDream && !gazeMode && (
+        <Minimap
+          state={minimapState}
+          onToggleMode={() => setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'))}
+          onWhistle={() => setWhistleSeq((n) => n + 1)}
+        />
+      )}
+
+      {snapshot && hasCreature && !insideHome && !activeDream && cameraMode === 'walk' && (
+        <div className="walk-hint-pill" role="status">
+          W / A / S / D move · drag to look · E whistle · Tab switch camera
+        </div>
+      )}
+
       {snapshot && hasCreature && !insideHome && !activeDream && (
         <div className="view-tools">
-          <button type="button" className="tool-button" aria-pressed={gentleMotion} onClick={() => setGentleMotion(value => !value)}>{gentleMotion ? 'Gentle motion' : 'Motion'}</button>
-          <button type="button" className="tool-button" aria-pressed={flashes} onClick={() => setFlashes(value => !value)}>{flashes ? 'Flashes on' : 'No flashes'}</button>
+          <button
+            type="button"
+            className={`tool-button${cameraMode === 'walk' ? ' active' : ''}`}
+            onClick={() => setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'))}
+            title="Switch between First-Person Walk Mode and God View (Tab)"
+          >
+            {cameraMode === 'walk' ? 'Walk mode' : 'Walk inside'}
+          </button>
+          <button type="button" className="tool-button" aria-pressed={gentleMotion} onClick={() => setGentleMotion(value => !value)}>{gentleMotion ? 'Gentle' : 'Motion'}</button>
+          <button type="button" className="tool-button" aria-pressed={flashes} onClick={() => setFlashes(value => !value)}>{flashes ? 'Flashes' : 'No flashes'}</button>
           <button
             type="button"
             className={`tool-button${follow ? ' active' : ''}`}
             aria-pressed={follow}
-            onClick={() => setFollow((value) => !value)}
+            onClick={() => {
+              setCameraMode('orbit');
+              setFollow((value) => !value);
+            }}
             title={follow ? `Stop following ${creature?.name}` : `Keep the camera near ${creature?.name}`}
           >
-            <FollowIcon width={15} height={15} />
+            <FollowIcon width={14} height={14} />
             {follow ? 'Following' : 'Follow'}
           </button>
           {viewPresets.length > 1 && (
