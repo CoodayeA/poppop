@@ -161,3 +161,44 @@ export function UserPlusIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function WandIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="m4.5 19.5 9.5-9.5M14 4.5v2.4M14 13.1v2.4M8.5 10h2.4M17.1 10h2.4M17.8 6.2l-1.4 1.4M10.2 6.2l1.4 1.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function LanternIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M9.5 5.5h5M8 8.5c0-1.7 1.8-3 4-3s4 1.3 4 3v6c0 1.7-1.8 3-4 3s-4-1.3-4-3v-6ZM9.5 18.5h5M12 3v2.5M12 10.5v2.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function SparkleIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M12 3.5 13.9 9.2 19.5 11l-5.6 1.8L12 18.5l-1.9-5.7L4.5 11l5.6-1.8L12 3.5ZM18.2 16l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function SoundOnIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M4.5 9.8h3.6l4.4-3.8v12l-4.4-3.8H4.5V9.8Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M15.8 9.2a4 4 0 0 1 0 5.6M18.3 6.8a7.4 7.4 0 0 1 0 10.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function SoundOffIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M4.5 9.8h3.6l4.4-3.8v12l-4.4-3.8H4.5V9.8ZM16 9.5l4.5 5m0-5-4.5 5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}

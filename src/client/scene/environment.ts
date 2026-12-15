@@ -31,25 +31,25 @@ interface BiomeTheme {
 
 const BIOME_THEMES: Record<BiomeId, BiomeTheme> = {
   meadow: {
-    turfTop: '#7da25b',
-    patchA: '#88ab63',
-    patchB: '#6d9150',
-    earth: '#6b513d',
-    earthDark: '#584333',
-    rockTip: '#4e3b2e',
-    rock: '#756f64',
-    tuft: '#6c9350',
-    trailStone: '#c8b085',
-    water: '#4e8c96',
-    waterDeep: '#356c7d',
-    lilyPad: '#4f7d49',
-    lotusPetal: '#f4c6d2',
-    bark: '#6e5138',
-    leafA: '#557d46',
-    leafB: '#6d9756',
-    leafC: '#83a762',
-    hollowMound: '#779b58',
-    flowerColors: ['#f2e3bd', '#efb3c1', '#f2c14e', '#e9d5f2'],
+    turfTop: '#7eb25c',
+    patchA: '#90c26a',
+    patchB: '#6ea14e',
+    earth: '#7c5d45',
+    earthDark: '#634a37',
+    rockTip: '#513d2f',
+    rock: '#868074',
+    tuft: '#6da24d',
+    trailStone: '#d2c2a3',
+    water: '#4998a8',
+    waterDeep: '#2e7285',
+    lilyPad: '#528b4c',
+    lotusPetal: '#f9ccd8',
+    bark: '#7e5a3e',
+    leafA: '#4f8544',
+    leafB: '#6aa254',
+    leafC: '#88bc66',
+    hollowMound: '#79ab58',
+    flowerColors: ['#fff0c8', '#f5b8c8', '#f8cc58', '#e6d3f7'],
     accentStyle: 'flowers',
   },
   autumn_grove: {
@@ -371,20 +371,20 @@ export class Environment {
     const rimRand = mulberry32(this.seedOffset + 808);
     for (let i = 0; i < 18; i++) {
       const a = i / 18 * Math.PI * 2;
-      const rr = R - 0.8;
-      const mound = new THREE.Mesh(new THREE.SphereGeometry(0.8 + rimRand() * 0.8, 16, 10), grass);
-      mound.scale.set(1.6, 0.4 + rimRand() * 0.35, 1);
-      mound.position.set(Math.cos(a) * rr, -0.1, Math.sin(a) * rr);
+      const rr = R - 1.15;
+      const mound = new THREE.Mesh(new THREE.SphereGeometry(0.9 + rimRand() * 0.75, 16, 10), grass);
+      mound.scale.set(1.65, 0.36 + rimRand() * 0.28, 1.05);
+      mound.position.set(Math.cos(a) * rr, -0.14, Math.sin(a) * rr);
       mound.rotation.y = -a;
       mound.receiveShadow = true;
       this.root.add(mound);
       if (i % 3 === 0 && Math.sin(a) < 0) {
         const shrub = new THREE.Group();
-        shrub.position.set(Math.cos(a) * (R - 2), 0, Math.sin(a) * (R - 2));
+        shrub.position.set(Math.cos(a) * (R - 2.3), 0, Math.sin(a) * (R - 2.3));
         cylinder(shrub, 0.13, 0.24, 2, flatStandard(this.theme.bark), 0, 1, 0, 9);
         const leaves = flatStandard(this.theme.leafB);
         for (let b = 0; b < 4; b++) {
-          const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 10), leaves);
+          const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.85, 16, 10), leaves);
           canopy.position.set(Math.sin(b * 2) * 0.5, 1.9 + b * 0.28, Math.cos(b * 2) * 0.4);
           canopy.scale.set(1.2, 0.8, 1);
           canopy.castShadow = true;
@@ -392,6 +392,39 @@ export class Environment {
         }
         this.root.add(shrub);
       }
+    }
+
+    // Distant floating sky-islets framing the horizon so the clearing feels nestled in an archipelago.
+    const horizonRand = mulberry32(this.seedOffset + 1903);
+    const distantTurf = flatStandard(this.theme.patchB, { roughness: 0.95 });
+    const distantEarth = flatStandard(this.theme.earthDark, { roughness: 0.98 });
+    const distantTreeMat = flatStandard(this.theme.leafA, { roughness: 0.95 });
+    for (let i = 0; i < 8; i += 1) {
+      const ang = (i / 8) * Math.PI * 2 + 0.28 + (horizonRand() - 0.5) * 0.25;
+      const dist = R + 22 + horizonRand() * 20;
+      const rad = 3.2 + horizonRand() * 3.8;
+      const elevation = -4.5 + horizonRand() * 4.5;
+      const islet = new THREE.Group();
+      islet.position.set(Math.cos(ang) * dist, elevation, Math.sin(ang) * dist);
+      const top = new THREE.Mesh(new THREE.CylinderGeometry(rad, rad * 0.7, 1.3, 12), [distantEarth, distantTurf, distantEarth]);
+      islet.add(top);
+      const underside = new THREE.Mesh(new THREE.ConeGeometry(rad * 0.72, rad * 1.15, 9), distantEarth);
+      underside.rotation.x = Math.PI;
+      underside.position.y = -0.65 - rad * 0.57;
+      islet.add(underside);
+      const hill = new THREE.Mesh(new THREE.SphereGeometry(rad * 0.58, 10, 7, 0, Math.PI * 2, 0, Math.PI / 2), distantTurf);
+      hill.scale.set(1.1, 0.55, 1);
+      hill.position.set(0, 0.62, 0);
+      islet.add(hill);
+      for (let t = 0; t < 2; t += 1) {
+        const tx = (horizonRand() - 0.5) * rad * 0.8;
+        const tz = (horizonRand() - 0.5) * rad * 0.8;
+        const crown = new THREE.Mesh(new THREE.DodecahedronGeometry(0.75 + horizonRand() * 0.55, 0), distantTreeMat);
+        crown.position.set(tx, 1.45 + horizonRand() * 0.5, tz);
+        islet.add(crown);
+      }
+      this.root.add(islet);
+      this.floaters.push({ object: islet, baseY: elevation, phase: horizonRand() * Math.PI * 2, amp: 0.28 });
     }
 
     const rock1 = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.77, R * 0.4, 5.2, 14, 2), earthDark);
@@ -421,25 +454,28 @@ export class Environment {
       this.root.add(patch);
     }
 
-    // Stepping trails along the navigation graph.
+    // Stepping trails along the navigation graph (spaced cleanly to avoid visual confetti).
     const steps: { x: number; z: number; rot: number; scale: number }[] = [];
     for (const [a, b] of NAV_EDGES) {
       const pa = NAV_NODES[a];
       const pb = NAV_NODES[b];
       const len = distance(pa, pb);
-      const count = Math.max(2, Math.floor(len / 0.95));
+      const count = Math.min(4, Math.max(1, Math.floor(len / 2.2)));
       for (let i = 0; i < count; i += 1) {
         const t = (i + 0.5) / count;
+        const sx = pa.x + (pb.x - pa.x) * t + (patchRand() - 0.5) * 0.16;
+        const sz = pa.z + (pb.z - pa.z) * t + (patchRand() - 0.5) * 0.16;
+        if (steps.some((existing) => Math.hypot(existing.x - sx, existing.z - sz) < 1.25)) continue;
         steps.push({
-          x: pa.x + (pb.x - pa.x) * t + (patchRand() - 0.5) * 0.18,
-          z: pa.z + (pb.z - pa.z) * t + (patchRand() - 0.5) * 0.18,
+          x: sx,
+          z: sz,
           rot: patchRand() * Math.PI,
-          scale: 0.8 + patchRand() * 0.35,
+          scale: 0.72 + patchRand() * 0.32,
         });
       }
     }
-    const stepGeo = new THREE.CylinderGeometry(0.34, 0.38, 0.05, 9);
-    const stepMat = flatStandard(this.theme.trailStone);
+    const stepGeo = new THREE.CylinderGeometry(0.3, 0.34, 0.04, 8);
+    const stepMat = flatStandard(this.theme.trailStone, { roughness: 0.92 });
     const stepInstances = new THREE.InstancedMesh(stepGeo, stepMat, steps.length);
     stepInstances.receiveShadow = true;
     const dummy = new THREE.Object3D();
@@ -913,10 +949,10 @@ export class Environment {
     group.rotation.y = FEATURE_TO_CENTER(x, z);
     this.root.add(group);
 
-    const wood = flatStandard('#8b6745');
-    const woodDark = flatStandard('#6c5036');
-    const woodLight = flatStandard('#a37e57');
-    const roofMat = flatStandard('#5c4737');
+    const wood = flatStandard('#a27850');
+    const woodDark = flatStandard('#7c5a3c');
+    const woodLight = flatStandard('#bd9469');
+    const roofMat = flatStandard('#8a5b44');
 
     box(group, 4.3, 0.25, 3.3, woodLight, 0, 0.12, 0, { cast: false });
     box(group, 4.2, 2.35, 0.16, wood, 0, 1.3, -1.55);

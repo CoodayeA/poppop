@@ -106,7 +106,10 @@ function hash32(a: number, b: number, c: number): number {
 }
 
 function cleanMotif(raw: string): string {
-  return raw.replace(/\s+/g, ' ').trim().slice(0, 48);
+  const s = raw.replace(/\s+/g, ' ').replace(/[.!?]+$/, '').trim().slice(0, 44);
+  if (!s) return '';
+  // Lowercase leading articles like "The lantern..." when interpolated mid-sentence
+  return s.replace(/^(The|A|An)\s+/i, (m) => m.toLowerCase());
 }
 
 /**

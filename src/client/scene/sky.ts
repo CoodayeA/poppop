@@ -28,15 +28,15 @@ interface Key {
 }
 
 const KEYS: Key[] = [
-  { h: 0, top: '#0a1120', bottom: '#243149', light: '#9fb4ff', sun: '#e5ecff', cloud: '#3d4962', intensity: 0.7, ambient: 0.36, night: 1 },
-  { h: 5, top: '#0a1120', bottom: '#243149', light: '#9fb4ff', sun: '#e5ecff', cloud: '#3d4962', intensity: 0.7, ambient: 0.36, night: 1 },
-  { h: 6.5, top: '#6f84a6', bottom: '#f4b183', light: '#ffbf85', sun: '#ffd9a8', cloud: '#e8b49b', intensity: 1.4, ambient: 0.5, night: 0.35 },
-  { h: 9, top: '#8fc1e3', bottom: '#f4e8ce', light: '#fff1cf', sun: '#fff2c9', cloud: '#fff5e6', intensity: 2.2, ambient: 0.65, night: 0 },
-  { h: 13, top: '#7cb5dd', bottom: '#e7f1e5', light: '#fff6de', sun: '#fff8df', cloud: '#fffaf0', intensity: 2.6, ambient: 0.75, night: 0 },
-  { h: 17.5, top: '#8bbbd8', bottom: '#f2dfbf', light: '#ffd9a0', sun: '#ffcf8a', cloud: '#ffe9cc', intensity: 2.2, ambient: 0.65, night: 0 },
-  { h: 19.5, top: '#4f5d8c', bottom: '#ee9a6c', light: '#ff9f6e', sun: '#ffb083', cloud: '#d99687', intensity: 1.3, ambient: 0.48, night: 0.55 },
-  { h: 21, top: '#0a1120', bottom: '#243149', light: '#9fb4ff', sun: '#e5ecff', cloud: '#3d4962', intensity: 0.7, ambient: 0.36, night: 1 },
-  { h: 24, top: '#0a1120', bottom: '#243149', light: '#9fb4ff', sun: '#e5ecff', cloud: '#3d4962', intensity: 0.7, ambient: 0.36, night: 1 },
+  { h: 0, top: '#0c152b', bottom: '#273858', light: '#a8bdff', sun: '#e9f0ff', cloud: '#455473', intensity: 0.78, ambient: 0.4, night: 1 },
+  { h: 5, top: '#0c152b', bottom: '#273858', light: '#a8bdff', sun: '#e9f0ff', cloud: '#455473', intensity: 0.78, ambient: 0.4, night: 1 },
+  { h: 6.5, top: '#6d8cb5', bottom: '#f7bc8c', light: '#ffc58d', sun: '#ffdfb0', cloud: '#f2c2a8', intensity: 1.5, ambient: 0.56, night: 0.35 },
+  { h: 9, top: '#78b8e6', bottom: '#f7edd5', light: '#fff3d4', sun: '#fff4ce', cloud: '#fff8ec', intensity: 2.3, ambient: 0.72, night: 0 },
+  { h: 13, top: '#66aadf', bottom: '#eaf3e4', light: '#fff7e2', sun: '#fff9e4', cloud: '#fffcf4', intensity: 2.65, ambient: 0.8, night: 0 },
+  { h: 17.5, top: '#78b0d9', bottom: '#f7e1bd', light: '#ffdaa2', sun: '#ffd18e', cloud: '#ffecd0', intensity: 2.25, ambient: 0.7, night: 0 },
+  { h: 19.5, top: '#4d6096', bottom: '#f4a172', light: '#ffa878', sun: '#ffb689', cloud: '#e3a192', intensity: 1.4, ambient: 0.54, night: 0.55 },
+  { h: 21, top: '#0c152b', bottom: '#273858', light: '#a8bdff', sun: '#e9f0ff', cloud: '#455473', intensity: 0.78, ambient: 0.4, night: 1 },
+  { h: 24, top: '#0c152b', bottom: '#273858', light: '#a8bdff', sun: '#e9f0ff', cloud: '#455473', intensity: 0.78, ambient: 0.4, night: 1 },
 ];
 
 export function computeTimeStyle(hour: number, weather: Weather): TimeStyle {

@@ -18,7 +18,7 @@ import {
   VisitorDetailModal,
 } from './components/Modals';
 import { AuthModal } from './components/AuthModal';
-import { BenchIcon, BookIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SunIcon } from './components/Icons';
+import { BenchIcon, BookIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LanternIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SoundOffIcon, SoundOnIcon, SparkleIcon, SunIcon, WandIcon } from './components/Icons';
 import { LiveState } from './lib/live';
 import { PLACES } from '../shared/catalog';
 import { recordSighting } from './lib/sightings';
@@ -635,70 +635,93 @@ function ClearingScreen({
         }}
       />
       {activeDream && (
-        <div
-          className="dream-overlay-banner"
-          role="dialog"
-          aria-label="Watching a dream"
-          style={{
-            position: 'fixed',
-            top: '1rem',
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 40,
-            maxWidth: 'min(92vw, 520px)',
-            background: 'rgba(19, 25, 46, 0.84)',
-            color: '#f2f5ff',
-            backdropFilter: 'blur(12px)',
-            border: '1px solid rgba(180, 210, 255, 0.28)',
-            borderRadius: '16px',
-            padding: '0.85rem 1.15rem',
-            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.35)',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
-            <div>
-              <div style={{ fontSize: '0.72rem', letterSpacing: '0.08em', textTransform: 'uppercase', opacity: 0.78 }}>
-                Dream · imagination ({activeDream.kind})
-              </div>
-              <strong style={{ fontSize: '1rem' }}>{activeDream.title}</strong>
+        <>
+          <div
+            className="dream-hud-top"
+            role="dialog"
+            aria-label="Watching a dream"
+            style={{
+              position: 'fixed',
+              top: '18px',
+              left: '18px',
+              zIndex: 40,
+              maxWidth: 'min(90vw, 340px)',
+              background: 'rgba(13, 18, 38, 0.72)',
+              color: '#eef2ff',
+              backdropFilter: 'blur(16px)',
+              WebkitBackdropFilter: 'blur(16px)',
+              border: '1px solid rgba(180, 210, 255, 0.22)',
+              borderRadius: '18px',
+              padding: '0.8rem 1rem',
+              boxShadow: '0 14px 36px rgba(0, 0, 0, 0.38)',
+            }}
+          >
+            <div style={{ fontSize: '0.64rem', letterSpacing: '0.14em', textTransform: 'uppercase', color: '#a8c2ff', fontWeight: 650 }}>
+              {creature?.name ?? 'PopPop'}’s Dream · {activeDream.kind}
             </div>
-            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexShrink: 0 }}>
-              <button
-                type="button"
-                className="btn"
-                style={{ background: 'rgba(255, 224, 150, 0.2)', color: '#fff3cf', border: '1px solid rgba(255, 224, 150, 0.45)' }}
-                onClick={() => setDreamChimeSeq((n) => n + 1)}
-              >
-                ✨ Ring chime
-              </button>
-              <button type="button" className="btn btn-paper" onClick={() => setActiveDream(null)}>
-                Return to clearing
-              </button>
+            <div style={{ fontSize: '0.96rem', fontWeight: 650, marginTop: '0.2rem', lineHeight: 1.25 }}>
+              {activeDream.title}
             </div>
-          </div>
-          <p style={{ margin: '0.45rem 0 0.25rem', fontSize: '0.88rem', opacity: 0.94 }}>{activeDream.brokenRule}</p>
-          {dreamCaption && (
-            <p
-              style={{
-                margin: '0.2rem 0 0.3rem',
-                fontSize: '0.84rem',
-                color: '#ffe8a8',
-                background: 'rgba(255, 232, 168, 0.1)',
-                borderRadius: '8px',
-                padding: '0.35rem 0.55rem',
-              }}
-            >
-              ✦ {dreamCaption}
+            <p style={{ margin: '0.38rem 0 0', fontSize: '0.78rem', lineHeight: 1.4, opacity: 0.84 }}>
+              {activeDream.brokenRule}
             </p>
-          )}
-          <p style={{ margin: 0, fontSize: '0.75rem', opacity: 0.72 }}>
-            Click anywhere in the dream to call {creature?.name ?? 'them'} with stardust · Motifs: {activeDream.motifs.join(' · ')}
-          </p>
-        </div>
+          </div>
+
+          <div
+            className="dream-hud-bottom"
+            style={{
+              position: 'fixed',
+              bottom: '20px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              zIndex: 40,
+              maxWidth: 'min(94vw, 680px)',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.75rem',
+              background: 'rgba(13, 18, 38, 0.78)',
+              color: '#eef2ff',
+              backdropFilter: 'blur(18px)',
+              WebkitBackdropFilter: 'blur(18px)',
+              border: '1px solid rgba(180, 210, 255, 0.24)',
+              borderRadius: '999px',
+              padding: '0.45rem 0.55rem 0.45rem 0.95rem',
+              boxShadow: '0 16px 40px rgba(0, 0, 0, 0.42)',
+            }}
+          >
+            <span style={{ fontSize: '0.78rem', color: '#ffe8a8', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {dreamCaption || `Click anywhere in the dream to call ${creature?.name ?? 'them'} with stardust`}
+            </span>
+            <button
+              type="button"
+              className="btn"
+              style={{
+                background: 'rgba(255, 224, 150, 0.16)',
+                color: '#fff3cf',
+                border: '1px solid rgba(255, 224, 150, 0.36)',
+                padding: '7px 13px',
+                fontSize: '0.76rem',
+                whiteSpace: 'nowrap',
+              }}
+              onClick={() => setDreamChimeSeq((n) => n + 1)}
+            >
+              <SparkleIcon width={15} height={15} />
+              Ring chime
+            </button>
+            <button
+              type="button"
+              className="btn btn-paper"
+              style={{ padding: '7px 14px', fontSize: '0.76rem', whiteSpace: 'nowrap' }}
+              onClick={() => setActiveDream(null)}
+            >
+              Return to clearing
+            </button>
+          </div>
+        </>
       )}
       <div className="scene-vignette" aria-hidden="true" />
 
-      {!gazeMode && effectiveDeploymentMode === 'multi' && (
+      {!gazeMode && !activeDream && effectiveDeploymentMode === 'multi' && (
         <nav className="top-nav" aria-label="World navigation">
           <button type="button" className="nav-pill" onClick={() => navigate('/meadow')}>
             Meadow
@@ -744,7 +767,7 @@ function ClearingScreen({
         </nav>
       )}
 
-      {snapshot && (
+      {snapshot && !activeDream && (
         <header className="masthead">
           <div className="brand-row">
             <LeafMark className="brand-leaf" width={18} height={18} />
@@ -766,19 +789,18 @@ function ClearingScreen({
                 <span className="dot-sep">·</span>
                 {phase === 'night' ? <MoonIcon width={13} height={13} /> : <SunIcon width={13} height={13} />}
                 {phaseLabel(phase)} {clockLabel}
-                {snapshot.growth && (
-                  <>
-                    <span className="dot-sep">·</span>
-                    <span className="growth-chip">
-                      {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
-                    </span>
-                  </>
-                )}
                 <span className="meta-watchers">
                   <span className="dot-sep">·</span>
                   {watchers === 0 ? 'no one watching' : `${watchers} watching`}
                 </span>
               </p>
+              {snapshot.growth && (
+                <div style={{ marginTop: '6px' }}>
+                  <span className="growth-chip">
+                    {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
+                  </span>
+                </div>
+              )}
               {!connected && snapshot.status !== 'genesis' && <p className="offline-line">reconnecting to the clearing…</p>}
             </>
           ) : (
@@ -803,7 +825,7 @@ function ClearingScreen({
         </div>
       )}
 
-      {snapshot && hasCreature && !insideHome && (
+      {snapshot && hasCreature && !insideHome && !activeDream && (
         <div className="view-tools">
           <button type="button" className="tool-button" aria-pressed={gentleMotion} onClick={() => setGentleMotion(value => !value)}>{gentleMotion ? 'Gentle motion' : 'Motion'}</button>
           <button type="button" className="tool-button" aria-pressed={flashes} onClick={() => setFlashes(value => !value)}>{flashes ? 'Flashes on' : 'No flashes'}</button>
@@ -900,19 +922,19 @@ function ClearingScreen({
       )}
 
 
-      {snapshot && hasCreature && !panelOpen && !gazeMode && (
+      {snapshot && hasCreature && !panelOpen && !gazeMode && !activeDream && (
         <button type="button" className="panel-toggle" onClick={() => setPanelOpen(true)} aria-label="Open field notes">
           <NoteIcon width={16} height={16} />
           Field notes
         </button>
       )}
 
-      {snapshot && (
+      {snapshot && !activeDream && (
         <div className="bottom-bar">
           <div className="action-buttons" role="toolbar" aria-label="Visit">
             {hasCreature && (
               <button type="button" className="btn btn-paper dock-notes" onClick={() => setPanelOpen(true)}>
-                <BookIcon width={17} height={17} />
+                <BookIcon width={16} height={16} />
                 <span className="label-short">Notebook</span>
               </button>
             )}
@@ -921,9 +943,10 @@ function ClearingScreen({
               className="btn btn-paper"
               onClick={() => setNoteOpen(true)}
               disabled={!canInteract}
+              title="Leave a note on the notice post"
             >
-              <NoteIcon width={17} height={17} />
-              <span className="label-full">Leave a note</span>
+              <NoteIcon width={16} height={16} />
+              <span className="label-full">Note</span>
               <span className="label-short">Note</span>
             </button>
             <button
@@ -931,10 +954,11 @@ function ClearingScreen({
               className="btn btn-paper"
               onClick={() => setOfferingOpen(true)}
               disabled={!canInteract}
+              title="Leave a gift at the offering stone"
             >
-              <GiftIcon width={17} height={17} />
-              <span className="label-full">Leave an offering</span>
-              <span className="label-short">Offering</span>
+              <GiftIcon width={16} height={16} />
+              <span className="label-full">Offering</span>
+              <span className="label-short">Offer</span>
             </button>
             <button
               type="button"
@@ -943,8 +967,8 @@ function ClearingScreen({
               disabled={!canInteract || snapshot.benchPolicy === 'off'}
               title="Sit at The Tea Bench for a brief quiet talk"
             >
-              <BenchIcon width={17} height={17} />
-              <span className="label-full">Sit at bench</span>
+              <BenchIcon width={16} height={16} />
+              <span className="label-full">Bench</span>
               <span className="label-short">Bench</span>
             </button>
             <button
@@ -957,8 +981,8 @@ function ClearingScreen({
               disabled={!canInteract}
               title="Ring the wind chime gently"
             >
-              <ChimeIcon width={17} height={17} />
-              <span className="label-full">Ring chime</span>
+              <ChimeIcon width={16} height={16} />
+              <span className="label-full">Chime</span>
               <span className="label-short">Chime</span>
             </button>
             <button
@@ -971,8 +995,8 @@ function ClearingScreen({
               disabled={!snapshot}
               title="Watch the pond without waking the resident"
             >
-              <PondIcon width={17} height={17} />
-              <span className="label-full">Watch the pond</span>
+              <PondIcon width={16} height={16} />
+              <span className="label-full">Pond</span>
               <span className="label-short">Pond</span>
             </button>
             <button
@@ -982,8 +1006,8 @@ function ClearingScreen({
               disabled={!snapshot}
               title="Conjure any 3D object into the clearing by prompting"
             >
-              <span aria-hidden="true">🪄</span>
-              <span className="label-full">Spawn object</span>
+              <WandIcon width={16} height={16} />
+              <span className="label-full">Spawn</span>
               <span className="label-short">Spawn</span>
             </button>
             <button
@@ -993,8 +1017,8 @@ function ClearingScreen({
               disabled={!snapshot}
               title="Float a glowing paper lantern onto the pond"
             >
-              <span aria-hidden="true">🏮</span>
-              <span className="label-full">Float lantern</span>
+              <LanternIcon width={16} height={16} />
+              <span className="label-full">Lantern</span>
               <span className="label-short">Lantern</span>
             </button>
             {snapshot?.status === 'sleeping' && snapshot.dreams?.active && !activeDream && (
@@ -1008,8 +1032,8 @@ function ClearingScreen({
                 }}
                 title="Step inside the sleeping PopPop's 3D dream"
               >
-                <span aria-hidden="true">✨</span>
-                <span className="label-full">Step into dream</span>
+                <SparkleIcon width={16} height={16} />
+                <span className="label-full">Dream</span>
                 <span className="label-short">Dream</span>
               </button>
             )}
@@ -1020,8 +1044,8 @@ function ClearingScreen({
               title={soundOn ? 'Mute ambient soundscape' : 'Enable gentle ambient soundscape'}
               aria-pressed={soundOn}
             >
-              <span aria-hidden="true">{soundOn ? '🔊' : '🔇'}</span>
-              <span className="label-full">{soundOn ? 'Sound on' : 'Sound'}</span>
+              {soundOn ? <SoundOnIcon width={16} height={16} /> : <SoundOffIcon width={16} height={16} />}
+              <span className="label-full">{soundOn ? 'Sound' : 'Muted'}</span>
               <span className="label-short">{soundOn ? 'On' : 'Off'}</span>
             </button>
           </div>

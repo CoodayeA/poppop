@@ -169,8 +169,8 @@ export class WorldScene {
   private hourAccumulator = 1;
   private timeStyle: TimeStyle = computeTimeStyle(12, 'clear');
   private readonly tmpWhite = new THREE.Color('#ffffff');
-  private readonly tmpGround = new THREE.Color('#4d583d');
-  private readonly tmpFog = new THREE.Color('#d6e3e5');
+  private readonly tmpGround = new THREE.Color('#6b7e55');
+  private readonly tmpFog = new THREE.Color('#dde8e6');
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private elapsed = 0;
@@ -894,12 +894,12 @@ export class WorldScene {
       style.lightIntensity *= 1 - cloud * 0.32;
       this.env.applyLandscape(sky);
     }
-    this.hemi.color.copy(style.top).lerp(this.tmpWhite, 0.5);
-    this.hemi.groundColor.copy(style.bottom).lerp(this.tmpGround, 0.55);
-    this.hemi.intensity = 0.24 + style.ambient * 1.12;
+    this.hemi.color.copy(style.top).lerp(this.tmpWhite, 0.52);
+    this.hemi.groundColor.copy(style.bottom).lerp(this.tmpGround, 0.48);
+    this.hemi.intensity = 0.42 + style.ambient * 1.18;
     this.sunLight.color.copy(style.light);
-    this.sunLight.intensity = style.lightIntensity * 0.9;
-    this.fillLight.intensity = 0.14 + style.ambient * 0.35;
+    this.sunLight.intensity = style.lightIntensity * 0.88;
+    this.fillLight.intensity = 0.24 + style.ambient * 0.42;
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(style.bottom).lerp(this.tmpFog, 0.35);
       this.scene.fog.near = 38 - (sky?.mist ?? 0) * 20;
@@ -1158,8 +1158,8 @@ export class WorldScene {
       this.dreamWorld.enter(dream, this.creature?.record ?? null);
       this.dreamBubble.visible = false;
       this.creatureOverhead.setVisible(false);
-      this.controls.target.set(0, 61.1, 0);
-      this.camera.position.set(0, 64.4, 9.6);
+      this.controls.target.set(0, 61.4, 0);
+      this.camera.position.set(0, 64.5, 13.8);
       this.controls.update();
     } else if (this.dreamWorld.isOpen()) {
       this.dreamWorld.exit();
