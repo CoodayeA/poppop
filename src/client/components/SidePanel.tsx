@@ -205,6 +205,44 @@ function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
         </section>
       )}
 
+      {snapshot.memoryStats && (
+        <section className="panel-section">
+          <h2 className="eyebrow">Living memory</h2>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+            <div className="mood-arc-card" style={{ marginBottom: 0 }}>
+              <div className="mood-arc-head">
+                <span>Echoes (short)</span>
+                <strong>{snapshot.memoryStats.shortCount}/{snapshot.memoryStats.shortCap}</strong>
+              </div>
+              <div className="needs-track">
+                <div
+                  className="needs-fill"
+                  style={{
+                    width: `${Math.min(100, Math.round((snapshot.memoryStats.shortCount / Math.max(1, snapshot.memoryStats.shortCap)) * 100))}%`,
+                    background: '#8f6bd9',
+                  }}
+                />
+              </div>
+            </div>
+            <div className="mood-arc-card" style={{ marginBottom: 0 }}>
+              <div className="mood-arc-head">
+                <span>Roots (long)</span>
+                <strong>{snapshot.memoryStats.longCount}/{snapshot.memoryStats.longCap}</strong>
+              </div>
+              <div className="needs-track">
+                <div
+                  className="needs-fill"
+                  style={{
+                    width: `${Math.min(100, Math.round((snapshot.memoryStats.longCount / Math.max(1, snapshot.memoryStats.longCap)) * 100))}%`,
+                    background: '#4f7c54',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
       {stream.length > 0 && (
         <section className="panel-section">
           <h2 className="eyebrow">A running stream</h2>

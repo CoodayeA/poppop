@@ -794,6 +794,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE offerings ADD COLUMN verdict TEXT;
   ALTER TABLE offerings ADD COLUMN verdict_note TEXT;
   `,
+  `
+  ALTER TABLE memories ADD COLUMN tier TEXT NOT NULL DEFAULT 'short';
+  ALTER TABLE memories ADD COLUMN category TEXT NOT NULL DEFAULT 'moment';
+  ALTER TABLE memories ADD COLUMN recall_days_json TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE memories ADD COLUMN reinforcements INTEGER NOT NULL DEFAULT 0;
+  UPDATE memories SET tier = 'long' WHERE importance >= 0.72;
+  `,
 ];
 
 export function migrate(db: Db): void {

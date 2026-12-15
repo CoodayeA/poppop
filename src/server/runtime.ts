@@ -638,7 +638,9 @@ export class Runtime {
     const latest = repo.getLatestPlan(this.db);
     if (!latest) return;
     const creature = repo.getCreature(this.db);
-    ensureDreamForSleep(this.db, {
+    const prevDreamId =
+      (this.db.prepare('SELECT id FROM dreams ORDER BY id DESC LIMIT 1').get() as { id: number } | undefined)?.id ?? null;
+    const dream = ensureDreamForSleep(this.db, {
       seed,
       planId: latest.id,
       actStartMs: Date.parse(act.startedAt),
@@ -648,6 +650,10 @@ export class Runtime {
       creaturePalette: creature?.palette,
       nowMs,
     });
+    // Consolidate up to 2 standout short-term Echoes into long-term Roots once per new sleep dream
+    if (dream && prevDreamId !== dream.id) {
+      repo.consolidateSleepMemories(this.db, new Date(nowMs).toISOString(), 2);
+    }
   }
 
   private ensureWeather(now: Date, broadcast: boolean, settleThrough = this.paused ? null : now): void {
@@ -757,6 +763,7 @@ export class Runtime {
       },
       pondLanterns: listActivePondLanterns(this.db, now.getTime()),
       feelings: listActiveFeelings(this.db, now.getTime()),
+      memoryStats: repo.getMemoryStats(this.db),
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -1347,7 +1354,7 @@ export class Runtime {
       }
 
       if (response.memories && response.memories.length > 0) {
-        repo.addMemories(this.db, response.memories, ts);
+        repo.admitCompetitiveMemories(this.db, response.memories, ts);
       }
 
       const currentPlace = (this.sim.getPlace() ?? creature.favoritePlace) as PlaceId;

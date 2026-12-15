@@ -851,6 +851,13 @@ export interface ResolvedAct {
   label?: string;
 }
 
+export interface MemoryStatsSummary {
+  shortCount: number;
+  shortCap: number;
+  longCount: number;
+  longCap: number;
+}
+
 export interface WorldSnapshot {
   siteName: string;
   ownerName: string;
@@ -931,6 +938,7 @@ export interface WorldSnapshot {
   abilities?: CreatureAbility[];
   wardrobe?: WardrobeItem[];
   companions?: CompanionCreature[];
+  memoryStats?: MemoryStatsSummary;
 }
 
 export type ServerMessage =

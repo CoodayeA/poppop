@@ -12,6 +12,15 @@ import type {
   WorldStatus,
 } from '../../shared/types';
 import { idOf } from './utils';
+import {
+  computeMemoryCapacity,
+  evaluateMemoryAdmission,
+  selectSleepPromotions,
+  type CompetitiveMemoryRecord,
+  type MemoryCapacity,
+  type MemoryCategory,
+  type MemoryTier,
+} from '../../shared/competitive-memory';
 
 // ---------------------------------------------------------------------------
 // memories
@@ -27,6 +36,10 @@ export interface MemoryRow {
   cue?: string | null;
   entityRef?: string | null;
   eventRef?: string | null;
+  tier?: MemoryTier;
+  category?: MemoryCategory;
+  recallDays?: string[];
+  reinforcements?: number;
 }
 
 type MemoryDbRow = {
@@ -40,7 +53,23 @@ type MemoryDbRow = {
   cue?: string | null;
   entity_ref?: string | null;
   event_ref?: string | null;
+  tier?: string;
+  category?: string;
+  recall_days_json?: string;
+  reinforcements?: number;
 };
+
+function parseRecallDays(raw: string | undefined, fallbackTs: string): string[] {
+  if (raw) {
+    try {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr) && arr.length > 0) return arr.map(String);
+    } catch {
+      // fall through
+    }
+  }
+  return [fallbackTs.slice(0, 10)];
+}
 
 function mapMemory(r: MemoryDbRow): MemoryRow {
   return {
@@ -54,13 +83,33 @@ function mapMemory(r: MemoryDbRow): MemoryRow {
     cue: r.cue ?? null,
     entityRef: r.entity_ref ?? null,
     eventRef: r.event_ref ?? null,
+    tier: r.tier === 'long' ? 'long' : 'short',
+    category: (r.category as MemoryCategory | undefined) ?? 'moment',
+    recallDays: parseRecallDays(r.recall_days_json, r.ts),
+    reinforcements: Number(r.reinforcements ?? 0),
   };
 }
 
+function toCompetitive(m: MemoryRow): CompetitiveMemoryRecord {
+  return {
+    id: m.id,
+    ts: m.ts,
+    text: m.text,
+    importance: m.importance,
+    tier: m.tier ?? 'short',
+    category: m.category ?? 'moment',
+    lastRecalledAt: m.lastRecalledAt,
+    recallDays: m.recallDays ?? [m.ts.slice(0, 10)],
+    reinforcements: m.reinforcements ?? 0,
+    eventRef: m.eventRef ?? null,
+  };
+}
+
+const MEM_COLS =
+  'id, ts, text, importance, kind, last_recalled_at, source, cue, entity_ref, event_ref, tier, category, recall_days_json, reinforcements';
+
 export function listMemories(db: Db): MemoryRow[] {
-  const rows = db
-    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at, source, cue, entity_ref, event_ref FROM memories')
-    .all() as unknown as MemoryDbRow[];
+  const rows = db.prepare(`SELECT ${MEM_COLS} FROM memories`).all() as unknown as MemoryDbRow[];
   return rows.map(mapMemory);
 }
 
@@ -70,10 +119,10 @@ export function listMemories(db: Db): MemoryRow[] {
  */
 export function listBoundedMemories(db: Db, recentLimit = 200, importantLimit = 200): MemoryRow[] {
   const recent = db
-    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at, source, cue, entity_ref, event_ref FROM memories ORDER BY id DESC LIMIT ?')
+    .prepare(`SELECT ${MEM_COLS} FROM memories ORDER BY id DESC LIMIT ?`)
     .all(Math.max(1, recentLimit)) as unknown as MemoryDbRow[];
   const important = db
-    .prepare('SELECT id, ts, text, importance, kind, last_recalled_at, source, cue, entity_ref, event_ref FROM memories ORDER BY importance DESC, id DESC LIMIT ?')
+    .prepare(`SELECT ${MEM_COLS} FROM memories ORDER BY importance DESC, id DESC LIMIT ?`)
     .all(Math.max(1, importantLimit)) as unknown as MemoryDbRow[];
   const byId = new Map<number, MemoryRow>();
   for (const r of recent) byId.set(r.id, mapMemory(r));
@@ -83,17 +132,118 @@ export function listBoundedMemories(db: Db, recentLimit = 200, importantLimit = 
   return [...byId.values()];
 }
 
+export function getMemoryCapacityForDb(db: Db, energyPct?: number): MemoryCapacity {
+  const people = Number((db.prepare('SELECT COUNT(DISTINCT actor_key) AS n FROM visitor_ties').get() as { n: number } | undefined)?.n ?? 0)
+    + Number((db.prepare('SELECT COUNT(*) AS n FROM companions').get() as { n: number } | undefined)?.n ?? 0)
+    + Number((db.prepare('SELECT COUNT(*) AS n FROM neighbors').get() as { n: number } | undefined)?.n ?? 0);
+  const creationsCount = Number((db.prepare("SELECT COUNT(*) AS n FROM creations WHERE status = 'active'").get() as { n: number } | undefined)?.n ?? 0);
+  const featuresCount = Number((db.prepare('SELECT COUNT(*) AS n FROM world_features').get() as { n: number } | undefined)?.n ?? 0);
+  return computeMemoryCapacity({
+    knownPeople: people,
+    knownPlaces: 6 + featuresCount,
+    creationsCount,
+    energyPct,
+  });
+}
+
+export function getMemoryStats(db: Db, energyPct?: number): { shortCount: number; shortCap: number; longCount: number; longCap: number } {
+  const cap = getMemoryCapacityForDb(db, energyPct);
+  const shortCount = Number((db.prepare("SELECT COUNT(*) AS n FROM memories WHERE tier = 'short'").get() as { n: number }).n ?? 0);
+  const longCount = Number((db.prepare("SELECT COUNT(*) AS n FROM memories WHERE tier = 'long'").get() as { n: number }).n ?? 0);
+  return { shortCount, shortCap: cap.shortCap, longCount, longCap: cap.longCap };
+}
+
+function admitCompetitiveMemory(
+  db: Db,
+  draft: MemoryMetaDraft,
+  ts: string,
+  kind: string,
+  tierOverride?: MemoryTier,
+): number | null {
+  const text = draft.text.trim();
+  if (!text) return null;
+  const nowMs = Date.parse(ts) || Date.now();
+  const cap = getMemoryCapacityForDb(db);
+  const all = listMemories(db).map(toCompetitive);
+  const preview = evaluateMemoryAdmission({
+    text,
+    rawImportance: draft.importance,
+    source: draft.source ?? (kind === 'dream' ? 'dream' : 'experience'),
+    eventRef: draft.eventRef ?? null,
+    tierOverride,
+    existingInTier: [],
+    capacity: cap.shortCap,
+    nowMs,
+  });
+  const targetTier = preview.targetTier;
+  const inTier = all.filter((m) => m.tier === targetTier);
+  const tierCap = targetTier === 'long' ? cap.longCap : cap.shortCap;
+
+  const decision = evaluateMemoryAdmission({
+    text,
+    rawImportance: draft.importance,
+    source: draft.source ?? (kind === 'dream' ? 'dream' : 'experience'),
+    eventRef: draft.eventRef ?? null,
+    tierOverride: targetTier,
+    existingInTier: inTier,
+    capacity: tierCap,
+    nowMs,
+  });
+
+  if (decision.action === 'reject_ephemeral' || decision.action === 'reject_weak') {
+    return null;
+  }
+
+  const today = ts.slice(0, 10);
+  if (decision.action === 'reinforce' && decision.reinforceId) {
+    const existing = inTier.find((m) => m.id === decision.reinforceId);
+    const days = existing ? [...new Set([...existing.recallDays, today])].slice(-30) : [today];
+    db.prepare(
+      'UPDATE memories SET importance = MIN(1.0, importance + 0.05), reinforcements = reinforcements + 1, last_recalled_at = ?, recall_days_json = ? WHERE id = ?',
+    ).run(ts, JSON.stringify(days), decision.reinforceId);
+    return decision.reinforceId;
+  }
+
+  if (decision.action === 'evict_and_admit' && decision.evictId) {
+    db.prepare('DELETE FROM memories WHERE id = ?').run(decision.evictId);
+  }
+
+  const res = db
+    .prepare(
+      'INSERT INTO memories (ts, text, importance, kind, source, cue, entity_ref, event_ref, tier, category, recall_days_json, reinforcements) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
+    )
+    .run(
+      ts,
+      text.slice(0, 400),
+      decision.computedImportance,
+      kind,
+      draft.source ?? (kind === 'dream' ? 'dream' : 'experience'),
+      draft.cue ? draft.cue.toLowerCase().trim().slice(0, 48) : null,
+      draft.entityRef ? draft.entityRef.slice(0, 64) : null,
+      draft.eventRef ? draft.eventRef.slice(0, 80) : null,
+      decision.targetTier,
+      decision.category,
+      JSON.stringify([today]),
+    );
+  return idOf(res);
+}
+
 export function addMemories(
   db: Db,
   drafts: MemoryDraft[],
   ts = new Date().toISOString(),
   kind = 'experience',
 ): void {
-  const insert = db.prepare('INSERT INTO memories (ts, text, importance, kind, source) VALUES (?, ?, ?, ?, ?)');
+  const today = ts.slice(0, 10);
+  const insert = db.prepare(
+    'INSERT INTO memories (ts, text, importance, kind, source, tier, category, recall_days_json, reinforcements) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)',
+  );
   for (const draft of drafts) {
     const text = draft.text.trim();
     if (!text) continue;
-    insert.run(ts, text.slice(0, 400), Math.min(1, Math.max(0, draft.importance)), kind, kind === 'dream' ? 'dream' : 'experience');
+    const imp = Math.min(1, Math.max(0, draft.importance));
+    const tier: MemoryTier = imp >= 0.92 ? 'long' : 'short';
+    insert.run(ts, text.slice(0, 400), imp, kind, kind === 'dream' ? 'dream' : 'experience', tier, 'moment', JSON.stringify([today]));
   }
 }
 
@@ -110,26 +260,91 @@ export function addMemoriesWithMeta(
   ts = new Date().toISOString(),
   kind = 'experience',
 ): number[] {
+  const today = ts.slice(0, 10);
   const insert = db.prepare(
-    'INSERT INTO memories (ts, text, importance, kind, source, cue, entity_ref, event_ref) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO memories (ts, text, importance, kind, source, cue, entity_ref, event_ref, tier, category, recall_days_json, reinforcements) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)',
   );
   const ids: number[] = [];
   for (const draft of drafts) {
     const text = draft.text.trim();
     if (!text) continue;
+    const imp = Math.min(1, Math.max(0, draft.importance));
+    const tier: MemoryTier = draft.source === 'milestone' || imp >= 0.92 ? 'long' : 'short';
     const res = insert.run(
       ts,
       text.slice(0, 400),
-      Math.min(1, Math.max(0, draft.importance)),
+      imp,
       kind,
       draft.source ?? (kind === 'dream' ? 'dream' : 'experience'),
       draft.cue ? draft.cue.toLowerCase().trim().slice(0, 48) : null,
       draft.entityRef ? draft.entityRef.slice(0, 64) : null,
       draft.eventRef ? draft.eventRef.slice(0, 80) : null,
+      tier,
+      draft.source === 'milestone' ? 'milestone' : 'moment',
+      JSON.stringify([today]),
     );
     ids.push(idOf(res));
   }
   return ids;
+}
+
+/**
+ * Competitive memory admission used during live PopPop wakes and experiences:
+ * enforces dynamic tier capacity, deduplication-by-reinforcement, word/bigram
+ * diversity caps, ephemeral fact filtering, and milestone fast-tracking.
+ */
+export function admitCompetitiveMemories(
+  db: Db,
+  drafts: MemoryMetaDraft[],
+  ts = new Date().toISOString(),
+  kind = 'experience',
+): number[] {
+  const ids: number[] = [];
+  for (const draft of drafts) {
+    const id = admitCompetitiveMemory(db, draft, ts, kind);
+    if (id !== null) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * Sleep consolidation: reviews short-term Echoes and promotes up to 2 standout
+ * memories into long-term Roots (if they win a competitive slot there).
+ */
+export function consolidateSleepMemories(db: Db, ts = new Date().toISOString(), maxPromote = 2): number {
+  const nowMs = Date.parse(ts) || Date.now();
+  const all = listMemories(db).map(toCompetitive);
+  const shortMems = all.filter((m) => m.tier === 'short');
+  const candidates = selectSleepPromotions(shortMems, nowMs, maxPromote);
+  let promoted = 0;
+  for (const cand of candidates) {
+    const cap = getMemoryCapacityForDb(db);
+    const longMems = listMemories(db)
+      .map(toCompetitive)
+      .filter((m) => m.tier === 'long');
+    const decision = evaluateMemoryAdmission({
+      text: cand.text,
+      rawImportance: cand.importance,
+      source: cand.category,
+      eventRef: cand.eventRef ?? null,
+      tierOverride: 'long',
+      existingInTier: longMems,
+      capacity: cap.longCap,
+      nowMs,
+    });
+    if (decision.action === 'admit' || decision.action === 'evict_and_admit') {
+      if (decision.action === 'evict_and_admit' && decision.evictId) {
+        db.prepare('DELETE FROM memories WHERE id = ?').run(decision.evictId);
+      }
+      db.prepare("UPDATE memories SET tier = 'long', last_recalled_at = ? WHERE id = ?").run(ts, cand.id);
+      promoted += 1;
+    } else if (decision.action === 'reinforce' && decision.reinforceId) {
+      db.prepare('UPDATE memories SET reinforcements = reinforcements + 1, last_recalled_at = ? WHERE id = ?').run(ts, decision.reinforceId);
+      db.prepare('DELETE FROM memories WHERE id = ?').run(cand.id);
+      promoted += 1;
+    }
+  }
+  return promoted;
 }
 
 export function recordMemoryAssociation(
@@ -179,8 +394,15 @@ export function findCueMemories(db: Db, cues: string[], excludeIds: number[] = [
 }
 
 export function markMemoriesRecalled(db: Db, ids: number[], ts = new Date().toISOString()): void {
-  const update = db.prepare('UPDATE memories SET last_recalled_at = ? WHERE id = ?');
-  for (const id of ids) update.run(ts, id);
+  const today = ts.slice(0, 10);
+  const select = db.prepare('SELECT ts, recall_days_json FROM memories WHERE id = ?');
+  const update = db.prepare('UPDATE memories SET last_recalled_at = ?, recall_days_json = ? WHERE id = ?');
+  for (const id of ids) {
+    const row = select.get(id) as { ts: string; recall_days_json?: string } | undefined;
+    if (!row) continue;
+    const days = [...new Set([...parseRecallDays(row.recall_days_json, row.ts), today])].slice(-30);
+    update.run(ts, JSON.stringify(days), id);
+  }
 }
 
 // ---------------------------------------------------------------------------
