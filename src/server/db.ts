@@ -787,6 +787,13 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_resident_feelings_updated ON resident_feelings(updated_at);
   `,
+  `
+  ALTER TABLE offerings ADD COLUMN drop_x REAL;
+  ALTER TABLE offerings ADD COLUMN drop_z REAL;
+  ALTER TABLE offerings ADD COLUMN image_data TEXT;
+  ALTER TABLE offerings ADD COLUMN verdict TEXT;
+  ALTER TABLE offerings ADD COLUMN verdict_note TEXT;
+  `,
 ];
 
 export function migrate(db: Db): void {

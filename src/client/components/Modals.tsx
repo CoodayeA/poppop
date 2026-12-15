@@ -291,10 +291,12 @@ export function NoteComposerModal({
 
 export function OfferingComposerModal({
   slug,
+  dropCoords,
   onClose,
   onCreated,
 }: {
   slug?: string;
+  dropCoords?: { x: number; z: number } | null;
   onClose: () => void;
   onCreated: (offering: Offering) => void;
 }) {
@@ -302,8 +304,35 @@ export function OfferingComposerModal({
   const [item, setItem] = useState<OfferingId | null>(null);
   const [name, setName] = useState('');
   const [body, setBody] = useState('');
+  const [dropHere, setDropHere] = useState(Boolean(dropCoords));
+  const [imageData, setImageData] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handlePhotoFile = (file: File | null) => {
+    if (!file) {
+      setImageData(null);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        const maxSide = 360;
+        const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          setImageData(canvas.toDataURL('image/jpeg', 0.78));
+        }
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -312,7 +341,13 @@ export function OfferingComposerModal({
     setError(null);
     try {
       const offering = await postOffering(
-        { name: name.trim() || undefined, item, body: body.trim() || undefined },
+        {
+          name: name.trim() || undefined,
+          item,
+          body: body.trim() || undefined,
+          ...(dropHere && dropCoords ? { dropX: Number(dropCoords.x.toFixed(2)), dropZ: Number(dropCoords.z.toFixed(2)) } : {}),
+          ...(imageData ? { imageData } : {}),
+        },
         slug,
       );
       onCreated(offering);
@@ -380,6 +415,28 @@ export function OfferingComposerModal({
           />
           <span className="char-count">{body.length}/140</span>
         </label>
+        <div className="field" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <span className="field-label">Attach a photo <span className="optional">optional</span></span>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => handlePhotoFile(e.target.files?.[0] ?? null)}
+          />
+          {imageData && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <img src={imageData} alt="Offering preview" style={{ width: '64px', height: '64px', objectFit: 'cover', borderRadius: '10px', border: '1px solid rgba(58,49,36,0.2)' }} />
+              <button type="button" className="btn btn-ghost" onClick={() => setImageData(null)}>
+                Remove photo
+              </button>
+            </div>
+          )}
+        </div>
+        {dropCoords && (
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+            <input type="checkbox" checked={dropHere} onChange={(e) => setDropHere(e.target.checked)} />
+            Drop physically on the grass right where I’m standing
+          </label>
+        )}
         <FormError message={error} />
         <div className="form-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>
@@ -387,7 +444,7 @@ export function OfferingComposerModal({
           </button>
           <button type="submit" className="btn btn-primary" disabled={submitting || !item}>
             <GiftIcon width={17} height={17} />
-            {submitting ? 'Setting it down…' : 'Set it on the stone'}
+            {submitting ? 'Setting it down…' : dropHere && dropCoords ? 'Drop right here' : 'Set it on the stone'}
           </button>
         </div>
       </form>
@@ -436,6 +493,22 @@ export function VisitorDetailModal({
       </h2>
       <div className="visitor-detail">
         {offering && def && <p className="offering-detail-desc">{def.description}</p>}
+        {offering?.verdict && (
+          <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+            <span className="verdict-pill">
+              {snapshot.creature?.name ?? 'PopPop'}{' '}
+              {offering.verdict === 'kept' ? 'kept it' : offering.verdict === 'remixed' ? 'remixed it' : 'pondered it'}
+            </span>
+            {offering.verdictNote && <span style={{ fontSize: '0.78rem', opacity: 0.78 }}>{offering.verdictNote}</span>}
+          </div>
+        )}
+        {offering?.imageData && (
+          <img
+            src={offering.imageData}
+            alt="Visitor offering photo"
+            style={{ width: '100%', maxHeight: '240px', objectFit: 'cover', borderRadius: '14px', marginBottom: '12px', border: '1px solid rgba(58,49,36,0.18)' }}
+          />
+        )}
         {item.body ? (
           <blockquote className="visitor-quote">{item.body}</blockquote>
         ) : (

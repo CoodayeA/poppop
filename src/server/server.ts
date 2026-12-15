@@ -35,6 +35,14 @@ const offeringSchema = z.object({
   name: z.string().trim().max(24).optional().nullable(),
   item: z.enum(OFFERING_IDS),
   body: z.string().trim().max(140).optional().nullable(),
+  dropX: z.number().min(-18).max(18).optional().nullable(),
+  dropZ: z.number().min(-18).max(18).optional().nullable(),
+  imageData: z
+    .string()
+    .max(240_000)
+    .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Must be a PNG, JPEG, or WebP image')
+    .optional()
+    .nullable(),
 });
 
 const nudgeSchema = z.object({
@@ -671,6 +679,9 @@ export async function buildApp(target: Runtime | ClearingManager) {
             name: parsed.data.name ?? user?.displayName ?? undefined,
             item: parsed.data.item,
             body: parsed.data.body ?? undefined,
+            dropX: parsed.data.dropX ?? undefined,
+            dropZ: parsed.data.dropZ ?? undefined,
+            imageData: parsed.data.imageData ?? undefined,
           },
           request.ip,
           new Date(),

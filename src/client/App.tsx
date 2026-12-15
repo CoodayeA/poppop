@@ -8,6 +8,7 @@ import { SidePanel, type PanelTab } from './components/SidePanel';
 import { NeedsBar } from './components/NeedsBar';
 import { RightNowCard } from './components/RightNowCard';
 import { Minimap } from './components/Minimap';
+import { SandboxModal } from './components/SandboxModal';
 import type { CameraMode, GazeMode, MinimapState } from './scene/WorldScene';
 import {
   ArtifactModal,
@@ -116,6 +117,8 @@ function ClearingScreen({
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [whistleSeq, setWhistleSeq] = useState(0);
   const [minimapState, setMinimapState] = useState<MinimapState | null>(null);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [sandboxOpen, setSandboxOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [spawnPrompt, setSpawnPrompt] = useState('');
@@ -827,6 +830,24 @@ function ClearingScreen({
                 </div>
               )}
               {!connected && snapshot.status !== 'genesis' && <p className="offline-line">reconnecting to the clearing…</p>}
+              {!insideHome && !gazeMode && (
+                <RightNowCard
+                  snapshot={snapshot}
+                  onOpenDiary={() => {
+                    setActiveTab('journal');
+                    setPanelOpen(true);
+                  }}
+                  onEnterDream={
+                    snapshot.status === 'sleeping' && snapshot.dreams?.active
+                      ? () => {
+                          clearingAudio.playChime(4, true);
+                          setPanelOpen(false);
+                          setActiveDream(snapshot.dreams!.active!);
+                        }
+                      : undefined
+                  }
+                />
+              )}
             </>
           ) : (
             <p className="activity-line">
@@ -854,25 +875,6 @@ function ClearingScreen({
         <NeedsBar snapshot={snapshot} />
       )}
 
-      {snapshot && hasCreature && !activeDream && !insideHome && !gazeMode && (
-        <RightNowCard
-          snapshot={snapshot}
-          onOpenDiary={() => {
-            setActiveTab('journal');
-            setPanelOpen(true);
-          }}
-          onEnterDream={
-            snapshot.status === 'sleeping' && snapshot.dreams?.active
-              ? () => {
-                  clearingAudio.playChime(4, true);
-                  setPanelOpen(false);
-                  setActiveDream(snapshot.dreams!.active!);
-                }
-              : undefined
-          }
-        />
-      )}
-
       {snapshot && hasCreature && !insideHome && !activeDream && !gazeMode && (
         <Minimap
           state={minimapState}
@@ -895,50 +897,68 @@ function ClearingScreen({
             onClick={() => setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'))}
             title="Switch between First-Person Walk Mode and God View (Tab)"
           >
-            {cameraMode === 'walk' ? 'Walk mode' : 'Walk inside'}
+            {cameraMode === 'walk' ? 'Exit walk' : 'Walk inside'}
           </button>
-          <button type="button" className="tool-button" aria-pressed={gentleMotion} onClick={() => setGentleMotion(value => !value)}>{gentleMotion ? 'Gentle' : 'Motion'}</button>
-          <button type="button" className="tool-button" aria-pressed={flashes} onClick={() => setFlashes(value => !value)}>{flashes ? 'Flashes' : 'No flashes'}</button>
-          {cameraMode === 'orbit' && (
-            <>
-              <button
-                type="button"
-                className={`tool-button${follow ? ' active' : ''}`}
-                aria-pressed={follow}
-                onClick={() => {
-                  setCameraMode('orbit');
-                  setFollow((value) => !value);
-                }}
-                title={follow ? `Stop following ${creature?.name}` : `Keep the camera near ${creature?.name}`}
-              >
-                <FollowIcon width={14} height={14} />
-                {follow ? 'Following' : 'Follow'}
-              </button>
-              {viewPresets.length > 1 && (
-                <div className="view-preset-group" role="group" aria-label="Camera views">
-                  {viewPresets.map((preset) => (
+          <div className="view-popover-anchor">
+            <button
+              type="button"
+              className={`tool-button${viewMenuOpen ? ' active' : ''}`}
+              onClick={() => setViewMenuOpen((v) => !v)}
+              aria-expanded={viewMenuOpen}
+            >
+              View ▾
+            </button>
+            {viewMenuOpen && (
+              <div className="view-popover" role="menu">
+                <button type="button" className="view-popover-item" onClick={() => setGentleMotion((v) => !v)}>
+                  <span>Gentle motion</span>
+                  <span>{gentleMotion ? 'On' : 'Off'}</span>
+                </button>
+                <button type="button" className="view-popover-item" onClick={() => setFlashes((v) => !v)}>
+                  <span>Lightning flashes</span>
+                  <span>{flashes ? 'On' : 'Off'}</span>
+                </button>
+                {cameraMode === 'orbit' && (
+                  <>
                     <button
-                      key={preset}
                       type="button"
-                      className={`tool-button compact${viewPreset?.id === preset ? ' active' : ''}`}
+                      className="view-popover-item"
                       onClick={() => {
-                        setFollow(false);
-                        setViewPreset((prev) => ({ id: preset, seq: (prev?.seq ?? 0) + 1 }));
+                        setFollow((v) => !v);
+                        setViewMenuOpen(false);
                       }}
                     >
-                      {preset === 'clearing'
-                        ? 'Clearing'
-                        : preset === 'underground'
-                          ? 'Underground'
-                          : preset === 'cosmos'
-                            ? 'Cosmos'
-                            : 'Horizon'}
+                      <span>Follow {creature?.name}</span>
+                      <span>{follow ? 'On' : 'Off'}</span>
                     </button>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+                    {viewPresets.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        className="view-popover-item"
+                        onClick={() => {
+                          setFollow(false);
+                          setViewPreset((prev) => ({ id: preset, seq: (prev?.seq ?? 0) + 1 }));
+                          setViewMenuOpen(false);
+                        }}
+                      >
+                        <span>
+                          Camera:{' '}
+                          {preset === 'clearing'
+                            ? 'Clearing'
+                            : preset === 'underground'
+                              ? 'Underground'
+                              : preset === 'cosmos'
+                                ? 'Cosmos'
+                                : 'Horizon'}
+                        </span>
+                      </button>
+                    ))}
+                  </>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1090,6 +1110,17 @@ function ClearingScreen({
             <button
               type="button"
               className="btn btn-paper"
+              onClick={() => setSandboxOpen(true)}
+              disabled={!snapshot}
+              title="Open PopPop's Creation Sandbox & iterated works"
+            >
+              <BookIcon width={16} height={16} />
+              <span className="label-full">Sandbox</span>
+              <span className="label-short">Works</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-paper"
               onClick={handleFloatLantern}
               disabled={!snapshot}
               title="Float a glowing paper lantern onto the pond"
@@ -1181,7 +1212,24 @@ function ClearingScreen({
         <NoteComposerModal slug={slug} onClose={() => setNoteOpen(false)} onCreated={createdNote} />
       )}
       {offeringOpen && (
-        <OfferingComposerModal slug={slug} onClose={() => setOfferingOpen(false)} onCreated={createdOffering} />
+        <OfferingComposerModal
+          slug={slug}
+          dropCoords={cameraMode === 'walk' && minimapState ? { x: minimapState.playerX, z: minimapState.playerZ } : null}
+          onClose={() => setOfferingOpen(false)}
+          onCreated={createdOffering}
+        />
+      )}
+      {sandboxOpen && snapshot && (
+        <SandboxModal
+          snapshot={snapshot}
+          onClose={() => setSandboxOpen(false)}
+          onOpenCreation={openCreation}
+          onFocusPoint={(x, y, z) => {
+            setCameraMode('orbit');
+            setFollow(false);
+            setFocusTarget((prev) => ({ x, y, z, seq: (prev?.seq ?? 0) + 1 }));
+          }}
+        />
       )}
       {snapshot && visitorDetail && (
         <VisitorDetailModal

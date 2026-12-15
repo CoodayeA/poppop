@@ -410,12 +410,19 @@ export interface Note {
   sketch?: SketchSpec | null;
 }
 
+export type OfferingVerdict = 'kept' | 'remixed' | 'pondered';
+
 export interface Offering {
   id: number;
   createdAt: string;
   visitorName: string | null;
   item: OfferingId;
   body: string | null;
+  dropX?: number | null;
+  dropZ?: number | null;
+  imageData?: string | null;
+  verdict?: OfferingVerdict | null;
+  verdictNote?: string | null;
 }
 
 export interface ResponseRecord {
@@ -952,6 +959,9 @@ export interface OfferingInput {
   name?: string;
   item: OfferingId;
   body?: string;
+  dropX?: number;
+  dropZ?: number;
+  imageData?: string;
 }
 
 export type BrainUsage = { inputTokens: number; outputTokens: number };

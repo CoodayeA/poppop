@@ -2013,6 +2013,9 @@ export class Runtime {
         body,
         ipHash,
         ts,
+        dropX: input.dropX ?? null,
+        dropZ: input.dropZ ?? null,
+        imageData: input.imageData ?? null,
       });
       repo.touchVisitorTie(this.db, {
         actorKey,

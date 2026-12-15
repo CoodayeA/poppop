@@ -35,6 +35,11 @@ type OfferingRow = {
   item: string;
   body: string | null;
   seen_at: string | null;
+  drop_x?: number | null;
+  drop_z?: number | null;
+  image_data?: string | null;
+  verdict?: string | null;
+  verdict_note?: string | null;
 };
 
 function parseSketch(raw: string | null | undefined): SketchSpec | null {
@@ -64,6 +69,11 @@ function mapOffering(row: OfferingRow): Offering {
     visitorName: row.visitor_name,
     item: row.item as OfferingId,
     body: row.body,
+    ...(typeof row.drop_x === 'number' ? { dropX: row.drop_x } : {}),
+    ...(typeof row.drop_z === 'number' ? { dropZ: row.drop_z } : {}),
+    ...(row.image_data ? { imageData: row.image_data } : {}),
+    ...(row.verdict ? { verdict: row.verdict as Offering['verdict'] } : {}),
+    ...(row.verdict_note ? { verdictNote: row.verdict_note } : {}),
   };
 }
 
@@ -121,18 +131,27 @@ export function addOffering(
     body: string | null;
     ipHash: string;
     ts?: string;
+    dropX?: number | null;
+    dropZ?: number | null;
+    imageData?: string | null;
   },
 ): Offering {
   const ts = input.ts ?? new Date().toISOString();
+  const dropX = typeof input.dropX === 'number' && Number.isFinite(input.dropX) ? Math.max(-18, Math.min(18, input.dropX)) : null;
+  const dropZ = typeof input.dropZ === 'number' && Number.isFinite(input.dropZ) ? Math.max(-18, Math.min(18, input.dropZ)) : null;
+  const imageData = input.imageData ?? null;
   const result = db
-    .prepare('INSERT INTO offerings (ts, visitor_name, item, body, ip_hash) VALUES (?, ?, ?, ?, ?)')
-    .run(ts, input.visitorName, input.item, input.body, input.ipHash);
+    .prepare('INSERT INTO offerings (ts, visitor_name, item, body, ip_hash, drop_x, drop_z, image_data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(ts, input.visitorName, input.item, input.body, input.ipHash, dropX, dropZ, imageData);
   return {
     id: idOf(result),
     createdAt: ts,
     visitorName: input.visitorName,
     item: input.item,
     body: input.body,
+    ...(dropX !== null ? { dropX } : {}),
+    ...(dropZ !== null ? { dropZ } : {}),
+    ...(imageData ? { imageData } : {}),
   };
 }
 
@@ -143,7 +162,7 @@ export function getOffering(db: Db, id: number): Offering | null {
 
 export function listOfferings(db: Db, limit = 300): Offering[] {
   const rows = db
-    .prepare('SELECT id, ts, visitor_name, item, body, seen_at FROM offerings ORDER BY id ASC LIMIT ?')
+    .prepare('SELECT id, ts, visitor_name, item, body, seen_at, drop_x, drop_z, image_data, verdict, verdict_note FROM offerings ORDER BY id ASC LIMIT ?')
     .all(limit) as unknown as OfferingRow[];
   return rows.map(mapOffering);
 }
@@ -151,15 +170,25 @@ export function listOfferings(db: Db, limit = 300): Offering[] {
 export function unseenOfferings(db: Db, limit = 30): Offering[] {
   const rows = db
     .prepare(
-      'SELECT id, ts, visitor_name, item, body, seen_at FROM offerings WHERE seen_at IS NULL ORDER BY id ASC LIMIT ?',
+      'SELECT id, ts, visitor_name, item, body, seen_at, drop_x, drop_z, image_data, verdict, verdict_note FROM offerings WHERE seen_at IS NULL ORDER BY id ASC LIMIT ?',
     )
     .all(limit) as unknown as OfferingRow[];
   return rows.map(mapOffering);
 }
 
 export function markOfferingsSeen(db: Db, ids: number[], ts = new Date().toISOString()): void {
-  const update = db.prepare('UPDATE offerings SET seen_at = ? WHERE id = ? AND seen_at IS NULL');
-  for (const id of ids) update.run(ts, id);
+  const update = db.prepare(
+    'UPDATE offerings SET seen_at = ?, verdict = COALESCE(verdict, ?), verdict_note = COALESCE(verdict_note, ?) WHERE id = ? AND seen_at IS NULL',
+  );
+  const verdicts: Array<{ v: 'kept' | 'remixed' | 'pondered'; note: string }> = [
+    { v: 'kept', note: 'Tucked safely onto the Hollow shelf.' },
+    { v: 'remixed', note: 'Inspired a fresh detail in the clearing.' },
+    { v: 'pondered', note: 'Turned it over in the lantern light.' },
+  ];
+  for (const id of ids) {
+    const pick = verdicts[id % verdicts.length];
+    update.run(ts, pick.v, pick.note, id);
+  }
 }
 
 export function addResponse(

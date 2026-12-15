@@ -49,20 +49,21 @@ export function RightNowCard({ snapshot, onOpenDiary, onEnterDream }: RightNowCa
 
   if (collapsed) {
     return (
-      <button
-        type="button"
-        className="right-now-pill"
-        onClick={() => setCollapsed(false)}
-        title="Show what is happening right now"
-      >
-        <span className="rn-dot" aria-hidden="true" />
-        right now
-      </button>
+      <div className="rn-inline-collapsed">
+        <button
+          type="button"
+          className="rn-link"
+          onClick={() => setCollapsed(false)}
+          title="Show what is happening right now"
+        >
+          <span className="rn-dot" aria-hidden="true" /> right now ▾
+        </button>
+      </div>
     );
   }
 
   return (
-    <aside className="right-now-card" aria-label="Happening right now">
+    <div className="rn-inline" aria-label="Happening right now">
       <div className="rn-head">
         <span className="rn-kicker">
           <span className="rn-dot" aria-hidden="true" />
@@ -72,14 +73,14 @@ export function RightNowCard({ snapshot, onOpenDiary, onEnterDream }: RightNowCa
           type="button"
           className="rn-close"
           onClick={() => setCollapsed(true)}
-          aria-label="Minimize right now card"
+          aria-label="Minimize right now section"
           title="Minimize"
         >
-          ×
+          –
         </button>
       </div>
 
-      <h2 className="rn-headline">
+      <div className="rn-headline">
         {activeDream
           ? 'Dreaming beneath the clearing'
           : activeProject
@@ -87,7 +88,7 @@ export function RightNowCard({ snapshot, onOpenDiary, onEnterDream }: RightNowCa
             : snapshot.act?.type
               ? `${creature.name} is ${snapshot.act.type === 'idle' ? 'taking a quiet moment' : snapshot.act.type}`
               : 'Taking a quiet moment'}
-      </h2>
+      </div>
 
       <p className="rn-body">
         {activeDream ? (
@@ -95,7 +96,7 @@ export function RightNowCard({ snapshot, onOpenDiary, onEnterDream }: RightNowCa
             <em>{activeDream.title}.</em> {activeDream.brokenRule}
           </>
         ) : latestThought ? (
-          <em>“{latestThought.body.slice(0, 145)}{latestThought.body.length > 145 ? '…' : ''}”</em>
+          <em>“{latestThought.body.slice(0, 120)}{latestThought.body.length > 120 ? '…' : ''}”</em>
         ) : latestCreation ? (
           <>
             Tending to <strong>{latestCreation.title}</strong> (v{latestCreation.version}).
@@ -107,15 +108,14 @@ export function RightNowCard({ snapshot, onOpenDiary, onEnterDream }: RightNowCa
 
       {comp && (
         <div className="rn-section">
-          <strong>{comp.name}</strong> ({comp.role}):{' '}
-          {`wandering near the ${comp.species} trail, keeping an eye on the clearing.`}
+          <strong>{comp.name}</strong> ({comp.role}): wandering near the {comp.species} trail.
         </div>
       )}
 
       {visitorImpact && (
         <div className="rn-section rn-visitor">
           <div className="rn-meta">
-            <span>changed lately · {visitorImpact.who}</span>
+            <span>{visitorImpact.who}</span>
             <span>{visitorImpact.when}</span>
           </div>
           <div>{visitorImpact.text}</div>
@@ -124,14 +124,14 @@ export function RightNowCard({ snapshot, onOpenDiary, onEnterDream }: RightNowCa
 
       <div className="rn-actions">
         <button type="button" className="rn-link" onClick={onOpenDiary}>
-          read the diary →
+          Diary →
         </button>
         {activeDream && onEnterDream && (
           <button type="button" className="rn-link accent" onClick={onEnterDream}>
-            step into dream ✨
+            Enter dream →
           </button>
         )}
       </div>
-    </aside>
+    </div>
   );
 }

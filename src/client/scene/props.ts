@@ -359,10 +359,30 @@ export function buildOfferingsGroup(offerings: Offering[]): THREE.Group {
   group.position.set(feature.x, 1.005, feature.z);
   const latest = offerings.slice(-24);
   latest.forEach((offering, index) => {
-    const radius = 0.22 * Math.sqrt(index + 1);
-    const angle = index * 2.39996 + 0.4;
     const prop = buildOfferingProp(offering.item);
-    prop.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+    if (typeof offering.dropX === 'number' && typeof offering.dropZ === 'number') {
+      // Dropped spatially on the grass where the visitor stood!
+      prop.position.set(offering.dropX - feature.x, -1.0, offering.dropZ - feature.z);
+      const glow = new THREE.Mesh(
+        new THREE.RingGeometry(0.24, 0.34, 18),
+        new THREE.MeshBasicMaterial({ color: '#f5d27a', transparent: true, opacity: 0.65, side: THREE.DoubleSide }),
+      );
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.y = 0.03;
+      prop.add(glow);
+      if (offering.imageData) {
+        // Miniature framed polaroid easel beside the parcel
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.04), flatStandard('#f6efe0'));
+        frame.position.set(0.32, 0.25, 0);
+        frame.rotation.x = -0.18;
+        frame.castShadow = true;
+        prop.add(frame);
+      }
+    } else {
+      const radius = 0.22 * Math.sqrt(index + 1);
+      const angle = index * 2.39996 + 0.4;
+      prop.position.set(Math.cos(angle) * radius, 0, Math.sin(angle) * radius);
+    }
     prop.rotation.y = ((offering.id * 53) % 360) * (Math.PI / 180);
     prop.scale.setScalar(0.95);
     prop.userData = { kind: 'offering', id: offering.id };
