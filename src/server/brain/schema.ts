@@ -1,6 +1,7 @@
 import { COLLECTOR_SHAPES, PART_KINDS } from '../../shared/watershed';
 import { FURNISHING_KINDS, HOME_SPOTS } from '../../shared/home';
 import { MARKET_GOODS } from '../../shared/residents';
+import { PHYSICAL_LAWS } from '../../shared/world-laws';
 import { z } from 'zod';
 import {
   ABILITY_VISUALS,
@@ -453,6 +454,13 @@ export const wakeResponseSchema = z.object({
       z.object({ action: z.literal('name_star'), pair_ref: z.string().trim().min(1).max(64), name: z.string().trim().min(1).max(40) }),
       z.object({ action: z.literal('test_clue'), pair_ref: z.string().trim().min(1).max(64), clue_key: z.string().trim().min(1).max(80) }),
       z.object({ action: z.literal('go_quiet'), pair_ref: z.string().trim().min(1).max(64) }),
+    ])
+    .nullable()
+    .optional(),
+  world_law: z
+    .discriminatedUnion('action', [
+      z.object({ action: z.literal('enact'), law: z.enum(PHYSICAL_LAWS), reason: z.string().trim().max(180).optional() }),
+      z.object({ action: z.literal('reverse'), law: z.enum(PHYSICAL_LAWS), reason: z.string().trim().max(180).optional() }),
     ])
     .nullable()
     .optional(),

@@ -12,6 +12,7 @@ import { describePetInterest, describePetStage } from '../../shared/pet';
 import { GOOD_META, MARKET_GOODS } from '../../shared/residents';
 import type { DreamScene } from '../../shared/dreams';
 import { describeSkyStage } from '../../shared/other-skies';
+import { LAW_META } from '../../shared/world-laws';
 import { useWorldSky } from '../lib/world-sky';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
@@ -1261,6 +1262,91 @@ function VillageMemoryNotes({
   );
 }
 
+function GenerationsAndLawsNotes({ snapshot }: { snapshot: WorldSnapshot }) {
+  const [treeMode, setTreeMode] = useState<'kin' | 'care' | 'influence'>('kin');
+  const gen = snapshot.generations;
+  if (!gen) return null;
+  const { lineages, wishseeds, mortalityPolicy, echoes, laws } = gen;
+  const nameOf = (key: string) => lineages.find((l) => l.residentKey === key)?.displayName ?? key;
+
+  return (
+    <>
+      <div className="panel-section">
+        <h3>Family Tree &amp; Generations</h3>
+        <div style={{ display: 'flex', gap: '0.35rem', marginBottom: '0.5rem' }}>
+          {(['kin', 'care', 'influence'] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              className="btn-inline"
+              style={{ fontWeight: treeMode === mode ? 700 : 400 }}
+              onClick={() => setTreeMode(mode)}
+            >
+              {capitalize(mode)}
+            </button>
+          ))}
+        </div>
+        <p className="empty-note">
+          Continuity: {mortalityPolicy.finiteLives ? 'finite seasons' : 'ageless'} · {mortalityPolicy.continuityRule}
+        </p>
+        {lineages.length === 0 ? (
+          <p className="empty-note">Origins will appear here as residents grow and raise wishseeds.</p>
+        ) : (
+          lineages.slice(0, 8).map((lin) => {
+            const links =
+              treeMode === 'kin' ? lin.kinParents : treeMode === 'care' ? lin.careParents : lin.influences;
+            return (
+              <p key={lin.residentKey}>
+                <strong>{lin.displayName}</strong> <small>Gen {lin.generation} · {lin.birthPattern.ears.visible} ears, {lin.birthPattern.pattern.visible}</small>
+                {links.length > 0 ? (
+                  <span className="empty-note">
+                    {' '}
+                    — {treeMode === 'kin' ? 'kin' : treeMode === 'care' ? 'raised by' : 'influenced by'}:{' '}
+                    {links.map(nameOf).join(', ')}
+                  </span>
+                ) : null}
+              </p>
+            );
+          })
+        )}
+        {wishseeds.filter((w) => w.status === 'growing').map((w) => (
+          <p key={w.wishseedKey} className="empty-note">
+            Tending wishseed for <strong>{w.childName}</strong>.
+          </p>
+        ))}
+        {echoes.length > 0 && (
+          <div style={{ marginTop: '0.5rem' }}>
+            {echoes.slice(0, 4).map((e) => (
+              <p key={e.echoKey} className="empty-note">
+                <span className="wonder-label">Echo</span> {e.residentName} at {e.place.replace(/_/g, ' ')}: {e.gesture}
+              </p>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div className="panel-section">
+        <h3>World Laws &amp; Eras <small>(Era {laws.currentEra})</small></h3>
+        {laws.activeLaws.length === 0 ? (
+          <p className="empty-note">The clearing follows its natural seasons and laws.</p>
+        ) : (
+          laws.activeLaws.map((law) => (
+            <p key={law}>
+              <span className="wonder-label">Active</span> <strong>{LAW_META[law].label}</strong> —{' '}
+              {LAW_META[law].description}
+            </p>
+          ))
+        )}
+        {laws.discoveredMysteries.map((m) => (
+          <p key={m.id} className="empty-note">
+            <span className="wonder-label">Mystery</span> {m.title} <small>(found by {m.discoverer})</small>
+          </p>
+        ))}
+      </div>
+    </>
+  );
+}
+
 function WorldTab({
   snapshot,
   onFocusPoint,
@@ -1320,6 +1406,7 @@ function WorldTab({
         <WonderBook snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <IndependentLivesNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <VillageMemoryNotes snapshot={snapshot} onFocusPoint={onFocusPoint} />
+        <GenerationsAndLawsNotes snapshot={snapshot} />
         <div className="world-stat-row">
           <div className="world-stat-pill">
             <span>Land radius</span>

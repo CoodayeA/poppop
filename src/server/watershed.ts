@@ -15,6 +15,8 @@ import {
 } from '../shared/watershed';
 import { initialMeadowLife, stepMeadowLife, visiblePollinators, type MeadowLife } from '../shared/meadow-life';
 import { HOUR_MS, heronVisits, initialPondLife, stepPondLife, visibleMoonfin, type PondLife } from '../shared/pond-life';
+import { effectivePondFrozen, effectiveTemperature } from '../shared/world-laws';
+import { getActivePhysicalLaws } from './world-laws';
 
 interface PartRow { id: number; kind: string; patch: string; name: string; link_id: number | null; contents: number; active: number; shape: string | null }
 
@@ -131,16 +133,19 @@ function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
     while ((life.hour + 1) * 60 <= water.minute) {
       const midMs = life.hour * HOUR_MS + HOUR_MS / 2;
       const sky = computeSky(ctx, midMs);
+      const activeLaws = getActivePhysicalLaws(db);
+      const tempC = effectiveTemperature(sky.weather.temperature, activeLaws);
+      const frozen = effectivePondFrozen(sky.pondFrozen, activeLaws);
       const light = Math.max(0, sky.bodies.sun.altitude) * (1 - sky.weather.cloudCover * 0.6);
       if (meadow.hour <= life.hour) {
         meadow = stepMeadowLife({ ...meadow, hour: life.hour }, {
           light, night: sky.bodies.sun.altitude <= 0, meadowCover: cover.meadow, ridgeCover: cover.ridge,
-          temperature: sky.weather.temperature, lampsLit,
+          temperature: tempC, lampsLit,
         });
       }
-      life = stepPondLife(life, { light, water: water.patches.pond, frozen: sky.pondFrozen, reedCover: cover.reed_bank },
+      life = stepPondLife(life, { light, water: water.patches.pond, frozen, reedCover: cover.reed_bank },
         heronVisits(ctx.seed, life.hour, water.patches.pond));
-      cover = stepCover(cover, water.patches, light, sky.weather.temperature);
+      cover = stepCover(cover, water.patches, light, tempC);
       shaded = shadedPatches(cover);
     }
   }

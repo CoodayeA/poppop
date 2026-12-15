@@ -2,7 +2,7 @@
 
 ## Resume here: latest handoff
 
-**Milestones 0–5 are built on `main` and deployed to production. Milestone 5 (Other skies) adds strict opt-in same-host ambient sky signals, per-world handmade Sky Atlas knowledge, autonomous Waystone introduction on mutual reply without caretaker prompting, privacy/opt-out purging, and testing foreign Wonder Book clues locally.** Milestone 6 is next.
+**All milestones (0–6) are built on `main` and deployed to production. Milestone 6 (Generations and creation) adds permanent birth patterns with recessive inheritance, idempotent wishseeds and adoption, Kin/Care/Influence Family Tree, optional finite lives (ageless by default) with atomic farewell succession and read-only Echoes, discoverable local mysteries, and Epoch-4 earned physical-law revisions with dated Eras.**
 
 - What milestone 2 still lacks in verification is listed under "Curious maker: what exists and what is left". Milestone 3 (Independent lives) is next.
 - Still open from the pond gate: an administrative pause → reload → resume in the browser, and frame timing on a populated world.
@@ -51,7 +51,7 @@ At HEAD aa7d1b0: typecheck passed, 88 tests in 26 files passed, build passed wit
 | 3. Independent lives | Implemented in code and verified locally: memory cues, dreams (imagination), Pocket Kite pet, independent companions with server-timed errands, gifts, and atomic local market with zero-cost refusal and shortage resolution while the founder sleeps. |
 | 4. Village remembers | Implemented in code and verified: durable Chronicle, hysteresis succession, floodable reed bank with equal-seed exposure comparison, habits → customs → institutions surviving their founder, apprenticeships, and households. |
 | 5. Other skies | Implemented in code and verified: opt-in ambient sky pool (default OFF), per-world Sky Atlas, autonomous Waystone contact on mutual reply, privacy/opt-out enforcement, and testing foreign discovery clues locally in the Wonder Book. |
-| 6. Generations and creation | Not implemented beyond existing growth/epoch/world-edit scaffolds. |
+| 6. Generations and creation | Implemented in code and verified: 3-generation fictional inheritance, idempotent wishseeds, adoption, Kin/Care/Influence tree, optional finite lives (ageless default), atomic farewell succession, read-only Echoes, discoverable local mysteries, and Epoch-4 physical-law Eras driving watershed physics with reversible non-destructive history. |
 
 ## Source of truth
 
@@ -188,6 +188,13 @@ The first pond species are time/weather representations, not a population model.
 - **Autonomous first contact & foreign clues**: `ClearingManager.runAmbientSkyPass` pairs opted-in public clearings using opaque pair refs (no leaked slugs/addresses before mutual reply), delivers real peer signals (`odd` → `pattern` → `answered` → `introduced`), automatically links mutual peers as Waystone neighbors without caretaker input, and lets clearings test received Wonder Book clues under their own local watershed conditions (`shared_history`).
 - **UI & 3D**: Added **Sky Atlas** in Field Notes → World (`SidePanel.tsx`) and a pulsing answering starlight beacon above the Waystone in `WorldScene.ts`.
 - **Verified (2026-12-15):** `pnpm typecheck`, **211 tests in 43 files** (including `tests/other-skies.test.ts` covering 2 opted-in worlds + 1 private control, default-off privacy, autonomous Waystone contact, local testing of a foreign clue, and opt-out/pause revocation), and `pnpm build` pass.
+
+## Generations and creation (Milestone 6): what exists and what is left
+
+- **Wishseeds, adoption & fictional inheritance** (`src/shared/lineage.ts`, `src/server/lineage.ts`, `resident_lineages`, `wishseeds`): permanent 4-trait birth pattern (`ears`, `tail`, `pattern`, `accent`) with visible/tucked recessive alleles so traits can skip a generation; close-kin guard; single idempotent hatch per wishseed; adoption updates `careParents` without altering biological `kinParents` or birth pattern; Field Notes → World exposes a **Kin / Care / Influence** Family Tree toggle.
+- **Optional finite lives, farewell succession & Echoes** (`src/shared/lifecycle.ts`, `src/server/lifecycle.ts`, `resident_lifecycles`, `world_echoes`): worlds default ageless (`finiteLives: false`) and never use XP/Elder as a death trigger; opting into finite lives enables atomic farewell resolution (cancels open trades, transfers estate without duplication, assigns surviving guardianship to dependents, never leaks private memories) and records read-only Echoes (`label: 'echo'`).
+- **Discoverable mysteries & earned physical-law Eras** (`src/shared/world-laws.ts`, `src/server/world-laws.ts`, `law_eras`, `discovered_mysteries`): 4 bounded local mysteries (`moon_bowl`, `dewstone`, `borrowed_morning`, `featherfall`) and Epoch-4 physical-law revisions (`endless_summer`, `still_moon`, `gentle_gravity`) wired directly into `src/server/watershed.ts` (`effectiveTemperature`, `effectivePondFrozen`); changing or reversing a law creates a new dated Era, saves a recovery snapshot, flags only open Wonder Book trials spanning the change, and leaves completed history intact.
+- **Verified (2026-12-15):** `pnpm typecheck`, **214 tests in 44 files** (including `tests/generations-creation.test.ts` covering 3-generation recessive skip-a-generation inheritance, adoption, idempotent hatching, ageless control vs. finite farewell succession + Echoes, and Epoch-4 `endless_summer` enactment & reversal), and `pnpm build` pass.
 
 ## Next playable increments
 

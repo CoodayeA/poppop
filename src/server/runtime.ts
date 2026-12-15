@@ -20,6 +20,9 @@ import { listChronicle } from './chronicle';
 import { applyBankWork, getBankProtection, listFloodEvents, loadSuccession, settleVillageEcologyAndFloods } from './flood';
 import { listApprenticeships, listHouseholds, listTraditions, recordPractice, settleVillageCulture } from './culture';
 import { applyLocalSkyAction, skyAtlasView } from './other-skies';
+import { ensureAllResidentLineages, listLineages, listWishseeds } from './lineage';
+import { getMortalityPolicy, listEchoes } from './lifecycle';
+import { applyLawRevision, worldLawsView } from './world-laws';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -662,6 +665,7 @@ export class Runtime {
         nearby.push({ key: `companion:${st.companionId}`, place: st.place, calm: st.errand.kind !== 'deliver' });
       }
       settlePet(this.db, landscape.context, ms, nearby);
+      ensureAllResidentLineages(this.db, landscape.context.seed);
       if (settleVillageEcologyAndFloods(this.db, landscape.context, ms)) lifeChanged = true;
       if (settleVillageCulture(this.db, ms, this.sim.getCurrentAct()?.type !== 'sleep')) lifeChanged = true;
       if (applyDueDreamFragments(this.db, ms) > 0) lifeChanged = true;
@@ -741,6 +745,13 @@ export class Runtime {
         households: listHouseholds(this.db),
       },
       skyAtlas: skyAtlasView(this.db, this.ambientDiscoverable),
+      generations: {
+        lineages: listLineages(this.db),
+        wishseeds: listWishseeds(this.db),
+        mortalityPolicy: getMortalityPolicy(this.db),
+        echoes: listEchoes(this.db),
+        laws: worldLawsView(this.db),
+      },
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -1422,6 +1433,15 @@ export class Runtime {
         const skyRes = applyLocalSkyAction(this.db, response.sky, now.getTime());
         events.push({ kind: skyRes.ok ? 'sky_action' : 'sky_refused', summary: skyRes.summary, data: response.sky });
         if (skyRes.ok) skillAwards.noticing = (skillAwards.noticing ?? 0) + 1;
+      }
+      if (response.world_law) {
+        const lawRes = applyLawRevision(this.db, {
+          epoch: beforeEvo.epoch,
+          req: response.world_law,
+          authorName: creature.name,
+          nowMs: now.getTime(),
+        });
+        events.push({ kind: lawRes.ok ? 'law_revised' : 'law_refused', summary: lawRes.summary, data: response.world_law });
       }
       applyDueDreamFragments(this.db, now.getTime());
       awardSkills(this.db, creature, skillAwards, ts, events);

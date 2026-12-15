@@ -9,6 +9,9 @@ import type { ChronicleEntry } from './chronicle';
 import type { BankProtection, FloodEventRecord, SuccessionState } from './flood';
 import type { ApprenticeshipRecord, HouseholdRecord, TraditionRecord } from './culture';
 import type { SkyAtlasView, SkySignalRequest } from './other-skies';
+import type { ResidentLineage, WishseedRecord } from './lineage';
+import type { MortalityPolicy, WorldEcho } from './lifecycle';
+import type { LawRevisionRequest, WorldLawsView } from './world-laws';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -293,6 +296,7 @@ export interface WakeResponse {
   trade?: TradeRequest | null;
   village_work?: { action: 'levee' | 'raised_shelf' | 'repair_path' } | null;
   sky?: SkySignalRequest | null;
+  world_law?: LawRevisionRequest | null;
 }
 
 /** Install or remove one functional part. Parts only do what their kind supports. */
@@ -872,6 +876,13 @@ export interface WorldSnapshot {
     households: HouseholdRecord[];
   };
   skyAtlas?: SkyAtlasView;
+  generations?: {
+    lineages: ResidentLineage[];
+    wishseeds: WishseedRecord[];
+    mortalityPolicy: MortalityPolicy;
+    echoes: WorldEcho[];
+    laws: WorldLawsView;
+  };
   landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
   watchers: number;

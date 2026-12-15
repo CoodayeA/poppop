@@ -696,6 +696,72 @@ const MIGRATIONS: string[] = [
     updated_at TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE resident_lineages (
+    resident_key TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    birth_pattern_json TEXT NOT NULL,
+    kin_parents_json TEXT NOT NULL DEFAULT '[]',
+    care_parents_json TEXT NOT NULL DEFAULT '[]',
+    influences_json TEXT NOT NULL DEFAULT '[]',
+    generation INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE wishseeds (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    wishseed_key TEXT NOT NULL UNIQUE,
+    parent_a_key TEXT NOT NULL,
+    parent_b_key TEXT,
+    parent_a_consent INTEGER NOT NULL DEFAULT 1,
+    parent_b_consent INTEGER NOT NULL DEFAULT 0,
+    child_name TEXT NOT NULL,
+    birth_seed INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'growing',
+    hatched_resident_key TEXT,
+    created_at TEXT NOT NULL,
+    hatched_at TEXT
+  );
+
+  CREATE TABLE resident_lifecycles (
+    resident_key TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    seasons_lived INTEGER NOT NULL DEFAULT 0,
+    passage TEXT NOT NULL DEFAULT 'maturity',
+    successor_key TEXT,
+    departed_at TEXT,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE world_echoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    echo_key TEXT NOT NULL UNIQUE,
+    resident_key TEXT NOT NULL,
+    resident_name TEXT NOT NULL,
+    place TEXT NOT NULL,
+    trigger_season TEXT NOT NULL DEFAULT 'autumn',
+    gesture TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE law_eras (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    era_number INTEGER NOT NULL UNIQUE,
+    law_key TEXT NOT NULL,
+    active INTEGER NOT NULL DEFAULT 1,
+    author_name TEXT NOT NULL,
+    previous_rule TEXT NOT NULL,
+    new_rule TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    ended_at TEXT
+  );
+
+  CREATE TABLE discovered_mysteries (
+    mystery_id TEXT PRIMARY KEY,
+    discoverer TEXT NOT NULL,
+    discovered_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function migrate(db: Db): void {
