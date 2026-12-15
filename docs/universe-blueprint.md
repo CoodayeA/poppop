@@ -10,6 +10,22 @@ This is an example playthrough, not a scripted quest. Build the storm, the evide
 
 The current clearing already has ripples, nudges, projects, terrain editing and an open-ended Atelier. The gap is what a visitor can see happen in a short visit. In `src/server/sim.ts`, idle defaults to 90 seconds and sleep to 10 minutes. `config.ts` allows up to eight hours by default. `creature.ts` gives several different activities nearly the same idle motion. The timings below are proposed playtest targets.
 
+## Build status (December 15, 2026)
+
+**Milestones 0, 1 and 2 are built and on `main`. Milestones 3–6 are not started.** The detailed record, test evidence and open checks live in `docs/universe-roadmap.md`. Production (`poppop.itsmecody.com`) is deployed by hand from `main`, so check what the server runs before assuming it has this work.
+
+| Milestone | Status | Built | Still to do |
+| --- | --- | --- | --- |
+| 0. Continuity | Done | Seeded landscape clock, stable event and front keys, 24-hour catch-up, pause intervals, restart-safe outcomes, export of all new state. | A browser check of administrative pause → reload → resume. |
+| 1. The sleeping pond | Done; gate passed | Moving sun and moon light, seasons, weather fronts, waterfall, living pond and fish leaps, storm glass found at dawn, fishing, foraging and dancing, pond taps shared between viewers, sighting notebook. Four one-minute acceptance takes passed at 16.7 ms median frames. | Frame timing on a busy, populated world. |
+| 2. The curious maker | Done in code | Four-patch watershed with a balanced water ledger; collector (flat or grooved), channel, vessel, float, hinge (a working sluice gate) and bell; plant cover and a tested dry season; pond food web (film → grazers → moonfin → herons) with reed shelter; meadow pollinators and berries; a resident-written Wonder Book that checks its own guesses; a home with four decorating spots, made lamps, seats and chimes, and keepsakes. Lamps at the home thin the next berry crop. The 24-drop fixture and the remove-the-invention test pass. | A wake with the real model that builds, wonders or decorates. In the browser: a lamp glowing at night, rain filling the cup, the bell swaying, water under an open hinge. Drawing pollinators in the scene (only counted now). Balancing meadow numbers over weeks. |
+| 3. Independent lives | Not started | Companions still orbit home. | Memory cues, dreams, an expressive pet, independent companions with their own needs, gifts, a local market, and a resident who can decline a trade. |
+| 4. A village remembers | Not started | Memories and projects exist, but no Chronicle. | Seasonal succession, a flood and recovery, apprentices, households, institutions that grow from repeated choices, and the Chronicle. |
+| 5. Other skies | Not started | The Waystone and federation scaffolds exist. | Opt-in signals, first contact, visits, and carrying a discovery to another world. |
+| 6. Generations and creation | Not started | Growth epochs and world editing exist as scaffolds. | Wishseeds, inheritance, optional mortality, succession, echoes, earned changes to physical laws. |
+
+Systems from later chapters that are not built yet: dreams and the subconscious, emotions with causes, good and evil choices, trade and an economy, disasters beyond storms, magic and discovered laws, pets, aging, death and the afterlife, and the multiverse.
+
 ## Start here: build one pond, then let it change history
 
 This is a design and implementation handoff for `coodayea/poppop`. Repository observations refer to `183f853`. Compare with the active implementation branch before editing. Preserve working features and saves. All new mechanics, example histories, rates and limits below are proposals unless explicitly identified as existing behavior. **The scenarios are tests of possibility, never scripts for the live brain.**

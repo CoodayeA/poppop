@@ -45,8 +45,8 @@ At HEAD aa7d1b0: typecheck passed, 88 tests in 26 files passed, build passed wit
 
 | Milestone | Current status |
 | --- | --- |
-| 0. Continuity | Implemented foundations; prior real restart/export checks passed. Latest restart catch-up fix needs parent review and final combined validation. |
-| 1. Sleeping pond | Implemented, including review fixes; four accepted minute recordings and final browser checks remain outstanding. |
+| 0. Continuity | Implemented. Restart, catch-up and two-viewer checks passed on 2026-12-15. A browser check of administrative pause → reload → resume is still open. |
+| 1. Sleeping pond | Implemented; acceptance gate passed on 2026-12-15 (results below). Frame timing on a populated world is still open. |
 | 2. Curious maker | Feature-complete: watershed, parts, food webs, Wonder Book, home decorating, sluice hinges, meadow pollinators and fruit. Live-model wake and some browser states unverified (see below). |
 | 3. Independent lives | Not implemented. Existing companions still orbit, not independently simulate. |
 | 4. Village remembers | Not implemented. Existing memories/projects are not a village Chronicle or institutions. |
