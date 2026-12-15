@@ -834,16 +834,23 @@ export class WorldScene {
       };
       this.controls.enabled = false;
       this.cameraFly = null;
-      // Place explorer at an inviting eye-level spot facing the resident
+      // Place explorer on the open flat meadow toward the clearing center, facing the resident cleanly
       const cx = this.current.x;
       const cz = this.current.z;
-      const ang = Math.atan2(cz, cx) + 0.35;
-      const dist = Math.min(this.walkLandRadius - 2.6, Math.max(4.4, Math.hypot(cx, cz) + 4.8));
-      const wx = Math.max(-this.walkLandRadius + 2, Math.min(this.walkLandRadius - 2, cx + Math.cos(ang) * 4.4));
-      const wz = Math.max(-this.walkLandRadius + 2, Math.min(this.walkLandRadius - 2, cz + Math.sin(ang) * 4.4));
-      this.walkPos.set(Math.hypot(wx, wz) < this.walkLandRadius - 1.5 ? wx : 0, 1.52, Math.hypot(wx, wz) < this.walkLandRadius - 1.5 ? wz : Math.min(8.5, dist));
+      const toCenterLen = Math.hypot(cx, cz);
+      const dirX = toCenterLen > 0.5 ? -cx / toCenterLen : 0;
+      const dirZ = toCenterLen > 0.5 ? -cz / toCenterLen : 1;
+      let wx = cx + dirX * 4.4;
+      let wz = cz + dirZ * 4.4;
+      // Nudge clear of the pond if needed
+      const pond = PLACES.pond.feature;
+      if (Math.hypot(wx - pond.x, wz - pond.z) < 4.0) {
+        wx = 0;
+        wz = 3.2;
+      }
+      this.walkPos.set(wx, 1.52, wz);
       this.walkYaw = Math.atan2(-(cx - this.walkPos.x), -(cz - this.walkPos.z));
-      this.walkPitch = -0.04;
+      this.walkPitch = -0.05;
       this.camera.fov = 58;
       this.camera.updateProjectionMatrix();
       this.applyWalkCamera();

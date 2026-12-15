@@ -5383,13 +5383,12 @@ textarea:focus-visible {
 .needs-bar {
   position: fixed;
   top: 14px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 312px;
   z-index: 8;
   display: flex;
   flex-direction: column;
   gap: 5px;
-  padding: 8px 14px;
+  padding: 7px 12px;
   border-radius: 18px;
   background: rgba(251, 246, 234, 0.94);
   border: 1.5px solid rgba(58, 49, 36, 0.35);
@@ -5405,28 +5404,28 @@ textarea:focus-visible {
 .needs-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .needs-who {
-  font-size: 0.66rem;
+  font-size: 0.65rem;
   font-weight: 700;
   color: var(--ink);
-  min-width: 44px;
+  min-width: 40px;
   letter-spacing: 0.01em;
 }
 
 .needs-meters {
   display: flex;
   align-items: flex-end;
-  gap: 9px;
+  gap: 7px;
 }
 
 .needs-meter {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  width: 56px;
+  width: 50px;
 }
 
 .needs-meter-label {
@@ -5665,18 +5664,17 @@ textarea:focus-visible {
 
 .walk-hint-pill {
   position: fixed;
-  bottom: 84px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 66px;
+  left: 312px;
   z-index: 7;
-  padding: 6px 14px;
+  padding: 5px 13px;
   border-radius: 999px;
   background: rgba(251, 246, 234, 0.92);
   border: 1.5px solid rgba(56, 46, 34, 0.32);
   color: var(--ink);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 600;
-  box-shadow: 0 8px 20px rgba(8, 14, 11, 0.18);
+  box-shadow: 0 8px 20px rgba(8, 14, 11, 0.16);
   pointer-events: none;
   white-space: nowrap;
 }

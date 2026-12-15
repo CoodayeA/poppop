@@ -34,7 +34,7 @@ export function RightNowCard({ snapshot, onOpenDiary, onEnterDream }: RightNowCa
       return {
         who: latestOffering.visitorName || 'a visitor',
         when: formatRelative(latestOffering.createdAt),
-        text: `Left "${latestOffering.item}" at the offering stone.`,
+        text: `Left ${latestOffering.item.replace(/_/g, ' ')} at the offering stone.`,
       };
     }
     if (latestNote) {

@@ -899,41 +899,45 @@ function ClearingScreen({
           </button>
           <button type="button" className="tool-button" aria-pressed={gentleMotion} onClick={() => setGentleMotion(value => !value)}>{gentleMotion ? 'Gentle' : 'Motion'}</button>
           <button type="button" className="tool-button" aria-pressed={flashes} onClick={() => setFlashes(value => !value)}>{flashes ? 'Flashes' : 'No flashes'}</button>
-          <button
-            type="button"
-            className={`tool-button${follow ? ' active' : ''}`}
-            aria-pressed={follow}
-            onClick={() => {
-              setCameraMode('orbit');
-              setFollow((value) => !value);
-            }}
-            title={follow ? `Stop following ${creature?.name}` : `Keep the camera near ${creature?.name}`}
-          >
-            <FollowIcon width={14} height={14} />
-            {follow ? 'Following' : 'Follow'}
-          </button>
-          {viewPresets.length > 1 && (
-          <div className="view-preset-group" role="group" aria-label="Camera views">
-            {viewPresets.map((preset) => (
+          {cameraMode === 'orbit' && (
+            <>
               <button
-                key={preset}
                 type="button"
-                className={`tool-button compact${viewPreset?.id === preset ? ' active' : ''}`}
+                className={`tool-button${follow ? ' active' : ''}`}
+                aria-pressed={follow}
                 onClick={() => {
-                  setFollow(false);
-                  setViewPreset((prev) => ({ id: preset, seq: (prev?.seq ?? 0) + 1 }));
+                  setCameraMode('orbit');
+                  setFollow((value) => !value);
                 }}
+                title={follow ? `Stop following ${creature?.name}` : `Keep the camera near ${creature?.name}`}
               >
-                {preset === 'clearing'
-                  ? 'Clearing'
-                  : preset === 'underground'
-                    ? 'Underground'
-                    : preset === 'cosmos'
-                      ? 'Cosmos'
-                      : 'Horizon'}
+                <FollowIcon width={14} height={14} />
+                {follow ? 'Following' : 'Follow'}
               </button>
-            ))}
-          </div>
+              {viewPresets.length > 1 && (
+                <div className="view-preset-group" role="group" aria-label="Camera views">
+                  {viewPresets.map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      className={`tool-button compact${viewPreset?.id === preset ? ' active' : ''}`}
+                      onClick={() => {
+                        setFollow(false);
+                        setViewPreset((prev) => ({ id: preset, seq: (prev?.seq ?? 0) + 1 }));
+                      }}
+                    >
+                      {preset === 'clearing'
+                        ? 'Clearing'
+                        : preset === 'underground'
+                          ? 'Underground'
+                          : preset === 'cosmos'
+                            ? 'Cosmos'
+                            : 'Horizon'}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
