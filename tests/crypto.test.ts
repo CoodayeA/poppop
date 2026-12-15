@@ -19,9 +19,18 @@ describe('crypto vault & identity primitives', () => {
     expect(decryptSecret(envelope, key, 'clearing:moss:api_key')).toBe('sk-deepseek-secret-1234');
 
     expect(() => decryptSecret(envelope, key, 'clearing:other:api_key')).toThrow();
+    // Flip one bit so the byte always changes; overwriting it with a fixed value is a no-op when it already matches.
+    const flipLastByte = (hex: string) => {
+      const bytes = Buffer.from(hex, 'hex');
+      bytes[bytes.length - 1] ^= 0x01;
+      return bytes.toString('hex');
+    };
     const parts = envelope.split(':');
-    parts[3] = `${parts[3].slice(0, -2)}ff`;
-    expect(() => decryptSecret(parts.join(':'), key, 'clearing:moss:api_key')).toThrow();
+    const tamperedCiphertext = [parts[0], parts[1], parts[2], flipLastByte(parts[3])].join(':');
+    const tamperedTag = [parts[0], parts[1], flipLastByte(parts[2]), parts[3]].join(':');
+    expect(tamperedCiphertext).not.toBe(envelope);
+    expect(() => decryptSecret(tamperedCiphertext, key, 'clearing:moss:api_key')).toThrow();
+    expect(() => decryptSecret(tamperedTag, key, 'clearing:moss:api_key')).toThrow();
   });
 
   it('hashes and verifies passwords with scrypt', async () => {
