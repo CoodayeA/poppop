@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GrowthStage } from '../../shared/catalog';
-import type { CreatureRecord } from '../../shared/types';
+import type { CreatureAbility, CreatureRecord, OutfitSpec } from '../../shared/types';
 import { flatStandard } from './utils';
 
 const SIZE_SCALE: Record<string, number> = { tiny: 0.86, small: 1.0, medium: 1.13 };
@@ -59,19 +59,30 @@ export class Creature {
   private readonly rig = new THREE.Group();
   private readonly head = new THREE.Group();
   private readonly eyes: THREE.Mesh[] = [];
+  private readonly orbiters: { mesh: THREE.Object3D; radius: number; y: number; speed: number; phase: number }[] = [];
+  private readonly abilities: CreatureAbility[];
   private eyeBaseScaleY = 1.15;
   private actType: string | null = null;
   private faceDir = 0;
   private readonly baseSizeScale: number;
   private growthScale = 1;
+  private levitateOffset = 0;
+  private giantBoost = 1;
 
-  constructor(readonly record: CreatureRecord) {
+  constructor(
+    readonly record: CreatureRecord,
+    options: { abilities?: CreatureAbility[] } = {},
+  ) {
+    this.abilities = options.abilities ?? [];
     this.root.add(this.rig);
     this.rig.add(this.head);
     this.build();
 
+    if (this.abilities.some((a) => a.visual === 'levitate')) this.levitateOffset = 0.36;
+    if (this.abilities.some((a) => a.visual === 'giant_stride')) this.giantBoost = 1.18;
+
     this.baseSizeScale = SIZE_SCALE[record.body.size] ?? 1;
-    this.root.scale.setScalar(this.baseSizeScale * this.growthScale * 1.32);
+    this.root.scale.setScalar(this.baseSizeScale * this.growthScale * this.giantBoost * 1.32);
   }
 
   setAct(actType: string | null): void {
@@ -82,7 +93,7 @@ export class Creature {
     const next = stage ? GROWTH_SCALE[stage] ?? 1 : 1;
     if (next === this.growthScale) return;
     this.growthScale = next;
-    this.root.scale.setScalar(this.baseSizeScale * this.growthScale * 1.32);
+    this.root.scale.setScalar(this.baseSizeScale * this.growthScale * this.giantBoost * 1.32);
   }
 
   private build(): void {
@@ -313,6 +324,12 @@ export class Creature {
       }
     }
 
+    // ---------------- outfit & ability visuals ----------------
+    if (this.record.outfit) {
+      this.buildOutfit(this.record.outfit, bodyY, shape);
+    }
+    this.buildAbilityVisuals(bodyY);
+
     // set all meshes to cast/receive shadows unless explicitly opted out (handled above)
     this.rig.traverse((object) => {
       const mesh = object as THREE.Mesh;
@@ -323,7 +340,253 @@ export class Creature {
     });
   }
 
-  update(elapsed: number, dt: number): void {
+  private buildOutfit(outfit: OutfitSpec, bodyY: number, shape: BodyShape): void {
+    const matA = flatStandard(hexOr(outfit.primaryColor, '#4f7a48'));
+    const matB = flatStandard(hexOr(outfit.secondaryColor, '#f1c46b'));
+    const matC = flatStandard(hexOr(outfit.accentColor, '#b4613e'));
+
+    // Hats on head
+    switch (outfit.hat) {
+      case 'wizard': {
+        const brim = addMesh(this.head, new THREE.CylinderGeometry(0.62, 0.62, 0.05, 14), matA, 0, 0.39, 0);
+        brim.rotation.z = -0.06;
+        const cone = addMesh(this.head, new THREE.ConeGeometry(0.36, 0.85, 12), matA, 0, 0.8, 0);
+        cone.rotation.z = -0.08;
+        addMesh(this.head, new THREE.TorusGeometry(0.35, 0.045, 5, 14), matB, 0, 0.44, 0).rotation.x = Math.PI / 2;
+        break;
+      }
+      case 'crown': {
+        const band = addMesh(this.head, new THREE.TorusGeometry(0.31, 0.055, 6, 14), matB, 0, 0.42, 0);
+        band.rotation.x = Math.PI / 2;
+        for (let i = 0; i < 5; i += 1) {
+          const a = (i / 5) * Math.PI * 2;
+          addMesh(this.head, new THREE.ConeGeometry(0.065, 0.22, 4), matB, Math.cos(a) * 0.28, 0.54, Math.sin(a) * 0.28);
+        }
+        break;
+      }
+      case 'beret': {
+        const beret = ellipsoid(this.head, matA, 0.46, 0.14, 0.46, 0.05, 0.43, 0);
+        beret.rotation.z = -0.18;
+        addMesh(this.head, new THREE.CylinderGeometry(0.03, 0.03, 0.1, 6), matC, 0.08, 0.57, 0);
+        break;
+      }
+      case 'mushroom_cap': {
+        const cap = new THREE.Mesh(
+          new THREE.SphereGeometry(0.58, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
+          matC,
+        );
+        cap.position.set(0, 0.32, 0);
+        cap.castShadow = true;
+        this.head.add(cap);
+        for (const [sx, sy, sz] of [
+          [0.24, 0.58, 0.2],
+          [-0.22, 0.55, 0.18],
+          [0.02, 0.62, -0.25],
+        ] as [number, number, number][]) {
+          ellipsoid(this.head, matB, 0.085, 0.04, 0.085, sx, sy, sz).castShadow = false;
+        }
+        break;
+      }
+      case 'halo': {
+        const haloMat = new THREE.MeshStandardMaterial({
+          color: hexOr(outfit.secondaryColor, '#ffe999'),
+          emissive: new THREE.Color(hexOr(outfit.secondaryColor, '#ffe999')),
+          emissiveIntensity: 1.2,
+          roughness: 0.2,
+        });
+        const halo = addMesh(this.head, new THREE.TorusGeometry(0.36, 0.04, 6, 20), haloMat, 0, 0.68, 0, false);
+        halo.rotation.x = Math.PI / 2;
+        break;
+      }
+      case 'astronaut_visor': {
+        const glassMat = new THREE.MeshStandardMaterial({
+          color: '#cfe9ff',
+          transparent: true,
+          opacity: 0.34,
+          roughness: 0.12,
+          metalness: 0.2,
+        });
+        addMesh(this.head, new THREE.SphereGeometry(0.55, 16, 12), glassMat, 0, 0.02, 0, false);
+        addMesh(this.head, new THREE.TorusGeometry(0.45, 0.05, 6, 16), matB, 0, -0.35, 0).rotation.x = Math.PI / 2;
+        break;
+      }
+      case 'leaf_hood': {
+        const hood = new THREE.Mesh(
+          new THREE.SphereGeometry(0.5, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.62),
+          matA,
+        );
+        hood.position.set(0, 0.06, -0.04);
+        hood.rotation.x = -0.25;
+        this.head.add(hood);
+        const sprout = addMesh(this.head, new THREE.ConeGeometry(0.1, 0.3, 5), matB, 0, 0.6, 0);
+        sprout.rotation.z = 0.22;
+        break;
+      }
+      default:
+        break;
+    }
+
+    // Cloaks on body rig
+    switch (outfit.cloak) {
+      case 'cape': {
+        const cape = addMesh(this.rig, new THREE.BoxGeometry(shape.rx * 1.65, shape.ry * 1.45, 0.09), matA, 0, bodyY - 0.05, -shape.rz * 0.92);
+        cape.rotation.x = 0.24;
+        break;
+      }
+      case 'poncho': {
+        const poncho = addMesh(this.rig, new THREE.ConeGeometry(shape.rx * 1.25, shape.ry * 1.25, 10, 1, true), matA, 0, bodyY + 0.08, 0);
+        poncho.material = matA.clone();
+        poncho.material.side = THREE.DoubleSide;
+        break;
+      }
+      case 'scarf': {
+        const neckY = bodyY + shape.ry * 0.72;
+        addMesh(this.rig, new THREE.TorusGeometry(shape.rx * 0.65, 0.11, 6, 14), matC, 0, neckY, 0).rotation.x = Math.PI / 2;
+        const tail = addMesh(this.rig, new THREE.BoxGeometry(0.18, 0.45, 0.06), matB, 0.26, neckY - 0.24, shape.rz * 0.65);
+        tail.rotation.z = -0.18;
+        break;
+      }
+      case 'star_mantle': {
+        const mantleMat = new THREE.MeshStandardMaterial({
+          color: hexOr(outfit.primaryColor, '#263459'),
+          emissive: new THREE.Color(hexOr(outfit.secondaryColor, '#8ed6ff')),
+          emissiveIntensity: 0.45,
+          roughness: 0.6,
+          side: THREE.DoubleSide,
+        });
+        addMesh(this.rig, new THREE.ConeGeometry(shape.rx * 1.32, shape.ry * 1.5, 12, 1, true), mantleMat, 0, bodyY, 0);
+        break;
+      }
+      case 'coat': {
+        addMesh(this.rig, new THREE.CylinderGeometry(shape.rx * 0.98, shape.rx * 1.12, shape.ry * 1.35, 12), matA, 0, bodyY - 0.05, 0);
+        addMesh(this.rig, new THREE.TorusGeometry(shape.rx * 1.0, 0.06, 5, 14), matB, 0, bodyY - 0.18, 0).rotation.x = Math.PI / 2;
+        break;
+      }
+      default:
+        break;
+    }
+
+    // Accessories
+    switch (outfit.accessory) {
+      case 'glasses': {
+        for (const side of [-1, 1]) {
+          addMesh(this.head, new THREE.TorusGeometry(0.11, 0.018, 5, 14), matB, side * 0.165, 0.055, 0.44, false);
+        }
+        addMesh(this.head, new THREE.BoxGeometry(0.12, 0.018, 0.018), matB, 0, 0.055, 0.44, false);
+        break;
+      }
+      case 'lantern_satchel': {
+        const bag = addMesh(this.rig, new THREE.BoxGeometry(0.24, 0.24, 0.14), matC, shape.rx * 0.95, bodyY - 0.12, 0.1);
+        bag.rotation.z = -0.15;
+        const glowMat = new THREE.MeshStandardMaterial({
+          color: hexOr(outfit.secondaryColor, '#ffd37a'),
+          emissive: new THREE.Color(hexOr(outfit.secondaryColor, '#ffd37a')),
+          emissiveIntensity: 1.4,
+        });
+        addMesh(this.rig, new THREE.IcosahedronGeometry(0.09, 0), glowMat, shape.rx * 1.05, bodyY - 0.3, 0.16, false);
+        break;
+      }
+      case 'staff': {
+        const rod = addMesh(this.rig, new THREE.CylinderGeometry(0.035, 0.04, 1.45, 6), matC, shape.rx + 0.38, bodyY + 0.1, 0.22);
+        rod.rotation.z = -0.1;
+        const gemMat = new THREE.MeshStandardMaterial({
+          color: hexOr(outfit.secondaryColor, '#7be8d8'),
+          emissive: new THREE.Color(hexOr(outfit.secondaryColor, '#7be8d8')),
+          emissiveIntensity: 1.2,
+        });
+        addMesh(this.rig, new THREE.OctahedronGeometry(0.14, 0), gemMat, shape.rx + 0.46, bodyY + 0.88, 0.22, false);
+        break;
+      }
+      case 'wings_aura': {
+        const wMat = new THREE.MeshStandardMaterial({
+          color: hexOr(outfit.secondaryColor, '#b9f0ff'),
+          emissive: new THREE.Color(hexOr(outfit.secondaryColor, '#b9f0ff')),
+          emissiveIntensity: 0.85,
+          transparent: true,
+          opacity: 0.72,
+        });
+        for (const side of [-1, 1]) {
+          const wing = ellipsoid(this.rig, wMat, 0.65, 0.48, 0.05, side * 0.68, bodyY + 0.34, -shape.rz * 0.7);
+          wing.rotation.z = side * 0.45;
+          wing.rotation.y = side * -0.45;
+        }
+        break;
+      }
+      case 'flower_garland': {
+        for (let i = 0; i < 7; i += 1) {
+          const a = (i / 7) * Math.PI * 2;
+          addMesh(
+            this.rig,
+            new THREE.IcosahedronGeometry(0.085, 0),
+            i % 2 === 0 ? matB : matC,
+            Math.cos(a) * shape.rx * 0.72,
+            bodyY + shape.ry * 0.72,
+            Math.sin(a) * shape.rz * 0.72,
+            false,
+          );
+        }
+        break;
+      }
+      case 'orbiting_orbs': {
+        const orbMat = new THREE.MeshStandardMaterial({
+          color: hexOr(outfit.secondaryColor, '#ffd88a'),
+          emissive: new THREE.Color(hexOr(outfit.secondaryColor, '#ffd88a')),
+          emissiveIntensity: 1.2,
+        });
+        for (let i = 0; i < 3; i += 1) {
+          const orb = addMesh(this.rig, new THREE.SphereGeometry(0.08, 8, 6), orbMat, 0, bodyY + 0.2, 0, false);
+          this.orbiters.push({ mesh: orb, radius: shape.rx + 0.48, y: bodyY + 0.2 + i * 0.14, speed: 1.4, phase: (i * Math.PI * 2) / 3 });
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  private buildAbilityVisuals(bodyY: number): void {
+    if (this.abilities.length === 0) return;
+    const hasGlow = this.abilities.some((a) => a.visual === 'glow_aura');
+    const hasHalo = this.abilities.some((a) => a.visual === 'crown_halo');
+    const hasSparks = this.abilities.some((a) => a.visual === 'orbiting_sparks' || a.visual === 'star_trail');
+
+    if (hasGlow) {
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: '#f2d38a',
+        transparent: true,
+        opacity: 0.4,
+        side: THREE.DoubleSide,
+      });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.86, 24), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.04;
+      this.root.add(ring);
+    }
+
+    if (hasHalo) {
+      const hMat = new THREE.MeshBasicMaterial({ color: '#fff2b8' });
+      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.035, 6, 20), hMat);
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = 0.74;
+      this.head.add(halo);
+    }
+
+    if (hasSparks) {
+      const sMat = new THREE.MeshBasicMaterial({ color: '#a8f0e4' });
+      for (let i = 0; i < 4; i += 1) {
+        const spark = addMesh(this.rig, new THREE.OctahedronGeometry(0.075, 0), sMat, 0, bodyY + 0.3, 0, false);
+        this.orbiters.push({
+          mesh: spark,
+          radius: 0.92,
+          y: bodyY + 0.1 + i * 0.2,
+          speed: 1.9,
+          phase: (i * Math.PI) / 2,
+        });
+      }
+    }
+  }
+
+  update(elapsed: number, _dt: number): void {
     const act = this.actType;
     const isSleeping = act === 'sleep';
     const isWalking = act === 'walk';
@@ -334,7 +597,17 @@ export class Creature {
     if (isWalking) bob = Math.abs(Math.sin(elapsed * 6.2)) * 0.075;
     if (isSleeping) bob = Math.sin(elapsed * 0.8) * 0.012 - 0.08;
     if (isBusy) bob = Math.abs(Math.sin(elapsed * 3.4)) * 0.025;
-    this.rig.position.y = bob;
+    this.rig.position.y = bob + (isSleeping ? 0 : this.levitateOffset);
+
+    for (const orb of this.orbiters) {
+      const a = elapsed * orb.speed + orb.phase;
+      orb.mesh.position.set(
+        Math.cos(a) * orb.radius,
+        orb.y + Math.sin(elapsed * 2.1 + orb.phase) * 0.08,
+        Math.sin(a) * orb.radius,
+      );
+      orb.mesh.rotation.y += 0.04;
+    }
 
     this.rig.rotation.z = isWalking ? Math.sin(elapsed * 6.2) * 0.035 : 0;
     this.rig.rotation.x = isWalking ? 0.04 : 0;

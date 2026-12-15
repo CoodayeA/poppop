@@ -1,4 +1,5 @@
 import type {
+  AbilityVisual,
   BenchPolicy,
   BiomeId,
   BodyType,
@@ -7,6 +8,8 @@ import type {
   CreationAnimation,
   CreationKind,
   EarType,
+  EvolutionEpoch,
+  EvolutionEpochId,
   ExpeditionRealm,
   GrowthStage,
   HornType,
@@ -14,6 +17,9 @@ import type {
   NudgeKind,
   ObjectShapeType,
   OfferingId,
+  OutfitAccessory,
+  OutfitCloak,
+  OutfitHat,
   PaintingMotif,
   PaintingStyle,
   PatternType,
@@ -22,6 +28,7 @@ import type {
   ProviderId,
   ReactionKind,
   SculptSubkind,
+  SettlementStyle,
   SizeType,
   SkillId,
   TailType,
@@ -70,6 +77,7 @@ export interface CreatureRecord {
   fear: string;
   favoritePlace: PlaceId;
   birthNote: string;
+  outfit?: OutfitSpec | null;
   createdAt: string;
 }
 
@@ -266,6 +274,7 @@ export interface WakeResponse {
   core_proposal?: CoreProposalRequest | null;
   social?: SocialRequest | null;
   world_edit?: WorldEditRequest | null;
+  self_evolve?: SelfEvolveRequest | null;
 }
 
 export interface ReflectionResponse {
@@ -451,6 +460,80 @@ export interface WorldFeatureSpec {
   elevation?: number;
   angle?: number;
   speed?: number;
+  settlementStyle?: SettlementStyle;
+  density?: number;
+}
+
+export interface OutfitSpec {
+  name: string;
+  description?: string;
+  hat?: OutfitHat;
+  cloak?: OutfitCloak;
+  accessory?: OutfitAccessory;
+  primaryColor: string;
+  secondaryColor: string;
+  accentColor: string;
+  designedBy?: string;
+}
+
+export interface WardrobeItem {
+  id: number;
+  outfit: OutfitSpec;
+  fromHandle: string | null;
+  fromName: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface CreatureAbility {
+  id: number;
+  name: string;
+  description: string;
+  visual: AbilityVisual;
+  createdAt: string;
+}
+
+export interface CompanionCreature {
+  id: number;
+  name: string;
+  species: string;
+  role: string;
+  personality: string;
+  body: BodySpec;
+  palette: string[];
+  outfit: OutfitSpec | null;
+  homeX: number;
+  homeZ: number;
+  createdAt: string;
+}
+
+export interface EvolutionInfo {
+  epoch: EvolutionEpoch;
+  id: EvolutionEpochId;
+  label: string;
+  summary: string;
+  awakenedAt: string | null;
+  nextHint: string | null;
+}
+
+export interface SelfEvolveRequest {
+  appearance?: {
+    species?: string;
+    body?: Partial<BodySpec>;
+    palette?: string[];
+    traits?: string[];
+  };
+  outfit?: OutfitSpec | null;
+  grant_ability?: {
+    name: string;
+    description: string;
+    visual?: AbilityVisual;
+  };
+  gift_outfit?: {
+    to_handle: string;
+    outfit: OutfitSpec;
+    note?: string;
+  };
 }
 
 export interface WorldFeature {
@@ -557,6 +640,31 @@ export type WorldEditRequest =
         secondary_color?: string;
         size?: number;
       };
+    }
+  | {
+      action: 'build_settlement';
+      name: string;
+      style: SettlementStyle;
+      description?: string;
+      x: number;
+      y?: number;
+      z: number;
+      radius: number;
+      density?: number;
+      primary_color?: string;
+      accent_color?: string;
+    }
+  | {
+      action: 'spawn_companion';
+      name: string;
+      species: string;
+      role?: string;
+      personality?: string;
+      body?: Partial<BodySpec>;
+      palette?: string[];
+      outfit?: OutfitSpec | null;
+      home_x?: number;
+      home_z?: number;
     }
   | {
       action: 'remove_feature';
@@ -714,6 +822,10 @@ export interface WorldSnapshot {
   worldState?: WorldState;
   worldFeatures?: WorldFeature[];
   expeditions?: ExpeditionRecord[];
+  evolution?: EvolutionInfo;
+  abilities?: CreatureAbility[];
+  wardrobe?: WardrobeItem[];
+  companions?: CompanionCreature[];
 }
 
 export type ServerMessage =

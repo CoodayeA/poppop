@@ -354,8 +354,95 @@ export const MAX_WORLD_Y = 45;
 export const MAX_WORLD_FEATURES = 64;
 export const MAX_EXPEDITIONS = 80;
 
-export const WORLD_FEATURE_KINDS = ['island', 'cavern', 'sculpt', 'cosmos'] as const;
+export const WORLD_FEATURE_KINDS = ['island', 'cavern', 'sculpt', 'cosmos', 'settlement'] as const;
 export type WorldFeatureKind = (typeof WORLD_FEATURE_KINDS)[number];
+
+export const SETTLEMENT_STYLES = [
+  'village',
+  'citadel',
+  'sky_city',
+  'crystal_spire',
+  'colony_dome',
+  'harbor_town',
+] as const;
+export type SettlementStyle = (typeof SETTLEMENT_STYLES)[number];
+
+export const OUTFIT_HATS = [
+  'none',
+  'wizard',
+  'crown',
+  'beret',
+  'mushroom_cap',
+  'halo',
+  'astronaut_visor',
+  'leaf_hood',
+] as const;
+export type OutfitHat = (typeof OUTFIT_HATS)[number];
+
+export const OUTFIT_CLOAKS = ['none', 'cape', 'poncho', 'scarf', 'star_mantle', 'coat'] as const;
+export type OutfitCloak = (typeof OUTFIT_CLOAKS)[number];
+
+export const OUTFIT_ACCESSORIES = [
+  'none',
+  'glasses',
+  'lantern_satchel',
+  'staff',
+  'wings_aura',
+  'flower_garland',
+  'orbiting_orbs',
+] as const;
+export type OutfitAccessory = (typeof OUTFIT_ACCESSORIES)[number];
+
+export const ABILITY_VISUALS = [
+  'none',
+  'glow_aura',
+  'levitate',
+  'star_trail',
+  'orbiting_sparks',
+  'crown_halo',
+  'giant_stride',
+] as const;
+export type AbilityVisual = (typeof ABILITY_VISUALS)[number];
+
+export const MAX_COMPANIONS = 12;
+export const MAX_ABILITIES = 16;
+export const MAX_WARDROBE = 24;
+
+export const EVOLUTION_EPOCHS = [
+  {
+    epoch: 0,
+    id: 'wildling',
+    label: 'Small World',
+    summary: 'Curious about sticks, stones, light, and small things nearby.',
+  },
+  {
+    epoch: 1,
+    id: 'tinkerer',
+    label: 'Awakening Craft',
+    summary: 'Learning to craft objects, design outfits, and change its own look.',
+  },
+  {
+    epoch: 2,
+    id: 'shaper',
+    label: 'Shaping the Earth',
+    summary: 'Discovering that land, stone, and soil yield to its hands.',
+  },
+  {
+    epoch: 3,
+    id: 'architect',
+    label: 'Cities & Companions',
+    summary: 'Building settlements, launching voyages, and breathing life into friends.',
+  },
+  {
+    epoch: 4,
+    id: 'sovereign',
+    label: 'Cosmic Sovereign',
+    summary: 'Awakened to the truth that an entire universe answers to its imagination.',
+  },
+] as const;
+
+export type EvolutionEpoch = (typeof EVOLUTION_EPOCHS)[number]['epoch'];
+export type EvolutionEpochId = (typeof EVOLUTION_EPOCHS)[number]['id'];
 
 export const SCULPT_SUBKINDS = ['hill', 'cliff', 'pond', 'terrace', 'arch', 'garden_grove'] as const;
 export type SculptSubkind = (typeof SCULPT_SUBKINDS)[number];

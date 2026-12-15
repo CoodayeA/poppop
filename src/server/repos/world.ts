@@ -5,7 +5,15 @@ import {
   type ExpeditionRealm,
   type WorldFeatureKind,
 } from '../../shared/catalog';
-import type { ExpeditionRecord, WorldFeature, WorldFeatureSpec, WorldState } from '../../shared/types';
+import type {
+  BodySpec,
+  CompanionCreature,
+  ExpeditionRecord,
+  OutfitSpec,
+  WorldFeature,
+  WorldFeatureSpec,
+  WorldState,
+} from '../../shared/types';
 import { idOf } from './utils';
 
 type WorldStateDbRow = {
@@ -247,4 +255,94 @@ export function listExpeditions(db: Db, limit = 30): ExpeditionRecord[] {
     discovery: row.discovery,
     relicTitle: row.relic_title,
   }));
+}
+
+type CompanionDbRow = {
+  id: number;
+  name: string;
+  species: string;
+  role: string;
+  personality: string;
+  body_json: string;
+  palette_json: string;
+  outfit_json: string | null;
+  home_x: number;
+  home_z: number;
+  status: string;
+  created_at: string;
+};
+
+function mapCompanion(row: CompanionDbRow): CompanionCreature {
+  let outfit: OutfitSpec | null = null;
+  if (row.outfit_json) {
+    try {
+      outfit = JSON.parse(row.outfit_json) as OutfitSpec;
+    } catch {
+      outfit = null;
+    }
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    species: row.species,
+    role: row.role,
+    personality: row.personality,
+    body: JSON.parse(row.body_json) as BodySpec,
+    palette: JSON.parse(row.palette_json) as string[],
+    outfit,
+    homeX: row.home_x,
+    homeZ: row.home_z,
+    createdAt: row.created_at,
+  };
+}
+
+export function createCompanion(
+  db: Db,
+  input: {
+    name: string;
+    species: string;
+    role: string;
+    personality: string;
+    body: BodySpec;
+    palette: string[];
+    outfit?: OutfitSpec | null;
+    homeX: number;
+    homeZ: number;
+    ts?: string;
+  },
+): CompanionCreature {
+  const ts = input.ts ?? new Date().toISOString();
+  const result = db
+    .prepare(
+      `INSERT INTO companions (name, species, role, personality, body_json, palette_json, outfit_json, home_x, home_z, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)`,
+    )
+    .run(
+      input.name.slice(0, 32),
+      input.species.slice(0, 48),
+      input.role.slice(0, 48),
+      input.personality.slice(0, 240),
+      JSON.stringify(input.body),
+      JSON.stringify(input.palette),
+      input.outfit ? JSON.stringify(input.outfit) : null,
+      input.homeX,
+      input.homeZ,
+      ts,
+    );
+  const row = db.prepare('SELECT * FROM companions WHERE id = ?').get(idOf(result)) as CompanionDbRow;
+  return mapCompanion(row);
+}
+
+export function listCompanions(db: Db, limit = 16): CompanionCreature[] {
+  const rows = db
+    .prepare("SELECT * FROM companions WHERE status = 'active' ORDER BY id ASC LIMIT ?")
+    .all(Math.max(1, Math.min(32, limit))) as unknown as CompanionDbRow[];
+  return rows.map(mapCompanion);
+}
+
+export function countRealWakes(db: Db): number {
+  const row = db
+    .prepare("SELECT COUNT(*) AS count FROM plans WHERE trigger != 'fallback'")
+    .get() as { count: number };
+  return Number(row.count);
 }

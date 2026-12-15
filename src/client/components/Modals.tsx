@@ -790,6 +790,7 @@ export function CreatureProfileModal({
         <strong>{snapshot.mood ? `Feeling ${snapshot.mood}` : 'Settling in'}</strong>
         {snapshot.act ? ` · ${snapshot.act.label}` : ''}
         {growth ? ` · ${growth.stageLabel}` : ''}
+        {snapshot.evolution ? ` · ${snapshot.evolution.label}` : ''}
       </p>
 
       <div className="trait-row">
@@ -813,7 +814,26 @@ export function CreatureProfileModal({
           <dt>Quiet fear</dt>
           <dd>{creature.fear}</dd>
         </div>
+        {creature.outfit && (
+          <div>
+            <dt>Wearing</dt>
+            <dd>
+              {creature.outfit.name}
+              {creature.outfit.designedBy ? ` (designed by ${creature.outfit.designedBy})` : ''}
+            </dd>
+          </div>
+        )}
       </dl>
+
+      {snapshot.abilities && snapshot.abilities.length > 0 && (
+        <div className="creature-skills-mini">
+          {snapshot.abilities.map((a) => (
+            <span key={a.id} className="skill-pill" title={a.description}>
+              ✦ {a.name}
+            </span>
+          ))}
+        </div>
+      )}
 
       {snapshot.selfStory && (
         <div className="creature-story-box">

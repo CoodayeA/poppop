@@ -5,7 +5,8 @@ import type { Db } from '../db';
 import * as repo from '../repo';
 import type { MemoryRow } from '../repo';
 import { getGrowthInfo } from '../growth';
-import { MAX_ACTIVE_PROJECTS, PLACES, type PlaceId } from '../../shared/catalog';
+import { computeEvolutionInfo } from '../evolution';
+import { MAX_ACTIVE_PROJECTS, PLACES, type EvolutionEpoch, type PlaceId } from '../../shared/catalog';
 import type { CreatureRecord, Weather } from '../../shared/types';
 import {
   buildReflectionSystemPrompt,
@@ -87,6 +88,7 @@ export function assembleWakeContext(params: {
   creature: CreatureRecord;
   state: WakeState;
   now?: Date;
+  minEpochFloor?: EvolutionEpoch;
 }): AssembledWake {
   const { db, config, creature, state } = params;
   const now = params.now ?? new Date();
@@ -112,6 +114,10 @@ export function assembleWakeContext(params: {
   const worldState = repo.getWorldState(db);
   const worldFeatures = repo.listWorldFeatures(db, 40);
   const expeditions = repo.listExpeditions(db, 10);
+  const evolution = computeEvolutionInfo(db, now, params.minEpochFloor);
+  const abilities = repo.listCreatureAbilities(db);
+  const wardrobe = repo.listWardrobeOutfits(db, 12);
+  const companions = repo.listCompanions(db, 16);
   const recentGaze = repo.listUnseenGazeRecords(db, 4);
   const latestGazeAt = recentGaze[0]?.createdAt;
   const latestBatch = recentGaze.filter((frame) => frame.createdAt === latestGazeAt).reverse();
@@ -174,6 +180,10 @@ export function assembleWakeContext(params: {
     worldState,
     worldFeatures,
     expeditions,
+    evolution,
+    abilities,
+    wardrobe,
+    companions,
   };
 
   const system = buildWakeSystemPrompt(input);

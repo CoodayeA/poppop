@@ -377,6 +377,42 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_expeditions_ts ON expeditions(ts);
   `,
+  `
+  ALTER TABLE creature ADD COLUMN outfit_json TEXT;
+
+  CREATE TABLE creature_abilities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description TEXT NOT NULL,
+    visual TEXT NOT NULL DEFAULT 'none',
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE wardrobe_outfits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    outfit_json TEXT NOT NULL,
+    from_handle TEXT,
+    from_name TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE companions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    species TEXT NOT NULL,
+    role TEXT NOT NULL DEFAULT 'friend',
+    personality TEXT NOT NULL DEFAULT '',
+    body_json TEXT NOT NULL,
+    palette_json TEXT NOT NULL,
+    outfit_json TEXT,
+    home_x REAL NOT NULL DEFAULT 0,
+    home_z REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_companions_status ON companions(status);
+  `,
 ];
 
 export function migrate(db: Db): void {

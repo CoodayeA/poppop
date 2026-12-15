@@ -17,6 +17,7 @@ interface WorldCanvasProps {
   onSelectBench?: () => void;
   onSelectCreature?: () => void;
   onSelectGuest?: () => void;
+  onSelectCompanion?: (id: number) => void;
   onTapHatchPod?: () => void;
 }
 
@@ -34,6 +35,7 @@ export function WorldCanvas({
   onSelectBench,
   onSelectCreature,
   onSelectGuest,
+  onSelectCompanion,
   onTapHatchPod,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -45,6 +47,7 @@ export function WorldCanvas({
     onSelectBench,
     onSelectCreature,
     onSelectGuest,
+    onSelectCompanion,
     onTapHatchPod,
   });
   callbacksRef.current = {
@@ -54,6 +57,7 @@ export function WorldCanvas({
     onSelectBench,
     onSelectCreature,
     onSelectGuest,
+    onSelectCompanion,
     onTapHatchPod,
   };
   const [failed, setFailed] = useState(false);
@@ -74,6 +78,7 @@ export function WorldCanvas({
         onSelectBench: () => callbacksRef.current.onSelectBench?.(),
         onSelectCreature: () => callbacksRef.current.onSelectCreature?.(),
         onSelectGuest: () => callbacksRef.current.onSelectGuest?.(),
+        onSelectCompanion: (id) => callbacksRef.current.onSelectCompanion?.(id),
         onTapHatchPod: () => callbacksRef.current.onTapHatchPod?.(),
       });
       sceneRef.current = scene;

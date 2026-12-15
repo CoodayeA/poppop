@@ -146,10 +146,51 @@ function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
         <div className="mood-row">
           <span className="eyebrow">mood</span>
           <span className="mood-pill">{capitalize(snapshot.mood)}</span>
+          {snapshot.evolution && (
+            <span className="epoch-pill" title={snapshot.evolution.summary}>
+              {snapshot.evolution.label}
+            </span>
+          )}
         </div>
       )}
 
       <GrowthMini snapshot={snapshot} />
+
+      {(snapshot.creature?.outfit || (snapshot.abilities?.length ?? 0) > 0 || (snapshot.wardrobe?.length ?? 0) > 0) && (
+        <section className="panel-section">
+          <h2 className="eyebrow">Form &amp; Attire</h2>
+          {snapshot.creature?.outfit && (
+            <div className="outfit-badge-card">
+              <strong>{snapshot.creature.outfit.name}</strong>
+              {snapshot.creature.outfit.description && <p>{snapshot.creature.outfit.description}</p>}
+              {snapshot.creature.outfit.designedBy && (
+                <span className="creation-meta">Tailored by {snapshot.creature.outfit.designedBy}</span>
+              )}
+            </div>
+          )}
+          {snapshot.abilities && snapshot.abilities.length > 0 && (
+            <div className="creature-skills-mini">
+              {snapshot.abilities.map((a) => (
+                <span key={a.id} className="skill-pill" title={a.description}>
+                  ✦ {a.name}
+                </span>
+              ))}
+            </div>
+          )}
+          {snapshot.wardrobe && snapshot.wardrobe.filter((w) => w.fromName).length > 0 && (
+            <ul className="wardrobe-gift-list">
+              {snapshot.wardrobe
+                .filter((w) => w.fromName)
+                .slice(0, 6)
+                .map((w) => (
+                  <li key={w.id} className="creation-meta">
+                    “{w.outfit.name}” from {w.fromName}
+                  </li>
+                ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       {stream.length > 0 && (
         <section className="panel-section">
@@ -889,6 +930,7 @@ function WorldTab({
   const ws = snapshot.worldState;
   const features = snapshot.worldFeatures ?? [];
   const expeditions = snapshot.expeditions ?? [];
+  const companions = snapshot.companions ?? [];
   const creatureName = snapshot.creature?.name ?? 'Your PopPop';
 
   const kindBadge: Record<string, string> = {
@@ -896,6 +938,7 @@ function WorldTab({
     cavern: 'Underground',
     sculpt: 'Terrain',
     cosmos: 'Cosmos',
+    settlement: 'City / Settlement',
   };
 
   return (
@@ -930,9 +973,9 @@ function WorldTab({
       </section>
 
       <section className="panel-section">
-        <h2 className="eyebrow">Shaped Land, Caverns &amp; Cosmos ({features.length})</h2>
+        <h2 className="eyebrow">Shaped Land &amp; Settlements ({features.length})</h2>
         {features.length === 0 ? (
-          <Empty>{`Nothing sculpted beyond the clearing yet. ${creatureName} can expand the land, dig underground caverns, raise islands, or paint the cosmos.`}</Empty>
+          <Empty>{`${creatureName} is still exploring what is right around the clearing.`}</Empty>
         ) : (
           <ul className="world-feature-list">
             {features.map((f) => {
@@ -970,10 +1013,38 @@ function WorldTab({
         )}
       </section>
 
+      {companions.length > 0 && (
+        <section className="panel-section">
+          <h2 className="eyebrow">Companions ({companions.length})</h2>
+          <ul className="world-feature-list">
+            {companions.map((comp) => (
+              <li key={comp.id} className="world-feature-card">
+                <div className="world-feature-head">
+                  <span className="creation-kind">{comp.role}</span>
+                  <span className="creation-meta">the {comp.species}</span>
+                </div>
+                <strong>{comp.name}</strong>
+                <p>{comp.personality}</p>
+                {comp.outfit && <span className="creation-meta">Wearing: {comp.outfit.name}</span>}
+                {onFocusPoint && (
+                  <button
+                    type="button"
+                    className="btn-inline"
+                    onClick={() => onFocusPoint(comp.homeX, 0.8, comp.homeZ)}
+                  >
+                    Focus camera
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section className="panel-section">
         <h2 className="eyebrow">Expeditions &amp; Voyages ({expeditions.length})</h2>
         {expeditions.length === 0 ? (
-          <Empty>{`${creatureName} has not logged any expeditions beneath the earth or across the cosmos yet.`}</Empty>
+          <Empty>{`${creatureName} has not logged any distant expeditions yet.`}</Empty>
         ) : (
           <ul className="world-feature-list">
             {expeditions.map((exp) => (
