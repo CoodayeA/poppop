@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GrowthStage } from '../../shared/catalog';
 import type { CreatureAbility, CreatureRecord, OutfitSpec, PublicAct } from '../../shared/types';
-import { createBlobShadow, disposeObject3D, flatStandard } from './utils';
+import { canvasTexture, createBlobShadow, createGlowHalo, disposeObject3D, flatStandard } from './utils';
 
 const SIZE_SCALE: Record<string, number> = { tiny: 0.86, small: 1.0, medium: 1.13 };
 const GROWTH_SCALE: Record<GrowthStage, number> = {
@@ -19,12 +19,123 @@ interface BodyShape {
 }
 
 const BODY_SHAPES: Record<string, BodyShape> = {
-  round: { rx: 0.62, ry: 0.62, rz: 0.6, geometry: () => new THREE.SphereGeometry(1, 16, 12) },
-  pear: { rx: 0.55, ry: 0.7, rz: 0.55, geometry: () => new THREE.SphereGeometry(1, 16, 12) },
-  noodle: { rx: 0.4, ry: 0.78, rz: 0.4, geometry: () => new THREE.SphereGeometry(1, 16, 12) },
-  bean: { rx: 0.74, ry: 0.48, rz: 0.48, geometry: () => new THREE.SphereGeometry(1, 16, 12) },
-  orb: { rx: 0.62, ry: 0.6, rz: 0.6, geometry: () => new THREE.IcosahedronGeometry(1, 1) },
+  round: { rx: 0.62, ry: 0.62, rz: 0.6, geometry: () => new THREE.SphereGeometry(1, 28, 20) },
+  pear: { rx: 0.56, ry: 0.7, rz: 0.56, geometry: () => new THREE.SphereGeometry(1, 28, 20) },
+  noodle: { rx: 0.42, ry: 0.78, rz: 0.42, geometry: () => new THREE.SphereGeometry(1, 28, 20) },
+  bean: { rx: 0.74, ry: 0.5, rz: 0.5, geometry: () => new THREE.SphereGeometry(1, 28, 20) },
+  orb: { rx: 0.62, ry: 0.6, rz: 0.6, geometry: () => new THREE.SphereGeometry(1, 28, 20) },
 };
+
+function plushStandard(color: THREE.ColorRepresentation, overrides: Partial<THREE.MeshStandardMaterialParameters> = {}): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({
+    color,
+    roughness: 0.68,
+    metalness: 0.02,
+    flatShading: false,
+    ...overrides,
+  });
+}
+
+function createBodyPatternTexture(mainHex: string, accentHex: string, pattern: string): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  return canvasTexture(256, 256, (ctx) => {
+    const grad = ctx.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, mainHex);
+    grad.addColorStop(1, mainHex);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+
+    // Subtle soft shading at bottom
+    const shade = ctx.createLinearGradient(0, 140, 0, 256);
+    shade.addColorStop(0, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, 'rgba(30,24,18,0.12)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, 256, 256);
+
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.28;
+    if (pattern === 'stripes') {
+      for (const y of [68, 128, 186]) {
+        ctx.beginPath();
+        ctx.roundRect(0, y - 10, 256, 20, 10);
+        ctx.fill();
+      }
+    } else if (pattern !== 'solid') {
+      const spots = [
+        [44, 72, 18], [192, 86, 22], [84, 152, 16], [168, 162, 20], [122, 62, 14], [220, 144, 15],
+      ];
+      for (const [x, y, r] of spots) {
+        ctx.beginPath();
+        ctx.ellipse(x, y, r * 1.15, r * 0.85, 0.2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+  });
+}
+
+function createWingGeometry(style: string): THREE.BufferGeometry {
+  const s = new THREE.Shape();
+  if (style === 'tiny') {
+    s.moveTo(0, 0);
+    s.bezierCurveTo(0.14, 0.22, 0.36, 0.24, 0.38, 0.04);
+    s.bezierCurveTo(0.36, -0.14, 0.16, -0.18, 0, -0.06);
+  } else if (style === 'broad') {
+    s.moveTo(0, 0.08);
+    s.bezierCurveTo(0.28, 0.56, 0.86, 0.52, 0.88, 0.06);
+    s.bezierCurveTo(0.84, -0.24, 0.54, -0.44, 0.36, -0.36);
+    s.bezierCurveTo(0.2, -0.32, 0.06, -0.18, 0, -0.1);
+  } else {
+    // Sculpted two-lobe lantern moth wing
+    s.moveTo(0, 0.1);
+    s.bezierCurveTo(0.26, 0.52, 0.86, 0.56, 0.92, 0.14);
+    s.bezierCurveTo(0.94, -0.08, 0.66, -0.18, 0.52, -0.16);
+    s.bezierCurveTo(0.7, -0.26, 0.64, -0.56, 0.34, -0.5);
+    s.bezierCurveTo(0.14, -0.46, 0.04, -0.24, 0, -0.12);
+  }
+  s.closePath();
+  return new THREE.ExtrudeGeometry(s, {
+    depth: 0.025,
+    bevelEnabled: true,
+    bevelThickness: 0.014,
+    bevelSize: 0.014,
+    bevelSegments: 2,
+    curveSegments: 14,
+  });
+}
+
+function createWingMaterial(accentHex: string, thirdHex: string): THREE.MeshStandardMaterial {
+  if (typeof document === 'undefined') {
+    return plushStandard(accentHex, { roughness: 0.55, side: THREE.DoubleSide });
+  }
+  const tex = canvasTexture(256, 256, (ctx) => {
+    const grad = ctx.createRadialGradient(90, 120, 12, 130, 128, 165);
+    grad.addColorStop(0, '#fff4d6');
+    grad.addColorStop(0.45, accentHex);
+    grad.addColorStop(1, thirdHex);
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+    // Soft glowing eye-spot on the wing
+    ctx.fillStyle = 'rgba(255, 243, 198, 0.65)';
+    ctx.beginPath();
+    ctx.arc(150, 96, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = thirdHex;
+    ctx.globalAlpha = 0.75;
+    ctx.beginPath();
+    ctx.arc(150, 96, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  });
+  return new THREE.MeshStandardMaterial({
+    map: tex,
+    emissive: new THREE.Color(accentHex),
+    emissiveIntensity: 0.14,
+    roughness: 0.52,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+}
 
 function hexOr(value: string | undefined, fallback: string): string {
   return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value : fallback;
@@ -48,7 +159,7 @@ function addMesh(
 }
 
 function ellipsoid(parent: THREE.Object3D, material: THREE.Material, rx: number, ry: number, rz: number, x: number, y: number, z: number): THREE.Mesh {
-  const mesh = addMesh(parent, new THREE.SphereGeometry(1, 12, 9), material, x, y, z);
+  const mesh = addMesh(parent, new THREE.SphereGeometry(1, 18, 14), material, x, y, z);
   mesh.scale.set(rx, ry, rz);
   return mesh;
 }
@@ -60,6 +171,7 @@ export class Creature {
   private readonly head = new THREE.Group();
   private readonly eyes: THREE.Mesh[] = [];
   private readonly legPivots: { pivot: THREE.Group; phase: number }[] = [];
+  private tailPivot: THREE.Group | null = null;
   private readonly wingPivots: { pivot: THREE.Group; side: number; baseRotY: number }[] = [];
   private readonly blobShadow: THREE.Mesh;
   private lookTarget: THREE.Vector3 | null = null;
@@ -179,47 +291,59 @@ export class Creature {
 
   private build(): void {
     const { body } = this.record;
-    const mainMat = flatStandard(hexOr(this.record.palette[0], '#9bbf7a'));
-    const accentMat = flatStandard(hexOr(this.record.palette[1], '#f1c46b'));
-    const thirdMat = flatStandard(hexOr(this.record.palette[2], '#3f4a3a'));
-    const darkMat = new THREE.MeshStandardMaterial({ color: '#2c2520', roughness: 0.3, metalness: 0.05 });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: '#fbf6e9', roughness: 0.35 });
+    const mainHex = hexOr(this.record.palette[0], '#9bbf7a');
+    const accentHex = hexOr(this.record.palette[1], '#f1c46b');
+    const thirdHex = hexOr(this.record.palette[2], '#5e6b58');
+    const bodyTex = createBodyPatternTexture(mainHex, accentHex, body.pattern);
+    const mainMat = plushStandard(bodyTex ? '#ffffff' : mainHex, bodyTex ? { map: bodyTex } : {});
+    const headMat = plushStandard(mainHex);
+    const accentMat = plushStandard(accentHex);
+    const thirdMat = plushStandard(thirdHex);
+    // Warm harmonized paw color (blended main + accent so legs never look like black sticks)
+    const pawColor = new THREE.Color(mainHex).lerp(new THREE.Color(accentHex), 0.42).lerp(new THREE.Color('#5a4838'), 0.22);
+    const pawMat = plushStandard(pawColor);
+    const bellyColor = new THREE.Color(mainHex).lerp(new THREE.Color('#fff7e6'), 0.62);
+    const bellyMat = plushStandard(bellyColor);
+    const darkMat = new THREE.MeshStandardMaterial({ color: '#1e1918', roughness: 0.1, metalness: 0.14 });
+    const whiteMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
     const cheekMat = new THREE.MeshBasicMaterial({
-      color: hexOr(this.record.palette[1], '#f1c46b'),
+      color: '#f49a9a',
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.52,
     });
 
     const shape = BODY_SHAPES[body.body] ?? BODY_SHAPES.round;
     const hasLegs = body.legs !== 'none';
-    const groundGap = hasLegs ? 0.34 : 0.24;
+    const groundGap = hasLegs ? 0.26 : 0.2;
     const bodyY = groundGap + shape.ry;
-    const headY = bodyY + shape.ry * 0.84;
+    const headY = bodyY + shape.ry * 0.92 + 0.08;
 
     // ---------------- torso ----------------
     const torso = addMesh(this.rig, shape.geometry(), mainMat, 0, bodyY, 0);
     torso.scale.set(shape.rx, shape.ry, shape.rz);
     torso.receiveShadow = true;
 
-    // Belly patch.
-    ellipsoid(this.rig, accentMat, shape.rx * 0.55, shape.ry * 0.62, 0.12, 0, bodyY - shape.ry * 0.05, shape.rz * 0.88);
+    // Soft cream plush belly patch
+    const belly = ellipsoid(this.rig, bellyMat, shape.rx * 0.56, shape.ry * 0.58, shape.rz * 0.34, 0, bodyY - shape.ry * 0.08, shape.rz * 0.72);
+    belly.castShadow = false;
 
-    // ---------------- legs ----------------
+    // ---------------- stubby plush paws ----------------
     if (hasLegs) {
-      const legXs = body.legs === 'two' ? [-0.23, 0.23] : body.legs === 'four' ? [-0.3, -0.16, 0.16, 0.3] : [-0.34, -0.2, -0.06, 0.06, 0.2, 0.34];
-      const legZs = body.legs === 'two' ? [0, 0] : body.legs === 'four' ? [-0.26, 0.26, -0.26, 0.26] : [-0.32, 0, 0.32, -0.32, 0, 0.32];
-      const legHeight = groundGap + shape.ry * 0.55;
+      const legXs = body.legs === 'two' ? [-0.24, 0.24] : body.legs === 'four' ? [-0.28, -0.18, 0.18, 0.28] : [-0.32, -0.22, -0.12, 0.12, 0.22, 0.32];
+      const legZs = body.legs === 'two' ? [0.04, 0.04] : body.legs === 'four' ? [-0.2, 0.22, -0.2, 0.22] : [-0.26, 0.02, 0.26, -0.26, 0.02, 0.26];
+      const legHeight = groundGap + shape.ry * 0.38;
+      const capLen = Math.max(0.06, legHeight - 0.2);
       legXs.forEach((lx, i) => {
         const lz = legZs[i] ?? 0;
         const pivot = new THREE.Group();
         pivot.position.set(lx, legHeight, lz * (shape.rz / 0.6));
-        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.065, legHeight, 6), thirdMat);
-        leg.position.set(0, -legHeight / 2, 0);
+        const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.1, capLen, 8, 14), pawMat);
+        leg.position.set(0, -legHeight * 0.45, 0);
         leg.castShadow = true;
         pivot.add(leg);
-        const foot = new THREE.Mesh(new THREE.SphereGeometry(0.095, 8, 6), thirdMat);
-        foot.scale.set(1, 0.55, 1.25);
-        foot.position.set(0, -legHeight + 0.055, 0.05);
+        const foot = new THREE.Mesh(new THREE.SphereGeometry(0.115, 14, 10), pawMat);
+        foot.scale.set(1.05, 0.62, 1.32);
+        foot.position.set(0, -legHeight + 0.07, 0.055);
         foot.castShadow = true;
         pivot.add(foot);
         this.rig.add(pivot);
@@ -230,129 +354,80 @@ export class Creature {
     // ---------------- tail ----------------
     if (body.tail !== 'none') {
       const tailZ = -shape.rz * 0.82;
+      const tailPivot = new THREE.Group();
+      tailPivot.position.set(0, bodyY, tailZ);
+      this.rig.add(tailPivot);
+      this.tailPivot = tailPivot;
       if (body.tail === 'thin') {
-        const tail = addMesh(this.rig, new THREE.CylinderGeometry(0.045, 0.06, 0.8, 5), accentMat, 0, bodyY - 0.1, tailZ - 0.28);
+        const tail = addMesh(tailPivot, new THREE.CylinderGeometry(0.045, 0.06, 0.8, 5), accentMat, 0, -0.1, -0.28);
         tail.rotation.x = -1.0;
       } else if (body.tail === 'bushy') {
-        ellipsoid(this.rig, accentMat, 0.24, 0.24, 0.28, 0, bodyY - 0.08, tailZ - 0.25);
-        ellipsoid(this.rig, accentMat, 0.19, 0.19, 0.22, 0, bodyY + 0.08, tailZ - 0.5);
-        ellipsoid(this.rig, accentMat, 0.14, 0.14, 0.18, 0, bodyY + 0.22, tailZ - 0.7);
+        ellipsoid(tailPivot, accentMat, 0.24, 0.24, 0.28, 0, -0.08, -0.25);
+        ellipsoid(tailPivot, accentMat, 0.19, 0.19, 0.22, 0, 0.08, -0.5);
+        ellipsoid(tailPivot, accentMat, 0.14, 0.14, 0.18, 0, 0.22, -0.7);
       } else if (body.tail === 'feathered') {
         for (let i = -1; i <= 1; i += 1) {
-          const feather = addMesh(this.rig, new THREE.ConeGeometry(0.14, 0.62, 5), i === 0 ? accentMat : thirdMat, i * 0.22, bodyY + 0.02, tailZ - 0.35);
+          const feather = addMesh(tailPivot, new THREE.ConeGeometry(0.14, 0.62, 5), i === 0 ? accentMat : thirdMat, i * 0.22, 0.02, -0.35);
           feather.rotation.x = -1.2;
           feather.rotation.z = i * 0.35;
           feather.scale.z = 0.45;
         }
       } else if (body.tail === 'curly') {
-        const curl = addMesh(this.rig, new THREE.TorusGeometry(0.22, 0.06, 6, 12, Math.PI * 1.55), accentMat, 0.08, bodyY + 0.02, tailZ - 0.22);
+        const curl = addMesh(tailPivot, new THREE.TorusGeometry(0.22, 0.06, 6, 12, Math.PI * 1.55), accentMat, 0.08, 0.02, -0.22);
         curl.rotation.x = Math.PI / 2;
         curl.rotation.z = 0.4;
       }
     }
 
-    // ---------------- wings ----------------
+    // ---------------- sculpted Bézier wings ----------------
     if (body.wings !== 'none') {
+      const wingGeo = createWingGeometry(body.wings);
+      const wingMat = createWingMaterial(accentHex, thirdHex);
       for (const side of [-1, 1]) {
         const wPivot = new THREE.Group();
-        wPivot.position.set(side * 0.22, bodyY + 0.24, -shape.rz * 0.56);
-        let baseRotY = 0;
-        if (body.wings === 'tiny') {
-          const wing = ellipsoid(wPivot, accentMat, 0.18, 0.27, 0.06, side * 0.16, -0.06, -0.04);
-          wing.rotation.z = side * 0.55;
-        } else if (body.wings === 'broad') {
-          const wing = ellipsoid(wPivot, accentMat, 0.5, 0.72, 0.07, side * 0.33, 0.04, -0.02);
-          wing.rotation.z = side * 0.65;
-          baseRotY = side * -0.35;
-        } else {
-          const wing = ellipsoid(wPivot, accentMat, 0.62, 0.5, 0.05, side * 0.34, 0.04, -0.02);
-          wing.rotation.z = side * 0.55;
-          baseRotY = side * -0.4;
-          const inner = ellipsoid(wPivot, thirdMat, 0.31, 0.27, 0.055, side * 0.4, 0.04, 0.0);
-          inner.rotation.z = side * 0.55;
-        }
+        wPivot.position.set(side * 0.18, bodyY + 0.22, -shape.rz * 0.58);
+        const wingMesh = new THREE.Mesh(wingGeo, wingMat);
+        wingMesh.scale.x = side;
+        wingMesh.castShadow = true;
+        wPivot.add(wingMesh);
+        const baseRotY = side * -0.45;
         wPivot.rotation.y = baseRotY;
         this.rig.add(wPivot);
         this.wingPivots.push({ pivot: wPivot, side, baseRotY });
       }
     }
 
-    // ---------------- pattern on torso ----------------
-    if (body.pattern !== 'solid') {
-      const spots = [
-        [0.55, 0.35],
-        [-0.65, 0.18],
-        [0.1, -0.35],
-        [-0.3, 0.65],
-        [0.86, -0.18],
-        [-0.12, 0.82],
-      ];
-      const count = body.pattern === 'patches' ? 3 : body.pattern === 'stripes' ? 0 : spots.length;
-      for (let i = 0; i < count; i += 1) {
-        const [theta, phi] = spots[i % spots.length];
-        const x = shape.rx * Math.cos(phi) * Math.sin(theta);
-        const y = shape.ry * Math.sin(phi);
-        const z = shape.rz * Math.cos(phi) * Math.cos(theta);
-        const dot = ellipsoid(
-          this.rig,
-          i % 2 === 0 ? accentMat : thirdMat,
-          body.pattern === 'patches' ? 0.19 : 0.11,
-          body.pattern === 'patches' ? 0.15 : 0.095,
-          0.055,
-          x,
-          bodyY + y,
-          z * 0.985 + 0.02,
-        );
-        dot.castShadow = false;
-      }
-      if (body.pattern === 'stripes') {
-        for (const frac of [-0.35, 0.05, 0.42]) {
-          const ringRadius = shape.rx * Math.sqrt(Math.max(0.05, 1 - (frac * 0.9) ** 2)) * 1.01;
-          const ring = addMesh(
-            this.rig,
-            new THREE.TorusGeometry(ringRadius, 0.045, 5, 22),
-            accentMat,
-            0,
-            bodyY + shape.ry * frac,
-            0,
-            false,
-          );
-          ring.rotation.x = Math.PI / 2;
-          ring.scale.z = shape.rz / shape.rx;
-        }
-      }
-    }
-
     // ---------------- head ----------------
-    this.head.position.set(0, headY, 0);
-    const headMesh = addMesh(this.head, new THREE.SphereGeometry(0.44, 16, 12), mainMat, 0, 0, 0);
-    headMesh.scale.set(1.02, 0.96, 0.96);
+    this.head.position.set(0, headY, 0.02);
+    const headMesh = addMesh(this.head, new THREE.SphereGeometry(0.47, 28, 20), headMat, 0, 0, 0);
+    headMesh.scale.set(1.06, 0.96, 0.98);
     headMesh.receiveShadow = true;
 
-    // Eyes.
+    // Glossy expressive eyes with dual catchlights
     for (const side of [-1, 1]) {
-      const eye = addMesh(this.head, new THREE.SphereGeometry(0.085, 10, 8), darkMat, side * 0.165, 0.055, 0.37, false);
-      eye.scale.set(0.95, this.eyeBaseScaleY, 0.85);
+      const eye = addMesh(this.head, new THREE.SphereGeometry(0.092, 16, 12), darkMat, side * 0.175, 0.06, 0.39, false);
+      eye.scale.set(0.96, this.eyeBaseScaleY, 0.82);
       this.eyes.push(eye);
-      const glint = addMesh(this.head, new THREE.SphereGeometry(0.026, 6, 4), whiteMat, side * 0.165 - 0.03, 0.095, 0.435, false);
-      glint.scale.set(1, 1, 0.7);
+      // Primary & secondary specular catchlights
+      addMesh(this.head, new THREE.SphereGeometry(0.029, 10, 8), whiteMat, side * 0.175 - 0.028, 0.102, 0.455, false);
+      addMesh(this.head, new THREE.SphereGeometry(0.014, 8, 6), whiteMat, side * 0.175 + 0.026, 0.035, 0.455, false);
     }
-    // Nose + smile.
-    addMesh(this.head, new THREE.SphereGeometry(0.048, 8, 6), darkMat, 0, -0.04, 0.43, false);
+    // Cute rounded nose + smile
+    addMesh(this.head, new THREE.SphereGeometry(0.042, 12, 8), darkMat, 0, -0.025, 0.455, false);
     const smile = addMesh(
       this.head,
-      new THREE.TorusGeometry(0.075, 0.012, 4, 10, Math.PI),
+      new THREE.TorusGeometry(0.068, 0.013, 8, 16, Math.PI),
       darkMat,
       0,
-      -0.115,
-      0.41,
+      -0.095,
+      0.435,
       false,
     );
     smile.rotation.z = Math.PI;
 
-    // Cheeks.
+    // Soft rosy blush cheeks
     for (const side of [-1, 1]) {
-      const cheek = ellipsoid(this.head, cheekMat, 0.1, 0.065, 0.03, side * 0.28, -0.06, 0.31);
+      const cheek = ellipsoid(this.head, cheekMat, 0.11, 0.065, 0.025, side * 0.295, -0.045, 0.35);
       cheek.castShadow = false;
     }
 
@@ -400,10 +475,21 @@ export class Creature {
           branch.rotation.z = side * -0.8;
         }
       } else if (body.horns === 'antennae') {
+        const bulbMat = new THREE.MeshStandardMaterial({
+          color: '#fff1bd',
+          emissive: accentHex,
+          emissiveIntensity: 0.95,
+          roughness: 0.25,
+        });
         for (const side of [-1, 1]) {
-          const stem = addMesh(this.head, new THREE.CylinderGeometry(0.018, 0.022, 0.55, 5), accentMat, side * 0.17, 0.62, 0.05);
-          stem.rotation.z = side * -0.15;
-          addMesh(this.head, new THREE.SphereGeometry(0.06, 8, 6), thirdMat, side * 0.215, 0.9, 0.05, false);
+          const curve = new THREE.CatmullRomCurve3([
+            new THREE.Vector3(side * 0.13, 0.38, 0.04),
+            new THREE.Vector3(side * 0.22, 0.62, 0.08),
+            new THREE.Vector3(side * 0.3, 0.78, 0.02),
+          ]);
+          addMesh(this.head, new THREE.TubeGeometry(curve, 14, 0.02, 8, false), accentMat, 0, 0, 0);
+          const bulb = addMesh(this.head, new THREE.SphereGeometry(0.062, 14, 10), bulbMat, side * 0.3, 0.79, 0.02, false);
+          bulb.add(createGlowHalo('#ffe599', 0.42, 0.55));
         }
       } else if (body.horns === 'crest') {
         for (let i = -1; i <= 1; i += 1) {
@@ -537,10 +623,13 @@ export class Creature {
         break;
       }
       case 'scarf': {
-        const neckY = bodyY + shape.ry * 0.72;
-        addMesh(this.rig, new THREE.TorusGeometry(shape.rx * 0.65, 0.11, 6, 14), matC, 0, neckY, 0).rotation.x = Math.PI / 2;
-        const tail = addMesh(this.rig, new THREE.BoxGeometry(0.18, 0.45, 0.06), matB, 0.26, neckY - 0.24, shape.rz * 0.65);
-        tail.rotation.z = -0.18;
+        const neckY = bodyY + shape.ry * 0.68;
+        const softScarf = plushStandard(hexOr(outfit.accentColor, '#d8a657'));
+        const softTail = plushStandard(hexOr(outfit.secondaryColor, '#f1c46b'));
+        addMesh(this.rig, new THREE.TorusGeometry(shape.rx * 0.6, 0.082, 12, 28), softScarf, 0, neckY, 0.02).rotation.x = Math.PI / 2;
+        const tail = addMesh(this.rig, new THREE.CapsuleGeometry(0.065, 0.28, 6, 12), softTail, 0.25, neckY - 0.2, shape.rz * 0.62);
+        tail.scale.set(1.25, 1, 0.45);
+        tail.rotation.z = -0.22;
         break;
       }
       case 'star_mantle': {
@@ -573,14 +662,17 @@ export class Creature {
         break;
       }
       case 'lantern_satchel': {
-        const bag = addMesh(this.rig, new THREE.BoxGeometry(0.24, 0.24, 0.14), matC, shape.rx * 0.95, bodyY - 0.12, 0.1);
-        bag.rotation.z = -0.15;
+        const pouchMat = plushStandard(hexOr(outfit.accentColor, '#9c6644'));
+        const bag = ellipsoid(this.rig, pouchMat, 0.13, 0.14, 0.085, shape.rx * 0.88, bodyY - 0.14, 0.14);
+        bag.rotation.z = -0.18;
         const glowMat = new THREE.MeshStandardMaterial({
-          color: hexOr(outfit.secondaryColor, '#ffd37a'),
+          color: '#fff1be',
           emissive: new THREE.Color(hexOr(outfit.secondaryColor, '#ffd37a')),
-          emissiveIntensity: 1.4,
+          emissiveIntensity: 1.35,
+          roughness: 0.2,
         });
-        addMesh(this.rig, new THREE.IcosahedronGeometry(0.09, 0), glowMat, shape.rx * 1.05, bodyY - 0.3, 0.16, false);
+        const miniLantern = addMesh(this.rig, new THREE.SphereGeometry(0.068, 12, 10), glowMat, shape.rx * 0.96, bodyY - 0.28, 0.18, false);
+        miniLantern.add(createGlowHalo('#ffd980', 0.48, 0.6));
         break;
       }
       case 'staff': {
@@ -799,6 +891,13 @@ export class Creature {
     const flapAmp = this.waveTimer > 0 ? 0.36 : act === 'play' || act === 'dance' ? 0.32 : isWalking ? 0.22 : isSleeping ? 0.04 : 0.09;
     for (const wp of this.wingPivots) {
       wp.pivot.rotation.y = wp.baseRotY + wp.side * Math.sin(elapsed * flapSpeed) * flapAmp;
+    }
+
+    // Tail wag: enthusiastic when greeting/playing, gentle when walking, still when asleep.
+    if (this.tailPivot) {
+      const wagSpeed = this.waveTimer > 0 || act === 'play' || act === 'dance' ? 11 : isWalking ? 6.2 : 2.4;
+      const wagAmp = isSleeping ? 0 : this.waveTimer > 0 || act === 'play' || act === 'dance' ? 0.38 : isWalking ? 0.14 : 0.07;
+      this.tailPivot.rotation.y = Math.sin(elapsed * wagSpeed) * wagAmp;
     }
 
     const headTilt = isSleeping ? 0.22 : isThinking ? Math.sin(elapsed * 0.7) * 0.07 : Math.sin(elapsed * 0.8) * 0.025;
