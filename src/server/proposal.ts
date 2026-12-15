@@ -1,16 +1,26 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import type { CoreProposalRequest } from '../shared/types';
 import type { BrainPrompts, CoreProposalBuildInput } from './brain/types';
 
 const TEXT_SOURCE_EXTENSIONS = /\.(ts|tsx|css|html|json)$/;
 const MAX_CONTEXT_FILE_BYTES = 120_000;
+export const MAX_PROPOSAL_TARGET_BYTES = 32_000;
+export const MAX_PROPOSAL_CONTEXT_BYTES = 28_000;
 
 export interface SourceFile {
   path: string;
   content: string;
 }
 
-/** Reads the current source tree for a proposal's context and target validation. */
+export interface ProposalContextSelection {
+  manifest: string[];
+  files: SourceFile[];
+  targetPath: string | null;
+  oversizedTarget?: { path: string; bytes: number };
+}
+
+/** Reads the current source tree for a proposal's manifest and target validation. */
 export function collectSourceFiles(root = process.cwd()): SourceFile[] {
   const results: SourceFile[] = [];
   const walk = (dir: string) => {
@@ -49,17 +59,125 @@ export function normalizeProposalPath(filePath: string): string | null {
   return cleaned;
 }
 
+function findDirectImports(file: SourceFile, byPath: Map<string, SourceFile>): SourceFile[] {
+  const dir = path.posix.dirname(file.path);
+  const imported: SourceFile[] = [];
+  const seen = new Set<string>([file.path]);
+  const pattern = /(?:import|export)\s+(?:[^'"]*\s+from\s+)?['"](\.[^'"]+)['"]/g;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(file.content)) !== null) {
+    const rawSpec = match[1];
+    const resolvedBase = path.posix.normalize(path.posix.join(dir, rawSpec));
+    const candidates = [
+      resolvedBase,
+      `${resolvedBase}.ts`,
+      `${resolvedBase}.tsx`,
+      `${resolvedBase}.css`,
+      `${resolvedBase}/index.ts`,
+      `${resolvedBase}/index.tsx`,
+    ];
+    for (const candidate of candidates) {
+      const found = byPath.get(candidate);
+      if (found && !seen.has(found.path)) {
+        seen.add(found.path);
+        imported.push(found);
+        break;
+      }
+    }
+    if (imported.length >= 3) break;
+  }
+  return imported;
+}
+
+/**
+ * Selects a bounded subset of source files for a core proposal prompt so drafting stays
+ * well within context and output limits instead of inlining the entire repository.
+ */
+export function selectProposalContext(
+  request: CoreProposalRequest,
+  allFiles: SourceFile[],
+): ProposalContextSelection {
+  const byPath = new Map(allFiles.map((file) => [file.path, file]));
+  const manifest = allFiles.map((file) => {
+    const lines = file.content.split('\n').length;
+    return `${file.path} (${lines} lines, ${file.content.length} bytes)`;
+  });
+
+  const normalized = request.file ? normalizeProposalPath(request.file) : null;
+  const requested = normalized ? byPath.get(normalized) ?? null : null;
+
+  if (requested && requested.content.length > MAX_PROPOSAL_TARGET_BYTES) {
+    return {
+      manifest,
+      files: [],
+      targetPath: requested.path,
+      oversizedTarget: { path: requested.path, bytes: requested.content.length },
+    };
+  }
+
+  const selected: SourceFile[] = [];
+  let totalBytes = 0;
+
+  const tryAdd = (file: SourceFile | undefined | null, allowExceed = false): boolean => {
+    if (!file) return false;
+    if (selected.some((existing) => existing.path === file.path)) return true;
+    if (!allowExceed && totalBytes + file.content.length > MAX_PROPOSAL_CONTEXT_BYTES) return false;
+    selected.push(file);
+    totalBytes += file.content.length;
+    return true;
+  };
+
+  if (requested) {
+    tryAdd(requested, true);
+    for (const dep of findDirectImports(requested, byPath)) {
+      if (selected.length >= 4) break;
+      tryAdd(dep);
+    }
+  } else {
+    const defaults = [
+      byPath.get('src/shared/catalog.ts'),
+      byPath.get('src/server/brain/prompts.ts'),
+      byPath.get('src/client/components/SidePanel.tsx'),
+    ];
+    for (const candidate of defaults) {
+      if (selected.length >= 2) break;
+      if (candidate && candidate.content.length <= MAX_PROPOSAL_TARGET_BYTES) {
+        tryAdd(candidate);
+      }
+    }
+    if (selected.length === 0) {
+      const smallest = [...allFiles]
+        .filter((f) => f.content.length <= MAX_PROPOSAL_TARGET_BYTES)
+        .sort((a, b) => a.content.length - b.content.length)[0];
+      tryAdd(smallest);
+    }
+  }
+
+  return {
+    manifest,
+    files: selected,
+    targetPath: requested?.path ?? selected[0]?.path ?? null,
+  };
+}
+
 export function buildCoreProposalPrompts(input: CoreProposalBuildInput): BrainPrompts {
+  const ownerName = input.ownerName?.trim() || 'the caretaker';
+  const manifestBlock =
+    input.manifest && input.manifest.length > 0
+      ? `<source_manifest>\n${input.manifest.join('\n')}\n</source_manifest>\n\n`
+      : '';
   const sourceBlock = input.source
     .map((file) => `<file path="${file.path}">\n${file.content}\n</file>`)
     .join('\n\n');
-  const preferred = input.request.file ? `The creature suggested looking at \`${input.request.file}\`; use it if it makes sense, otherwise choose the best existing file under src/.` : 'Choose the best existing file under src/.';
+  const preferred = input.request.file
+    ? `The creature suggested looking at \`${input.request.file}\`; use it if it makes sense, otherwise choose an existing file shown in the <file> blocks.`
+    : 'Choose the best existing file from the <file> blocks below.';
   const system = `You are the careful architect-hand of ${input.creatureName}, a ${input.species} living in the small self-hosted world of PopPop. ${input.creatureName} would like to change the core app that builds its world. You draft the actual implementation.
 
-The running code you are looking at:
+${manifestBlock}The relevant source files you are inspecting:
 ${sourceBlock}
 
-You must draft a focused, safe, high-quality change to exactly ONE existing source file under \`src/\`. Return the entire new contents of that file, not a diff. The change will be reviewed by the world's owner (Cody), automatically typechecked and tested in an isolated sandbox, and only deployed after a human explicitly approves it. Never claim it is already live.
+You must draft a focused, safe, high-quality change to exactly ONE existing source file shown in the <file> blocks above under \`src/\`. Return the entire new contents of that file, not a diff. The change will be reviewed by the world's owner (${ownerName}), automatically typechecked and tested in an isolated sandbox, and only deployed after a human explicitly approves it. Never claim it is already live.
 
 Hard rules:
 - Choose exactly one existing file path from the <file> blocks above. Only files under \`src/\` are allowed. Never edit tests, deploy files, secrets, lockfiles, or package manifests.

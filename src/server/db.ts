@@ -240,6 +240,99 @@ const MIGRATIONS: string[] = [
   ALTER TABLE proposals ADD COLUMN proposed_content TEXT NOT NULL DEFAULT '';
   ALTER TABLE proposals ADD COLUMN idea TEXT NOT NULL DEFAULT '';
   `,
+  `
+  ALTER TABLE notes ADD COLUMN sketch_json TEXT;
+
+  CREATE TABLE reactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    target_id INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    actor_key TEXT NOT NULL,
+    UNIQUE(target_kind, target_id, kind, actor_key)
+  );
+  CREATE INDEX idx_reactions_target ON reactions(target_kind, target_id);
+
+  CREATE TABLE nudges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    visitor_name TEXT,
+    actor_key TEXT NOT NULL,
+    seen_at TEXT
+  );
+  CREATE INDEX idx_nudges_ts ON nudges(ts);
+
+  CREATE TABLE visitor_ties (
+    actor_key TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    is_caretaker INTEGER NOT NULL DEFAULT 0,
+    interactions_count INTEGER NOT NULL DEFAULT 0,
+    affinity_note TEXT NOT NULL DEFAULT '',
+    last_seen_at TEXT NOT NULL
+  );
+
+  CREATE TABLE bench_sessions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    visitor_name TEXT,
+    actor_key TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    turns_json TEXT NOT NULL DEFAULT '[]',
+    summary TEXT
+  );
+  CREATE INDEX idx_bench_status ON bench_sessions(status);
+  `,
+  `
+  CREATE TABLE neighbors (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    handle TEXT NOT NULL UNIQUE,
+    slug TEXT NOT NULL,
+    server_url TEXT,
+    display_name TEXT NOT NULL,
+    species TEXT NOT NULL,
+    accent TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'hatchling',
+    relationship TEXT NOT NULL DEFAULT 'acquaintance',
+    visits_count INTEGER NOT NULL DEFAULT 0,
+    last_visited_at TEXT,
+    public_key TEXT,
+    blocked INTEGER NOT NULL DEFAULT 0,
+    introduced_by TEXT,
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_neighbors_handle ON neighbors(handle);
+
+  CREATE TABLE postcards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    peer_handle TEXT NOT NULL,
+    peer_name TEXT NOT NULL,
+    message TEXT NOT NULL,
+    sketch_json TEXT,
+    seen_at TEXT
+  );
+  CREATE INDEX idx_postcards_ts ON postcards(ts);
+
+  CREATE TABLE visits (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL UNIQUE,
+    direction TEXT NOT NULL,
+    peer_handle TEXT NOT NULL,
+    peer_name TEXT NOT NULL,
+    peer_appearance_json TEXT NOT NULL,
+    peer_stage TEXT NOT NULL DEFAULT 'hatchling',
+    status TEXT NOT NULL DEFAULT 'active',
+    started_at TEXT NOT NULL,
+    ended_at TEXT,
+    turns_json TEXT NOT NULL DEFAULT '[]',
+    summary TEXT
+  );
+  CREATE INDEX idx_visits_status ON visits(status);
+  `,
 ];
 
 export function migrate(db: Db): void {

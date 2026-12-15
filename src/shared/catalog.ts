@@ -6,6 +6,8 @@ export const PLACE_IDS = [
   'garden',
   'notice_post',
   'offering_stone',
+  'bench',
+  'waystone',
 ] as const;
 
 export type PlaceId = (typeof PLACE_IDS)[number];
@@ -71,6 +73,20 @@ export const PLACES: Record<PlaceId, PlaceDef> = {
     nav: { x: 2.1, z: 1.2 },
     feature: { x: 3.0, z: 1.8 },
   },
+  bench: {
+    id: 'bench',
+    name: 'The Tea Bench',
+    description: 'a low wooden bench by a warm lantern where a visitor and creature can sit for a few quiet minutes',
+    nav: { x: -2.5, z: -1.2 },
+    feature: { x: -3.8, z: -1.6 },
+  },
+  waystone: {
+    id: 'waystone',
+    name: 'The Waystone',
+    description: 'a mossy stone arch humming softly between neighboring clearings',
+    nav: { x: 8.6, z: -0.6 },
+    feature: { x: 10.6, z: -0.8 },
+  },
 };
 
 export const BODY_TYPES = ['round', 'pear', 'noodle', 'bean', 'orb'] as const;
@@ -100,6 +116,10 @@ export const OFFERING_IDS = [
   'ribbon',
   'honeycake',
   'acorn',
+  'wildflower_seed',
+  'glow_moss',
+  'colored_ink',
+  'tinker_gear',
 ] as const;
 
 export type OfferingId = (typeof OFFERING_IDS)[number];
@@ -168,6 +188,34 @@ export const OFFERINGS: Record<OfferingId, OfferingDef> = {
     emoji: '🌰',
     accent: '#a9744f',
     description: 'a perfect acorn with its cap still on',
+  },
+  wildflower_seed: {
+    id: 'wildflower_seed',
+    label: 'Wildflower Seed',
+    emoji: '🌱',
+    accent: '#7fa65a',
+    description: 'a pinch of wildflower seeds wrapped in paper',
+  },
+  glow_moss: {
+    id: 'glow_moss',
+    label: 'Glow-Moss',
+    emoji: '✨',
+    accent: '#72c48c',
+    description: 'a soft tuft of moss that holds a faint green light after dusk',
+  },
+  colored_ink: {
+    id: 'colored_ink',
+    label: 'Colored Ink',
+    emoji: '🖋️',
+    accent: '#566f9e',
+    description: 'a tiny corked bottle of deep blue-violet ink',
+  },
+  tinker_gear: {
+    id: 'tinker_gear',
+    label: 'Brass Gear',
+    emoji: '⚙️',
+    accent: '#c9964c',
+    description: 'a small toothed brass wheel from an old clock',
   },
 };
 
@@ -305,3 +353,114 @@ export const GROWTH_STAGES = [
 ] as const;
 
 export type GrowthStage = (typeof GROWTH_STAGES)[number]['id'];
+
+// ---------------------------------------------------------------------------
+// Multi-clearing, BYOK providers & policies
+
+export const PROVIDER_IDS = ['deepseek', 'openai', 'openrouter', 'custom'] as const;
+export type ProviderId = (typeof PROVIDER_IDS)[number];
+
+export interface ProviderPreset {
+  id: ProviderId;
+  label: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  supportsThinking: boolean;
+  supportsVision: boolean;
+  supportsDeepSeekTools: boolean;
+  description: string;
+}
+
+export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek',
+    defaultBaseUrl: 'https://api.deepseek.com',
+    defaultModel: 'deepseek-flash',
+    supportsThinking: true,
+    supportsVision: true,
+    supportsDeepSeekTools: true,
+    description: 'DeepSeek-V4.1-Flash with thinking, vision, and search/fetch.',
+  },
+  openai: {
+    id: 'openai',
+    label: 'OpenAI',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4.1-mini',
+    supportsThinking: false,
+    supportsVision: true,
+    supportsDeepSeekTools: false,
+    description: 'OpenAI Chat Completions with vision support.',
+  },
+  openrouter: {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'deepseek/deepseek-chat',
+    supportsThinking: false,
+    supportsVision: true,
+    supportsDeepSeekTools: false,
+    description: 'OpenRouter multi-model gateway via OpenAI-compatible API.',
+  },
+  custom: {
+    id: 'custom',
+    label: 'Custom OpenAI-Compatible',
+    defaultBaseUrl: '',
+    defaultModel: '',
+    supportsThinking: false,
+    supportsVision: false,
+    supportsDeepSeekTools: false,
+    description: 'Any OpenAI-compatible HTTPS endpoint (or local Ollama/vLLM in self-hosted mode).',
+  },
+};
+
+export const CLEARING_VISIBILITIES = ['public', 'unlisted', 'private'] as const;
+export type ClearingVisibility = (typeof CLEARING_VISIBILITIES)[number];
+
+export const BENCH_POLICIES = ['everyone', 'caretaker_only', 'off'] as const;
+export type BenchPolicy = (typeof BENCH_POLICIES)[number];
+
+export const RESERVED_SLUGS = new Set([
+  'api',
+  'ws',
+  'hatch',
+  'meadow',
+  'settings',
+  'auth',
+  'login',
+  'register',
+  'logout',
+  'admin',
+  'assets',
+  'public',
+  'c',
+]);
+
+// ---------------------------------------------------------------------------
+// Rich visitor interactions (nudges, reactions, sketch postcards, bench talk)
+
+export const REACTION_KINDS = ['warmth', 'wonder', 'quiet_nod', 'spark'] as const;
+export type ReactionKind = (typeof REACTION_KINDS)[number];
+
+export const REACTION_META: Record<ReactionKind, { label: string; glyph: string }> = {
+  warmth: { label: 'Warmth', glyph: '☀️' },
+  wonder: { label: 'Wonder', glyph: '✦' },
+  quiet_nod: { label: 'Quiet nod', glyph: '🍃' },
+  spark: { label: 'Spark', glyph: '✨' },
+};
+
+export const NUDGE_KINDS = ['chime', 'lantern', 'ripple'] as const;
+export type NudgeKind = (typeof NUDGE_KINDS)[number];
+
+export const NUDGE_META: Record<NudgeKind, { label: string; description: string }> = {
+  chime: { label: 'Ring the wind chime', description: 'a soft metallic shimmer under the old tree' },
+  lantern: { label: 'Warm the lantern', description: 'a golden flare at the tea bench' },
+  ripple: { label: 'Skip a pond ripple', description: 'a ring of light across still water' },
+};
+
+export const SKETCH_COLORS = ['#26231c', '#5f7d57', '#b4613e'] as const;
+export const MAX_SKETCH_STROKES = 24;
+export const MAX_SKETCH_POINTS = 64;
+export const BENCH_MAX_TURNS = 6;
+export const BENCH_TIMEOUT_MS = 5 * 60 * 1000;
+export const VISIT_MAX_TURNS = 6;

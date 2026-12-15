@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react';
-import type { WorldSnapshot } from '../../shared/types';
-import { OFFERINGS, PLACES, PROJECT_KINDS } from '../../shared/catalog';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactionCounts, WorldSnapshot } from '../../shared/types';
+import { OFFERINGS, PLACES, PROJECT_KINDS, REACTION_KINDS, REACTION_META, type ReactionKind } from '../../shared/catalog';
 import { capitalize, formatAge, formatDateTime, formatRelative } from '../lib/format';
 import { CloseIcon } from './Icons';
 
-export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'eyes' | 'visitors';
+export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'eyes' | 'visitors' | 'neighbors';
 
 interface SidePanelProps {
   snapshot: WorldSnapshot;
@@ -16,6 +16,50 @@ interface SidePanelProps {
   onOpenOffering: (id: number) => void;
   onOpenArtifact: (id: number) => void;
   onOpenCreation: (id: number) => void;
+  onToggleReaction?: (targetKind: 'artifact' | 'journal' | 'creation', targetId: number, kind: ReactionKind) => void;
+  onIntroduceNeighbor?: (handle: string) => Promise<void>;
+  onToggleBlockNeighbor?: (handle: string, blocked: boolean) => Promise<void>;
+  onSendPostcard?: (handle: string, message: string) => Promise<void>;
+  onStartVisit?: (handle: string) => Promise<void>;
+}
+
+function ReactionBar({
+  snapshot,
+  targetKind,
+  targetId,
+  onToggle,
+}: {
+  snapshot: WorldSnapshot;
+  targetKind: 'artifact' | 'journal' | 'creation';
+  targetId: number;
+  onToggle?: (targetKind: 'artifact' | 'journal' | 'creation', targetId: number, kind: ReactionKind) => void;
+}) {
+  if (!onToggle) return null;
+  const counts: ReactionCounts | undefined = snapshot.reactions?.[`${targetKind}:${targetId}`];
+  return (
+    <div className="reaction-bar" role="group" aria-label="Quiet reactions">
+      {REACTION_KINDS.map((kind) => {
+        const count = counts?.[kind] ?? 0;
+        const meta = REACTION_META[kind];
+        return (
+          <button
+            key={kind}
+            type="button"
+            className={`reaction-pill${count > 0 ? ' has-count' : ''}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggle(targetKind, targetId, kind);
+            }}
+            title={meta.label}
+          >
+            <span aria-hidden="true">{meta.glyph}</span>
+            <span>{meta.label}</span>
+            {count > 0 && <span className="reaction-count">{count}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 const TABS: { id: PanelTab; label: string }[] = [
@@ -26,10 +70,21 @@ const TABS: { id: PanelTab; label: string }[] = [
   { id: 'atelier', label: 'Atelier' },
   { id: 'eyes', label: 'Eyes' },
   { id: 'visitors', label: 'Visitors' },
+  { id: 'neighbors', label: 'Neighbors' },
 ];
 
 function Empty({ children }: { children: string }) {
   return <p className="empty-note">{children}</p>;
+}
+
+function safeExternalUrl(url: string | null): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 function GrowthMini({ snapshot }: { snapshot: WorldSnapshot }) {
@@ -133,7 +188,13 @@ function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
   );
 }
 
-function JournalTab({ snapshot }: { snapshot: WorldSnapshot }) {
+function JournalTab({
+  snapshot,
+  onToggleReaction,
+}: {
+  snapshot: WorldSnapshot;
+  onToggleReaction?: (targetKind: 'artifact' | 'journal' | 'creation', targetId: number, kind: ReactionKind) => void;
+}) {
   if (snapshot.journal.length === 0) {
     return (
       <div className="tab-content">
@@ -152,6 +213,7 @@ function JournalTab({ snapshot }: { snapshot: WorldSnapshot }) {
           </header>
           <h3>{entry.title}</h3>
           <p>{entry.body}</p>
+          <ReactionBar snapshot={snapshot} targetKind="journal" targetId={entry.id} onToggle={onToggleReaction} />
         </article>
       ))}
     </div>
@@ -245,9 +307,11 @@ function ProjectsTab({ snapshot }: { snapshot: WorldSnapshot }) {
 function ArtifactsTab({
   snapshot,
   onOpenArtifact,
+  onToggleReaction,
 }: {
   snapshot: WorldSnapshot;
   onOpenArtifact: (id: number) => void;
+  onToggleReaction?: (targetKind: 'artifact' | 'journal' | 'creation', targetId: number, kind: ReactionKind) => void;
 }) {
   if (snapshot.artifacts.length === 0) {
     return (
@@ -261,19 +325,21 @@ function ArtifactsTab({
       <p className="tab-intro">Things it made when the light was right.</p>
       <div className="artifact-grid">
         {snapshot.artifacts.map((artifact) => (
-          <button
-            type="button"
-            className="artifact-card"
-            key={artifact.id}
-            onClick={() => onOpenArtifact(artifact.id)}
-            aria-label={`Open painting: ${artifact.title}`}
-          >
-            <img src={artifact.imageUrl} alt={artifact.title} />
-            <span className="artifact-meta">
-              <span className="artifact-title">{artifact.title}</span>
-              <span className="artifact-date">{formatRelative(artifact.createdAt)}</span>
-            </span>
-          </button>
+          <div className="artifact-card-wrap" key={artifact.id}>
+            <button
+              type="button"
+              className="artifact-card"
+              onClick={() => onOpenArtifact(artifact.id)}
+              aria-label={`Open painting: ${artifact.title}`}
+            >
+              <img src={artifact.imageUrl} alt={artifact.title} />
+              <span className="artifact-meta">
+                <span className="artifact-title">{artifact.title}</span>
+                <span className="artifact-date">{formatRelative(artifact.createdAt)}</span>
+              </span>
+            </button>
+            <ReactionBar snapshot={snapshot} targetKind="artifact" targetId={artifact.id} onToggle={onToggleReaction} />
+          </div>
         ))}
       </div>
     </div>
@@ -404,6 +470,8 @@ function AtelierTab({
   snapshot: WorldSnapshot;
   onOpenCreation: (id: number) => void;
 }) {
+  const creatureName = snapshot.creature?.name ?? 'the creature';
+  const ownerName = snapshot.ownerName || 'the caretaker';
   const session = snapshot.liveAtelier;
   const statusLabel: Record<string, string> = {
     queued: 'queued',
@@ -436,7 +504,7 @@ function AtelierTab({
       <section className="panel-section first">
         <h2 className="eyebrow">Things it has made</h2>
         {snapshot.creations.length === 0 ? (
-          <Empty>Nothing yet. When Wick has an idea, the atelier will make it real.</Empty>
+          <Empty>{`Nothing yet. When ${creatureName} has an idea, the atelier will make it real.`}</Empty>
         ) : (
           <div className="creation-list">
             {snapshot.creations.map((creation) => (
@@ -462,60 +530,62 @@ function AtelierTab({
         )}
       </section>
 
-      <section className="panel-section">
-        <h2 className="eyebrow">Proposed core changes</h2>
-        {snapshot.proposals.length === 0 ? (
-          <Empty>No proposals yet. Core changes are drafted in a sandbox, tested, and left for Cody to approve.</Empty>
-        ) : (
-          <div className="proposal-list">
-            {snapshot.proposals.map((proposal) => {
-              const statusText: Record<string, string> = {
-                drafting: 'drafting',
-                testing: 'testing in the sandbox',
-                ready: 'waiting for Cody',
-                tests_failed: 'tests failed',
-                error: 'could not be built',
-                approved: 'approved',
-                rejected: 'set aside',
-                applied: 'deployed',
-              };
-              return (
-                <article key={proposal.id} className="proposal-card">
-                  <div className="proposal-top">
-                    <span className={`proposal-status ${proposal.status}`}>{statusText[proposal.status] ?? proposal.status}</span>
-                    <span className="proposal-file">{proposal.filePath || 'undecided'}</span>
-                  </div>
-                  <h3>{proposal.title}</h3>
-                  <p>{proposal.summary}</p>
-                  {proposal.status === 'ready' && proposal.testStatus === 'passed' && (
-                    <p className="proposal-note">
-                      Typecheck and all tests passed in the isolated sandbox. It is not live yet; Cody can approve the deploy.
-                    </p>
-                  )}
-                  {proposal.status === 'testing' && (
-                    <p className="proposal-note">The isolated sandbox is running typecheck and the test suite. Nothing has changed in the live world.</p>
-                  )}
-                  {proposal.diff && (
-                    <details className="proposal-details">
-                      <summary>See the proposed change</summary>
-                      <pre className="proposal-diff">{proposal.diff}</pre>
-                      <a className="proposal-download" href={`/api/proposals/${proposal.id}/file`} download>
-                        Download the complete proposed file
-                      </a>
-                      {proposal.testOutput && (
-                        <>
-                          <h4>Test output</h4>
-                          <pre className="proposal-tests">{proposal.testOutput}</pre>
-                        </>
-                      )}
-                    </details>
-                  )}
-                </article>
-              );
-            })}
-          </div>
-        )}
-      </section>
+      {(snapshot.proposalsEnabled || snapshot.proposals.length > 0) && (
+        <section className="panel-section">
+          <h2 className="eyebrow">Proposed core changes</h2>
+          {snapshot.proposals.length === 0 ? (
+            <Empty>{`No proposals yet. Core changes are drafted in a sandbox, tested, and left for ${ownerName} to approve.`}</Empty>
+          ) : (
+            <div className="proposal-list">
+              {snapshot.proposals.map((proposal) => {
+                const statusText: Record<string, string> = {
+                  drafting: 'drafting',
+                  testing: 'testing in the sandbox',
+                  ready: `waiting for ${ownerName}`,
+                  tests_failed: 'tests failed',
+                  error: 'could not be built',
+                  approved: 'approved',
+                  rejected: 'set aside',
+                  applied: 'deployed',
+                };
+                return (
+                  <article key={proposal.id} className="proposal-card">
+                    <div className="proposal-top">
+                      <span className={`proposal-status ${proposal.status}`}>{statusText[proposal.status] ?? proposal.status}</span>
+                      <span className="proposal-file">{proposal.filePath || 'undecided'}</span>
+                    </div>
+                    <h3>{proposal.title}</h3>
+                    <p>{proposal.summary}</p>
+                    {proposal.status === 'ready' && proposal.testStatus === 'passed' && (
+                      <p className="proposal-note">
+                        Typecheck and all tests passed in the isolated sandbox. It is not live yet; {ownerName} can approve the deploy.
+                      </p>
+                    )}
+                    {proposal.status === 'testing' && (
+                      <p className="proposal-note">The isolated sandbox is running typecheck and the test suite. Nothing has changed in the live world.</p>
+                    )}
+                    {proposal.diff && (
+                      <details className="proposal-details">
+                        <summary>See the proposed change</summary>
+                        <pre className="proposal-diff">{proposal.diff}</pre>
+                        <a className="proposal-download" href={`${snapshot.apiBase ?? '/api'}/proposals/${proposal.id}/file`} download>
+                          Download the complete proposed file
+                        </a>
+                        {proposal.testOutput && (
+                          <>
+                            <h4>Test output</h4>
+                            <pre className="proposal-tests">{proposal.testOutput}</pre>
+                          </>
+                        )}
+                      </details>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="panel-section">
         <h2 className="eyebrow">Readings &amp; notes</h2>
@@ -523,25 +593,28 @@ function AtelierTab({
           <Empty>Its library is empty for now. Ask it something later.</Empty>
         ) : (
           <ul className="library-list">
-            {snapshot.library.map((entry) => (
-              <li key={entry.id} className="library-item">
-                <div className="library-meta">
-                  <span className="library-kind">{entry.kind}</span>
-                  <span>{formatRelative(entry.createdAt)}</span>
-                </div>
-                <h3>
-                  {entry.url ? (
-                    <a href={entry.url} target="_blank" rel="noreferrer noopener">
-                      {entry.title}
-                    </a>
-                  ) : (
-                    entry.title
-                  )}
-                </h3>
-                <p>{entry.summary}</p>
-                {entry.query && <span className="library-query">searched: {entry.query}</span>}
-              </li>
-            ))}
+            {snapshot.library.map((entry) => {
+              const safeUrl = safeExternalUrl(entry.url);
+              return (
+                <li key={entry.id} className="library-item">
+                  <div className="library-meta">
+                    <span className="library-kind">{entry.kind}</span>
+                    <span>{formatRelative(entry.createdAt)}</span>
+                  </div>
+                  <h3>
+                    {safeUrl ? (
+                      <a href={safeUrl} target="_blank" rel="noreferrer noopener">
+                        {entry.title}
+                      </a>
+                    ) : (
+                      entry.title
+                    )}
+                  </h3>
+                  <p>{entry.summary}</p>
+                  {entry.query && <span className="library-query">searched: {entry.query}</span>}
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -550,6 +623,7 @@ function AtelierTab({
 }
 
 function EyesTab({ snapshot }: { snapshot: WorldSnapshot }) {
+  const creatureName = snapshot.creature?.name ?? 'the creature';
   return (
     <div className="tab-content">
       <section className="panel-section first">
@@ -558,8 +632,7 @@ function EyesTab({ snapshot }: { snapshot: WorldSnapshot }) {
           {snapshot.gaze[0] && <span className="studio-status done">{formatRelative(snapshot.gaze[0].createdAt)}</span>}
         </div>
         <p className="eyes-intro">
-          Real screenshots of the clearing, taken by a headless browser so Wick can look around and let what it sees
-          become thoughts, memories, and things to make.
+          {`Real screenshots of the clearing, taken by a headless browser so ${creatureName} can look around and let what it sees become thoughts, memories, and things to make.`}
         </p>
         {snapshot.gaze.length === 0 ? (
           <Empty>Its eyes are closed for now. The first view arrives shortly after it wakes.</Empty>
@@ -587,6 +660,212 @@ function EyesTab({ snapshot }: { snapshot: WorldSnapshot }) {
   );
 }
 
+function NeighborsTab({
+  snapshot,
+  onIntroduceNeighbor,
+  onToggleBlockNeighbor,
+  onSendPostcard,
+  onStartVisit,
+}: {
+  snapshot: WorldSnapshot;
+  onIntroduceNeighbor?: (handle: string) => Promise<void>;
+  onToggleBlockNeighbor?: (handle: string, blocked: boolean) => Promise<void>;
+  onSendPostcard?: (handle: string, message: string) => Promise<void>;
+  onStartVisit?: (handle: string) => Promise<void>;
+}) {
+  const [introHandle, setIntroHandle] = useState('');
+  const [postcardTarget, setPostcardTarget] = useState<string | null>(null);
+  const [postcardMsg, setPostcardMsg] = useState('');
+  const [busyHandle, setBusyHandle] = useState<string | null>(null);
+
+  const neighbors = snapshot.neighbors ?? [];
+  const postcards = snapshot.postcards ?? [];
+  const recentVisits = snapshot.recentVisits ?? [];
+  const activeVisit = snapshot.activeVisit ?? null;
+
+  const handleIntroduce = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onIntroduceNeighbor || !introHandle.trim()) return;
+    setBusyHandle('intro');
+    try {
+      await onIntroduceNeighbor(introHandle.trim());
+      setIntroHandle('');
+    } finally {
+      setBusyHandle(null);
+    }
+  };
+
+  const handlePostcard = async (e: React.FormEvent, handle: string) => {
+    e.preventDefault();
+    if (!onSendPostcard || !postcardMsg.trim()) return;
+    setBusyHandle(handle);
+    try {
+      await onSendPostcard(handle, postcardMsg.trim());
+      setPostcardMsg('');
+      setPostcardTarget(null);
+    } finally {
+      setBusyHandle(null);
+    }
+  };
+
+  return (
+    <div className="tab-content">
+      <section className="panel-section first">
+        <div className="studio-head">
+          <h2 className="eyebrow">Across The Waystone</h2>
+          {snapshot.handle && <span className="handle-badge">@{snapshot.handle}</span>}
+        </div>
+        {activeVisit && (
+          <div className="visit-live-card">
+            <p className="visit-live-title">
+              {activeVisit.direction === 'inbound'
+                ? `${activeVisit.peerName} stepped through The Waystone`
+                : `Visiting ${activeVisit.peerName} across The Waystone`}
+            </p>
+            <div className="visit-thread">
+              {activeVisit.turns.map((turn, idx) => (
+                <div key={idx} className={`visit-turn ${turn.speaker}`}>
+                  <span className="bench-speaker">{turn.name}</span>
+                  <p>{turn.text}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {snapshot.isOwner && onIntroduceNeighbor && (
+          <form className="intro-neighbor-form" onSubmit={handleIntroduce}>
+            <input
+              type="text"
+              placeholder="Introduce @slug or slug@domain"
+              value={introHandle}
+              onChange={(e) => setIntroHandle(e.target.value)}
+              maxLength={160}
+            />
+            <button type="submit" className="btn btn-primary" disabled={busyHandle === 'intro' || !introHandle.trim()}>
+              Introduce
+            </button>
+          </form>
+        )}
+      </section>
+
+      <section className="panel-section">
+        <h2 className="eyebrow">Neighbors ({neighbors.length})</h2>
+        {neighbors.length === 0 ? (
+          <Empty>No neighboring PopPops have crossed The Waystone yet.</Empty>
+        ) : (
+          <ul className="neighbor-list">
+            {neighbors.map((n) => (
+              <li key={n.id} className={`neighbor-card${n.blocked ? ' blocked' : ''}`}>
+                <div className="neighbor-head">
+                  <span className="neighbor-dot" style={{ backgroundColor: n.accent }} aria-hidden="true" />
+                  <div className="neighbor-id">
+                    <strong>{n.displayName}</strong>
+                    <span className="neighbor-handle">@{n.handle} · {n.species}</span>
+                  </div>
+                  <span className="neighbor-rel">{n.blocked ? 'blocked' : n.relationship.replace('_', ' ')}</span>
+                </div>
+                {snapshot.isOwner && (
+                  <div className="neighbor-actions">
+                    {!n.blocked && onStartVisit && (
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        disabled={busyHandle === n.handle || Boolean(activeVisit)}
+                        onClick={async () => {
+                          setBusyHandle(n.handle);
+                          try {
+                            await onStartVisit(n.handle);
+                          } finally {
+                            setBusyHandle(null);
+                          }
+                        }}
+                      >
+                        Visit
+                      </button>
+                    )}
+                    {!n.blocked && onSendPostcard && (
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        onClick={() => {
+                          setPostcardTarget((cur) => (cur === n.handle ? null : n.handle));
+                          setPostcardMsg('');
+                        }}
+                      >
+                        Postcard
+                      </button>
+                    )}
+                    {onToggleBlockNeighbor && (
+                      <button
+                        type="button"
+                        className="btn-inline subtle"
+                        disabled={busyHandle === n.handle}
+                        onClick={() => void onToggleBlockNeighbor(n.handle, !n.blocked)}
+                      >
+                        {n.blocked ? 'Unblock' : 'Block'}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {postcardTarget === n.handle && (
+                  <form className="postcard-inline-form" onSubmit={(e) => handlePostcard(e, n.handle)}>
+                    <input
+                      type="text"
+                      placeholder={`Write a postcard to ${n.displayName}…`}
+                      value={postcardMsg}
+                      onChange={(e) => setPostcardMsg(e.target.value)}
+                      maxLength={400}
+                    />
+                    <button type="submit" className="btn btn-primary" disabled={!postcardMsg.trim() || busyHandle === n.handle}>
+                      Send
+                    </button>
+                  </form>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="panel-section">
+        <h2 className="eyebrow">Postcards</h2>
+        {postcards.length === 0 ? (
+          <Empty>No postcards exchanged yet.</Empty>
+        ) : (
+          <ul className="postcard-list">
+            {postcards.map((p) => (
+              <li key={p.id} className="postcard-card">
+                <div className="postcard-meta">
+                  <span>{p.direction === 'inbound' ? `From ${p.peerName}` : `To ${p.peerName}`}</span>
+                  <span>{formatRelative(p.ts)}</span>
+                </div>
+                <p>{p.message}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {recentVisits.length > 0 && (
+        <section className="panel-section">
+          <h2 className="eyebrow">Recent visits</h2>
+          <ul className="postcard-list">
+            {recentVisits.map((v) => (
+              <li key={v.sessionId} className="postcard-card">
+                <div className="postcard-meta">
+                  <span>{v.direction === 'inbound' ? `${v.peerName} visited here` : `Visited ${v.peerName}`}</span>
+                  <span>{formatRelative(v.endedAt ?? v.startedAt)}</span>
+                </div>
+                <p>{v.summary ?? `${v.turns.length} lines exchanged.`}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
 export function SidePanel({
   snapshot,
   activeTab,
@@ -597,6 +876,11 @@ export function SidePanel({
   onOpenOffering,
   onOpenArtifact,
   onOpenCreation,
+  onToggleReaction,
+  onIntroduceNeighbor,
+  onToggleBlockNeighbor,
+  onSendPostcard,
+  onStartVisit,
 }: SidePanelProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -630,13 +914,24 @@ export function SidePanel({
       </nav>
       <div className="tab-body" ref={bodyRef} role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
         {activeTab === 'mind' && <MindTab snapshot={snapshot} />}
-        {activeTab === 'journal' && <JournalTab snapshot={snapshot} />}
+        {activeTab === 'journal' && <JournalTab snapshot={snapshot} onToggleReaction={onToggleReaction} />}
         {activeTab === 'projects' && <ProjectsTab snapshot={snapshot} />}
-        {activeTab === 'artifacts' && <ArtifactsTab snapshot={snapshot} onOpenArtifact={onOpenArtifact} />}
+        {activeTab === 'artifacts' && (
+          <ArtifactsTab snapshot={snapshot} onOpenArtifact={onOpenArtifact} onToggleReaction={onToggleReaction} />
+        )}
         {activeTab === 'atelier' && <AtelierTab snapshot={snapshot} onOpenCreation={onOpenCreation} />}
         {activeTab === 'eyes' && <EyesTab snapshot={snapshot} />}
         {activeTab === 'visitors' && (
           <VisitorsTab snapshot={snapshot} onOpenNote={onOpenNote} onOpenOffering={onOpenOffering} />
+        )}
+        {activeTab === 'neighbors' && (
+          <NeighborsTab
+            snapshot={snapshot}
+            onIntroduceNeighbor={onIntroduceNeighbor}
+            onToggleBlockNeighbor={onToggleBlockNeighbor}
+            onSendPostcard={onSendPostcard}
+            onStartVisit={onStartVisit}
+          />
         )}
       </div>
     </aside>

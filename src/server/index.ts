@@ -1,7 +1,5 @@
+import { ClearingManager } from './clearing-manager';
 import { loadConfig } from './config';
-import { openDb } from './db';
-import { Hub } from './hub';
-import { Runtime } from './runtime';
 import { buildApp } from './server';
 
 async function main(): Promise<void> {
@@ -12,19 +10,15 @@ async function main(): Promise<void> {
     // No .env file; rely on the process environment.
   }
   const config = loadConfig();
-  const db = openDb(config.dataDir);
-  const hub = new Hub();
-  const runtime = new Runtime(config, db, hub);
-  const app = await buildApp(runtime);
+  const manager = new ClearingManager(config);
+  const app = await buildApp(manager);
 
   const shutdown = async (signal: string) => {
     console.log(`[poppop] ${signal} received, closing`);
-    runtime.stop();
-    hub.closeAll();
+    manager.stop();
     try {
       await app.close();
     } finally {
-      db.close();
       process.exit(0);
     }
   };
@@ -32,10 +26,17 @@ async function main(): Promise<void> {
   process.on('SIGTERM', () => void shutdown('SIGTERM'));
 
   await app.listen({ host: config.host, port: config.port });
-  runtime.start();
-  console.log(
-    `[poppop] "${config.siteName}" is listening on http://${config.host}:${config.port} — brain: ${runtime.brain.mode} (${runtime.brain.model}), tz: ${config.worldTz}`,
-  );
+  manager.start();
+  const flagship = manager.getFlagshipOrNull()?.runtime ?? null;
+  if (flagship) {
+    console.log(
+      `[poppop] "${config.siteName}" (${config.deploymentMode} mode) listening on http://${config.host}:${config.port} — flagship brain: ${flagship.brain.mode} (${flagship.brain.model}), tz: ${config.worldTz}`,
+    );
+  } else {
+    console.log(
+      `[poppop] "${config.siteName}" (${config.deploymentMode} mode) listening on http://${config.host}:${config.port} — waiting for first caretaker onboarding at /`,
+    );
+  }
 }
 
 main().catch((error) => {

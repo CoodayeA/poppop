@@ -1,4 +1,4 @@
-poppop.itsmecody.com {
+{$PUBLIC_DOMAIN:poppop.itsmecody.com} {
 	encode zstd gzip
 	reverse_proxy poppop:3000 {
 		header_up X-Forwarded-For {remote_host}

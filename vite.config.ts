@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import path from 'node:path';
 
 export default defineConfig({
+  cacheDir: process.env.VITE_CACHE_DIR || undefined,
   plugins: [react()],
   root: path.resolve(import.meta.dirname),
   build: {

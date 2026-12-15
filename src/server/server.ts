@@ -1,23 +1,117 @@
-import Fastify, { type FastifyReply } from 'fastify';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import type { Runtime } from './runtime';
-import * as repo from './repo';
-import { OFFERING_IDS } from '../shared/catalog';
+import {
+  BENCH_POLICIES,
+  CLEARING_VISIBILITIES,
+  NUDGE_KINDS,
+  OFFERING_IDS,
+  PROVIDER_IDS,
+  REACTION_KINDS,
+} from '../shared/catalog';
+import { assertSameOrigin, registerAuthRoutes, resolveSessionUser } from './auth';
+import { testProviderConnection } from './brain/providers';
+import { sketchSpecSchema } from './brain/schema';
+import { ClearingManager } from './clearing-manager';
 import { HttpError } from './errors';
+import { FEDERATION_PROTOCOL } from './federation/protocol';
+import type { UserRecord } from './hub-db';
+import * as repo from './repo';
+import type { Runtime } from './runtime';
 
 const noteSchema = z.object({
   name: z.string().trim().max(24).optional().nullable(),
   body: z.string().trim().min(1).max(280),
+  sketch: sketchSpecSchema.nullable().optional(),
 });
 
 const offeringSchema = z.object({
   name: z.string().trim().max(24).optional().nullable(),
   item: z.enum(OFFERING_IDS),
   body: z.string().trim().max(140).optional().nullable(),
+});
+
+const nudgeSchema = z.object({
+  kind: z.enum(NUDGE_KINDS),
+  name: z.string().trim().max(24).optional().nullable(),
+});
+
+const reactionSchema = z.object({
+  targetKind: z.enum(['artifact', 'journal', 'creation']),
+  targetId: z.coerce.number().int().positive(),
+  kind: z.enum(REACTION_KINDS),
+});
+
+const benchStartSchema = z.object({
+  name: z.string().trim().max(24).optional().nullable(),
+});
+
+const benchMessageSchema = z.object({
+  body: z.string().trim().min(1).max(240),
+});
+
+const introduceNeighborSchema = z.object({
+  handle: z.string().trim().min(1).max(160),
+});
+
+const blockNeighborSchema = z.object({
+  handle: z.string().trim().min(1).max(160),
+  blocked: z.boolean(),
+});
+
+const socialPostcardSchema = z.object({
+  handle: z.string().trim().min(1).max(160),
+  message: z.string().trim().min(1).max(400),
+  sketch: sketchSpecSchema.nullable().optional(),
+});
+
+const socialVisitSchema = z.object({
+  handle: z.string().trim().min(1).max(160),
+  greeting: z.string().trim().max(260).optional(),
+});
+
+const hatchSchema = z.object({
+  slug: z.string().trim().min(3).max(30),
+  worldTz: z.string().trim().min(1).max(60).optional(),
+  visibility: z.enum(CLEARING_VISIBILITIES).optional(),
+  directoryListed: z.boolean().optional(),
+  whisper: z.string().trim().max(180).optional(),
+  brainMode: z.enum(['live', 'mock']),
+  provider: z.enum(PROVIDER_IDS).optional(),
+  providerBaseUrl: z.string().trim().max(240).optional(),
+  providerModel: z.string().trim().max(120).optional(),
+  apiKey: z.string().trim().max(240).optional(),
+  thinkingEffort: z.enum(['low', 'high', 'max']).optional(),
+  maxCallsPerHour: z.coerce.number().int().min(1).max(60).optional(),
+  maxCallsPerDay: z.coerce.number().int().min(1).max(500).optional(),
+  maxTokensPerDay: z.coerce.number().int().min(10_000).max(10_000_000).optional(),
+});
+
+const settingsPatchSchema = z.object({
+  visibility: z.enum(CLEARING_VISIBILITIES).optional(),
+  directoryListed: z.boolean().optional(),
+  worldTz: z.string().trim().min(1).max(60).optional(),
+  brainMode: z.enum(['live', 'mock']).optional(),
+  provider: z.enum(PROVIDER_IDS).optional(),
+  providerBaseUrl: z.string().trim().max(240).optional(),
+  providerModel: z.string().trim().max(120).optional(),
+  apiKey: z.string().trim().max(240).nullable().optional(),
+  thinkingEffort: z.enum(['low', 'high', 'max']).optional(),
+  maxCallsPerHour: z.coerce.number().int().min(1).max(60).optional(),
+  maxCallsPerDay: z.coerce.number().int().min(1).max(500).optional(),
+  maxTokensPerDay: z.coerce.number().int().min(10_000).max(10_000_000).optional(),
+  benchTalkPolicy: z.enum(BENCH_POLICIES).optional(),
+  paused: z.boolean().optional(),
+});
+
+const providerTestSchema = z.object({
+  provider: z.enum(PROVIDER_IDS),
+  baseUrl: z.string().trim().max(240).optional(),
+  model: z.string().trim().max(120).optional(),
+  apiKey: z.string().trim().max(240).optional(),
 });
 
 const limitSchema = z.coerce.number().int().min(1).max(300).default(100);
@@ -37,12 +131,13 @@ function zodMessage(error: z.ZodError): string {
     .join('; ');
 }
 
-export async function buildApp(runtime: Runtime) {
-  const config = runtime.config;
+export async function buildApp(target: Runtime | ClearingManager) {
+  const manager = target instanceof ClearingManager ? target : null;
+  const config = target.config;
   const app = Fastify({
     logger: config.nodeEnv === 'test' ? false : { level: 'warn' },
     trustProxy: config.trustProxy,
-    bodyLimit: 16 * 1024,
+    bodyLimit: 32 * 1024,
   });
 
   await app.register(fastifyWebsocket);
@@ -54,171 +149,714 @@ export async function buildApp(runtime: Runtime) {
     return payload;
   });
 
-  app.get('/api/health', async () => ({
-    ok: true,
-    version: '0.1.0',
-    status: runtime.getStatus(),
-    brain: runtime.brain.mode,
-    model: runtime.brain.model,
-  }));
+  const currentUser = (request: FastifyRequest): UserRecord | null => {
+    if (!manager) return null;
+    return resolveSessionUser(request, manager.hubDb);
+  };
 
-  app.get('/api/world', async (_request, reply) => {
-    reply.header('cache-control', 'no-store');
-    return runtime.getSnapshot();
+  const requireUser = (request: FastifyRequest): UserRecord => {
+    const user = currentUser(request);
+    if (!user) throw new HttpError(401, 'unauthorized', 'Please sign in first.');
+    return user;
+  };
+
+  const resolveClearing = (
+    slug: string | undefined,
+    user: UserRecord | null,
+  ): { runtime: Runtime; isOwner: boolean } => {
+    if (!manager) {
+      if (slug) throw new HttpError(404, 'not_found', 'No such clearing.');
+      return { runtime: target as Runtime, isOwner: false };
+    }
+    const managed = slug ? manager.getClearing(slug) : manager.getFlagshipOrNull();
+    if (!managed) {
+      if (!slug && manager.needsFlagshipOnboarding()) {
+        throw new HttpError(404, 'needs_onboarding', 'No flagship clearing has been hatched yet.');
+      }
+      throw new HttpError(404, 'not_found', 'No such clearing.');
+    }
+    if (!manager.canViewClearing(managed, user)) {
+      throw new HttpError(403, 'private_clearing', 'This clearing is private.');
+    }
+    return {
+      runtime: managed.runtime,
+      isOwner: manager.isOwner(managed.record, user),
+    };
+  };
+
+  const flagshipRuntime = (): Runtime | null =>
+    manager ? (manager.getFlagshipOrNull()?.runtime ?? null) : (target as Runtime);
+
+  app.get('/api/health', async () => {
+    const rt = flagshipRuntime();
+    if (!rt) {
+      return {
+        ok: true,
+        version: '0.2.0',
+        deploymentMode: config.deploymentMode,
+        status: 'onboarding',
+        needsOnboarding: true,
+        brain: config.brainMode,
+        model: config.deepseekModel,
+      };
+    }
+    return {
+      ok: true,
+      version: '0.2.0',
+      deploymentMode: config.deploymentMode,
+      status: rt.getStatus(),
+      needsOnboarding: false,
+      brain: rt.brain.mode,
+      model: rt.brain.model,
+    };
   });
 
-  app.get('/api/journal', async (request) => {
-    const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 100);
-    const limit = parsed.success ? parsed.data : 100;
-    return repo.listJournal(runtime.db, limit);
+  if (manager) {
+    registerAuthRoutes(app, {
+      hubDb: manager.hubDb,
+      config,
+      listOwnedClearings: (userId) => manager.listOwnedClearings(userId),
+    });
+
+    app.get('/api/meadow', async (_request, reply) => {
+      reply.header('cache-control', 'no-store');
+      return {
+        deploymentMode: config.deploymentMode,
+        needsOnboarding: manager.needsFlagshipOnboarding(),
+        clearings: manager.listPublicClearings(),
+      };
+    });
+
+    app.post('/api/providers/test', async (request, reply) => {
+      assertSameOrigin(request, config);
+      requireUser(request);
+      const parsed = providerTestSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_provider', message: zodMessage(parsed.error) } });
+      }
+      return testProviderConnection(parsed.data, config.allowPrivateLlmUrls);
+    });
+
+    app.post('/api/clearings', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const parsed = hatchSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_hatch', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const summary = await manager.hatchClearing(user, parsed.data);
+        return reply.code(201).send(summary);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get<{ Params: { slug: string } }>('/api/clearings/:slug/settings', async (request, reply) => {
+      reply.header('cache-control', 'no-store');
+      const user = requireUser(request);
+      try {
+        return manager.getSettings(request.params.slug, user);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.patch<{ Params: { slug: string } }>('/api/clearings/:slug/settings', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const parsed = settingsPatchSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_settings', message: zodMessage(parsed.error) } });
+      }
+      try {
+        return await manager.updateClearingSettings(request.params.slug, user, parsed.data);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.delete<{ Params: { slug: string } }>('/api/clearings/:slug', async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      try {
+        manager.deleteClearing(request.params.slug, user);
+        return { ok: true };
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+  } else {
+    app.get('/api/auth/me', async () => ({ user: null, clearings: [] }));
+    app.get('/api/meadow', async () => ({ deploymentMode: config.deploymentMode, clearings: [] }));
+  }
+
+  // Shared clearing-scoped world routes (mounted at /api/* for flagship and /api/clearings/:slug/* for hosted clearings).
+  const registerWorldRoutes = (prefix: string) => {
+    const slugOf = (request: FastifyRequest): string | undefined =>
+      (request.params as { slug?: string } | undefined)?.slug;
+
+    app.get(`${prefix}/world`, async (request, reply) => {
+      try {
+        const { runtime, isOwner } = resolveClearing(slugOf(request), currentUser(request));
+        reply.header('cache-control', 'no-store');
+        return runtime.getSnapshot({ isOwner });
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/journal`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 100);
+        return repo.listJournal(runtime.db, parsed.success ? parsed.data : 100);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/artifacts`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 100);
+        return repo.listArtifacts(runtime.db, parsed.success ? parsed.data : 100);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/projects`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        return repo.listProjects(runtime.db, 100);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/proposals/:id/file`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const id = Number((request.params as { id: string }).id);
+        if (!Number.isInteger(id) || id <= 0) return reply.code(404).type('text/plain').send('No such proposal.');
+        const proposal = repo.getProposalRecord(runtime.db, id);
+        if (!proposal || !proposal.proposedContent) return reply.code(404).type('text/plain').send('No proposed file yet.');
+        const fileName = path.basename(proposal.filePath || `proposal-${id}.txt`).replace(/["\\\r\n]/g, '_');
+        reply.header('content-disposition', `attachment; filename="${fileName}"`);
+        reply.header('cache-control', 'no-store');
+        return reply.type('text/plain; charset=utf-8').send(proposal.proposedContent);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/gaze/:id/image`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const id = Number((request.params as { id: string }).id);
+        if (!Number.isInteger(id) || id <= 0) {
+          return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
+        }
+        const record = repo.getGazeRecord(runtime.db, id);
+        if (!record) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
+        const root = path.resolve(runtime.config.dataDir);
+        const absolute = path.resolve(root, record.filePath);
+        if (!absolute.startsWith(root + path.sep)) {
+          return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
+        }
+        try {
+          const image = readFileSync(absolute);
+          reply.header('cache-control', 'public, max-age=300');
+          return reply.type('image/jpeg').send(image);
+        } catch {
+          return reply.code(404).send({ error: { code: 'not_found', message: 'That gaze image is gone.' } });
+        }
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/creations`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        return repo.listPublicCreations(runtime.db, 100).map((c) => ({
+          ...c,
+          renderUrl: c.renderUrl && runtime.apiBase !== '/api' ? `${runtime.apiBase}${c.renderUrl.slice(4)}` : c.renderUrl,
+        }));
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/creations/:id`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const id = Number((request.params as { id: string }).id);
+        if (!Number.isInteger(id) || id <= 0) {
+          return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+        }
+        const record = repo.getCreationRecord(runtime.db, id);
+        if (!record || record.status !== 'active') {
+          return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+        }
+        const pub = repo.toPublicCreation(record);
+        if (pub.renderUrl && runtime.apiBase !== '/api') {
+          pub.renderUrl = `${runtime.apiBase}${pub.renderUrl.slice(4)}`;
+        }
+        return pub;
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/creations/:id/render`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const id = Number((request.params as { id: string }).id);
+        if (!Number.isInteger(id) || id <= 0) {
+          return reply.code(404).type('text/plain').send('No such creation.');
+        }
+        const record = repo.getCreationRecord(runtime.db, id);
+        if (!record || record.status !== 'active' || record.kind !== 'web') {
+          return reply.code(404).type('text/plain').send('No such creation.');
+        }
+        reply.header('content-type', 'text/html; charset=utf-8');
+        reply.header('cache-control', 'no-store');
+        reply.header(
+          'content-security-policy',
+          "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
+        );
+        return record.data;
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/notes`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 300);
+        return repo.listNotes(runtime.db, parsed.success ? parsed.data : 300);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/offerings`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 300);
+        return repo.listOfferings(runtime.db, parsed.success ? parsed.data : 300);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/artifacts/:id/image.svg`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const id = Number((request.params as { id: string }).id);
+        if (!Number.isInteger(id) || id <= 0) {
+          return reply.code(404).send({ error: { code: 'not_found', message: 'No such painting.' } });
+        }
+        const svg = runtime.getArtifactSvg(id);
+        if (!svg) return reply.code(404).send({ error: { code: 'not_found', message: 'No such painting.' } });
+        reply.header('content-type', 'image/svg+xml; charset=utf-8');
+        reply.header('cache-control', 'public, max-age=31536000, immutable');
+        return svg;
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/notes`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = noteSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_note', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const note = runtime.createNote(
+          {
+            name: parsed.data.name ?? user?.displayName ?? undefined,
+            body: parsed.data.body,
+            sketch: parsed.data.sketch ?? undefined,
+          },
+          request.ip,
+          new Date(),
+          { key: actorKey, isCaretaker: isOwner },
+        );
+        return reply.code(201).send(note);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/offerings`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = offeringSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_offering', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const offering = runtime.createOffering(
+          {
+            name: parsed.data.name ?? user?.displayName ?? undefined,
+            item: parsed.data.item,
+            body: parsed.data.body ?? undefined,
+          },
+          request.ip,
+          new Date(),
+          { key: actorKey, isCaretaker: isOwner },
+        );
+        return reply.code(201).send(offering);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/nudges`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = nudgeSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_nudge', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const nudge = runtime.sendNudge({
+          kind: parsed.data.kind,
+          visitorName: parsed.data.name ?? user?.displayName ?? null,
+          actorKey,
+        });
+        return reply.code(201).send(nudge);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/reactions`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = reactionSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_reaction', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        return runtime.toggleReaction({
+          targetKind: parsed.data.targetKind,
+          targetId: parsed.data.targetId,
+          kind: parsed.data.kind,
+          actorKey,
+        });
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/bench/start`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = benchStartSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_bench', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const session = runtime.startBenchSession({
+          actorKey,
+          visitorName: parsed.data.name ?? user?.displayName ?? null,
+          isCaretaker: isOwner,
+        });
+        return reply.code(201).send(session);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/bench/:id/message`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = benchMessageSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_bench_message', message: zodMessage(parsed.error) } });
+      }
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such bench visit.' } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        return await runtime.sendBenchMessage({
+          sessionId: id,
+          actorKey,
+          isCaretaker: isOwner,
+          body: parsed.data.body,
+        });
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/bench/:id/end`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such bench visit.' } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        return runtime.endBenchSession(id, actorKey, isOwner);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    const requireSocialManager = () => {
+      if (!manager) {
+        throw new HttpError(501, 'social_unavailable', 'Neighbor features require multi-clearing mode.');
+      }
+      return manager;
+    };
+
+    app.post(`${prefix}/neighbors/introduce`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = introduceNeighborSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_neighbor', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        if (!isOwner) throw new HttpError(403, 'forbidden', 'Only this clearing’s caretaker can introduce neighbors.');
+        return await requireSocialManager().social.introduceNeighbor(runtime.slug, parsed.data.handle, user?.displayName ?? 'caretaker');
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/neighbors/block`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = blockNeighborSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_neighbor', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        if (!isOwner) throw new HttpError(403, 'forbidden', 'Only this clearing’s caretaker can manage neighbor privacy.');
+        return requireSocialManager().social.setBlocked(runtime.slug, parsed.data.handle, parsed.data.blocked);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/social/postcard`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = socialPostcardSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_postcard', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        if (!isOwner) throw new HttpError(403, 'forbidden', 'Only this clearing’s caretaker can send neighbor postcards.');
+        const card = await requireSocialManager().social.sendPostcard(
+          runtime.slug,
+          parsed.data.handle,
+          parsed.data.message,
+          parsed.data.sketch ?? null,
+          'caretaker',
+        );
+        return reply.code(201).send(card);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/social/visit`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = socialVisitSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_visit', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        if (!isOwner) throw new HttpError(403, 'forbidden', 'Only this clearing’s caretaker can send their creature visiting.');
+        return await requireSocialManager().social.initiateVisit(
+          runtime.slug,
+          parsed.data.handle,
+          parsed.data.greeting,
+        );
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+  };
+
+  registerWorldRoutes('/api');
+  registerWorldRoutes('/api/clearings/:slug');
+
+  const wsConnectionsByIp = new Map<string, number>();
+  const MAX_WS_PER_IP = 8;
+  const wsPingTimer = setInterval(() => {
+    if (manager) {
+      for (const summary of manager.listPublicClearings()) {
+        if (summary.remote) continue;
+        const m = manager.getClearing(summary.slug);
+        if (m && m.runtime.hub.sweepLiveness()) m.runtime.broadcastPresence();
+      }
+      const flagship = manager.getFlagshipOrNull();
+      if (flagship && flagship.runtime.hub.sweepLiveness()) flagship.runtime.broadcastPresence();
+    } else {
+      const rt = flagshipRuntime();
+      if (rt && rt.hub.sweepLiveness()) rt.broadcastPresence();
+    }
+  }, 30_000);
+  app.addHook('onClose', async () => {
+    clearInterval(wsPingTimer);
+    manager?.relayServer?.closeAll();
   });
 
-  app.get('/api/artifacts', async (request) => {
-    const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 100);
-    const limit = parsed.success ? parsed.data : 100;
-    return repo.listArtifacts(runtime.db, limit);
-  });
+  if (manager && config.federationEnabled) {
+    app.get('/.well-known/poppop.json', async () => {
+      const clearings = manager
+        .listPublicClearings()
+        .filter((c) => !c.remote)
+        .map((c) => manager.getLocalActorCard(c.slug))
+        .filter(Boolean);
+      return {
+        protocol: FEDERATION_PROTOCOL,
+        siteName: config.siteName,
+        publicUrl: manager.getPublicOrigin(),
+        relaySupported: Boolean(manager.relayServer),
+        actors: clearings,
+      };
+    });
 
-  app.get('/api/projects', async () => repo.listProjects(runtime.db, 100));
+    app.get<{ Params: { slug: string } }>('/api/federation/actors/:slug', async (request, reply) => {
+      const slug = request.params.slug.toLowerCase();
+      const managed = manager.getClearing(slug);
+      if (!managed || managed.record.visibility === 'private') {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such public clearing.' } });
+      }
+      const card = manager.getLocalActorCard(slug);
+      if (!card) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'Creature has not hatched yet.' } });
+      }
+      return card;
+    });
 
-  app.get<{ Params: { id: string } }>('/api/proposals/:id/file', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) return reply.code(404).type('text/plain').send('No such proposal.');
-    const proposal = repo.getProposalRecord(runtime.db, id);
-    if (!proposal || !proposal.proposedContent) return reply.code(404).type('text/plain').send('No proposed file yet.');
-    const fileName = path.basename(proposal.filePath || `proposal-${id}.txt`).replace(/["\\\r\n]/g, '_');
-    reply.header('content-disposition', `attachment; filename="${fileName}"`);
-    reply.header('cache-control', 'no-store');
-    return reply.type('text/plain; charset=utf-8').send(proposal.proposedContent);
-  });
+    app.post('/api/federation/inbox', { config: { rawBody: false }, bodyLimit: 128 * 1024 }, async (request, reply) => {
+      try {
+        return await manager.handleFederatedEnvelope(request.body);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
 
-  app.get<{ Params: { id: string } }>('/api/gaze/:id/image', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
-    const record = repo.getGazeRecord(runtime.db, id);
-    if (!record) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
-    const root = path.resolve(runtime.config.dataDir);
-    const absolute = path.resolve(root, record.filePath);
-    if (!absolute.startsWith(root + path.sep)) return reply.code(404).send({ error: { code: 'not_found', message: 'No such gaze.' } });
+    if (manager.relayServer) {
+      app.get('/api/federation/relay', { websocket: true }, (socket) => {
+        manager.relayServer!.handleConnection(socket);
+      });
+    }
+  }
+
+  if (manager) {
+    app.get<{ Params: { slug: string } }>('/api/clearings/:slug/export', async (request, reply) => {
+      const user = requireUser(request);
+      try {
+        const bundle = manager.exportClearing(request.params.slug, user);
+        reply.header('cache-control', 'no-store');
+        reply.header('content-disposition', `attachment; filename="${bundle.slug}.poppop.json"`);
+        return bundle;
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post('/api/clearings/import', { bodyLimit: 16 * 1024 * 1024 }, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const user = requireUser(request);
+      const body = (request.body ?? {}) as {
+        bundle?: import('../shared/types').ClearingExportBundle;
+        slug?: string;
+      };
+      const bundle = body.bundle ?? (body as unknown as import('../shared/types').ClearingExportBundle);
+      try {
+        const summary = manager.importClearing(user, bundle, body.slug);
+        return reply.code(201).send(summary);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+  }
+
+  const handleWs = (socket: import('ws').WebSocket, request: FastifyRequest, slug?: string) => {
+    let resolved: { runtime: Runtime; isOwner: boolean };
     try {
-      const image = readFileSync(absolute);
-      reply.header('cache-control', 'public, max-age=300');
-      return reply.type('image/jpeg').send(image);
+      resolved = resolveClearing(slug, currentUser(request));
     } catch {
-      return reply.code(404).send({ error: { code: 'not_found', message: 'That gaze image is gone.' } });
+      try {
+        socket.close(1008, 'Clearing unavailable');
+      } catch {
+        // ignore
+      }
+      return;
     }
-  });
 
-  app.get('/api/creations', async () => repo.listPublicCreations(runtime.db, 100));
-
-  app.get<{ Params: { id: string } }>('/api/creations/:id', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+    const { runtime, isOwner } = resolved;
+    const query = (request.query ?? {}) as Record<string, unknown>;
+    const silent = query.gaze === '1' || query.gaze === 'true';
+    const ip = request.ip || 'unknown';
+    const activeForIp = wsConnectionsByIp.get(ip) ?? 0;
+    if (activeForIp >= MAX_WS_PER_IP) {
+      try {
+        socket.close(1008, 'Too many connections');
+      } catch {
+        // ignore
+      }
+      return;
     }
-    const record = repo.getCreationRecord(runtime.db, id);
-    if (!record || record.status !== 'active') {
-      return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
-    }
-    return repo.toPublicCreation(record);
-  });
-
-  app.get<{ Params: { id: string } }>('/api/creations/:id/render', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return reply.code(404).type('text/plain').send('No such creation.');
-    }
-    const record = repo.getCreationRecord(runtime.db, id);
-    if (!record || record.status !== 'active' || record.kind !== 'web') {
-      return reply.code(404).type('text/plain').send('No such creation.');
-    }
-    reply.header('content-type', 'text/html; charset=utf-8');
-    reply.header('cache-control', 'no-store');
-    // The document is untrusted, AI-authored code. It runs in an opaque-origin iframe with
-    // scripts allowed but all network access, forms, storage and top navigation denied.
-    reply.header(
-      'content-security-policy',
-      "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
-    );
-    return record.data;
-  });
-
-  app.get('/api/notes', async (request) => {
-    const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 300);
-    return repo.listNotes(runtime.db, parsed.success ? parsed.data : 300);
-  });
-
-  app.get('/api/offerings', async (request) => {
-    const parsed = limitSchema.safeParse((request.query as Record<string, unknown>).limit ?? 300);
-    return repo.listOfferings(runtime.db, parsed.success ? parsed.data : 300);
-  });
-
-  app.get<{ Params: { id: string } }>('/api/artifacts/:id/image.svg', async (request, reply) => {
-    const id = Number(request.params.id);
-    if (!Number.isInteger(id) || id <= 0) {
-      return reply.code(404).send({ error: { code: 'not_found', message: 'No such painting.' } });
-    }
-    const svg = runtime.getArtifactSvg(id);
-    if (!svg) return reply.code(404).send({ error: { code: 'not_found', message: 'No such painting.' } });
-    reply.header('content-type', 'image/svg+xml; charset=utf-8');
-    reply.header('cache-control', 'public, max-age=31536000, immutable');
-    return svg;
-  });
-
-  app.post('/api/notes', async (request, reply) => {
-    const parsed = noteSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: { code: 'invalid_note', message: zodMessage(parsed.error) } });
-    }
+    wsConnectionsByIp.set(ip, activeForIp + 1);
+    runtime.hub.add(socket, { silent });
     try {
-      const note = runtime.createNote(
-        { name: parsed.data.name ?? undefined, body: parsed.data.body },
-        request.ip,
-        new Date(),
-      );
-      return reply.code(201).send(note);
-    } catch (error) {
-      return sendRouteError(reply, error);
-    }
-  });
-
-  app.post('/api/offerings', async (request, reply) => {
-    const parsed = offeringSchema.safeParse(request.body);
-    if (!parsed.success) {
-      return reply.code(400).send({ error: { code: 'invalid_offering', message: zodMessage(parsed.error) } });
-    }
-    try {
-      const offering = runtime.createOffering(
-        {
-          name: parsed.data.name ?? undefined,
-          item: parsed.data.item,
-          body: parsed.data.body ?? undefined,
-        },
-        request.ip,
-        new Date(),
-      );
-      return reply.code(201).send(offering);
-    } catch (error) {
-      return sendRouteError(reply, error);
-    }
-  });
-
-  app.get('/ws', { websocket: true }, (socket) => {
-    runtime.hub.add(socket);
-    try {
-      socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot() }));
+      socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot({ isOwner }) }));
     } catch {
       // ignore immediate disconnects
     }
-    runtime.broadcastPresence();
+    if (!silent) runtime.broadcastPresence();
 
+    let cleaned = false;
     const cleanup = () => {
+      if (cleaned) return;
+      cleaned = true;
+      const nextCount = (wsConnectionsByIp.get(ip) ?? 1) - 1;
+      if (nextCount <= 0) wsConnectionsByIp.delete(ip);
+      else wsConnectionsByIp.set(ip, nextCount);
       runtime.hub.remove(socket);
-      runtime.broadcastPresence();
+      if (!silent) runtime.broadcastPresence();
     };
+    socket.on('pong', () => runtime.hub.markAlive(socket));
     socket.on('close', cleanup);
     socket.on('error', cleanup);
     socket.on('message', (raw) => {
+      runtime.hub.markAlive(socket);
       try {
         const parsed = JSON.parse(raw.toString()) as { type?: string };
         if (parsed.type === 'ping') socket.send(JSON.stringify({ type: 'pong' }));
@@ -226,10 +864,16 @@ export async function buildApp(runtime: Runtime) {
         // ignore malformed client messages
       }
     });
-  });
+  };
+
+  app.get('/ws', { websocket: true }, (socket, request) => handleWs(socket, request));
+  app.get<{ Params: { slug: string } }>('/ws/:slug', { websocket: true }, (socket, request) =>
+    handleWs(socket, request, request.params.slug),
+  );
 
   const clientRoot = path.resolve(process.cwd(), config.clientDist);
-  if (existsSync(path.join(clientRoot, 'index.html'))) {
+  const indexHtmlPath = path.join(clientRoot, 'index.html');
+  if (existsSync(indexHtmlPath)) {
     await app.register(fastifyStatic, {
       root: clientRoot,
       prefix: '/',
@@ -239,8 +883,11 @@ export async function buildApp(runtime: Runtime) {
   }
 
   app.setNotFoundHandler((request, reply) => {
-    if (request.url.startsWith('/api')) {
+    if (request.url.startsWith('/api') || request.url.startsWith('/ws')) {
       return reply.code(404).send({ error: { code: 'not_found', message: 'No such thing here.' } });
+    }
+    if (request.method === 'GET' && existsSync(indexHtmlPath)) {
+      return reply.type('text/html; charset=utf-8').send(readFileSync(indexHtmlPath, 'utf8'));
     }
     return reply.code(404).type('text/plain').send('Not found');
   });

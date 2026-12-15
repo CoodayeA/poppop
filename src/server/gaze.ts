@@ -1,7 +1,8 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { Browser } from 'playwright';
 import type { Config } from './config';
+import { atomicWriteFile } from './fs-utils';
 
 export interface GazeCapture {
   angle: string;
@@ -15,8 +16,9 @@ const VIEWS: { angle: string; caption: string }[] = [
 ];
 
 /**
- * Opens the public world in a headless Chromium and captures the screenshots that become Wick's eyes.
- * Playwright is imported lazily so test/mock runs never need a browser.
+ * Captures screenshots of the public world from Wick/creature viewpoints.
+ * Prefers a dedicated keyless Eyes sidecar service when EYES_SERVICE_URL is configured;
+ * falls back to local Playwright in bare-metal development.
  */
 export class GazeService {
   private browser: Browser | null = null;
@@ -30,7 +32,8 @@ export class GazeService {
   }
 
   private async getBrowser(): Promise<Browser | null> {
-    if (this.browser) return this.browser;
+    if (this.browser && this.browser.isConnected()) return this.browser;
+    this.browser = null;
     if (this.launching) return this.launching;
     this.launching = (async () => {
       try {
@@ -47,6 +50,9 @@ export class GazeService {
             '--disable-gpu-sandbox',
           ],
         });
+        browser.on('disconnected', () => {
+          if (this.browser === browser) this.browser = null;
+        });
         this.browser = browser;
         return browser;
       } catch (error) {
@@ -59,7 +65,49 @@ export class GazeService {
     return this.launching;
   }
 
-  async capture(): Promise<GazeCapture[]> {
+  private async captureViaSidecar(pathPrefix = ''): Promise<GazeCapture[]> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 90_000);
+    try {
+      const response = await fetch(`${this.config.eyesServiceUrl}/capture`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ angles: VIEWS.map((v) => v.angle), pathPrefix }),
+        signal: controller.signal,
+      });
+      if (!response.ok) {
+        throw new Error(`Eyes sidecar returned HTTP ${response.status}`);
+      }
+      const payload = (await response.json()) as {
+        captures?: { angle?: string; caption?: string; jpegBase64?: string }[];
+      };
+      await mkdir(this.gazeDir, { recursive: true });
+      const captures: GazeCapture[] = [];
+      for (const item of payload.captures ?? []) {
+        if (!item.angle || !item.jpegBase64) continue;
+        const angle = item.angle === 'creature' ? 'creature' : 'wide';
+        const fileName = `gaze-${Date.now()}-${angle}.jpg`;
+        const absolute = path.join(this.gazeDir, fileName);
+        atomicWriteFile(absolute, Buffer.from(item.jpegBase64, 'base64'));
+        captures.push({
+          angle,
+          caption: item.caption || VIEWS.find((v) => v.angle === angle)?.caption || 'A look at the clearing.',
+          filePath: path.posix.join('gaze', fileName),
+        });
+      }
+      return captures;
+    } catch (error) {
+      console.warn('[poppop] eyes sidecar capture failed:', error instanceof Error ? error.message : String(error));
+      return [];
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  async capture(pathPrefix = ''): Promise<GazeCapture[]> {
+    if (this.config.eyesServiceUrl) {
+      return this.captureViaSidecar(pathPrefix);
+    }
     const browser = await this.getBrowser();
     if (!browser) return [];
     await mkdir(this.gazeDir, { recursive: true });
@@ -67,7 +115,7 @@ export class GazeService {
     for (const view of VIEWS) {
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
       try {
-        await page.goto(`${this.baseUrl}/?gaze=${encodeURIComponent(view.angle)}`, {
+        await page.goto(`${this.baseUrl}${pathPrefix}/?gaze=${encodeURIComponent(view.angle)}`, {
           waitUntil: 'domcontentloaded',
           timeout: 60_000,
         });
@@ -77,7 +125,7 @@ export class GazeService {
         const fileName = `gaze-${Date.now()}-${view.angle}.jpg`;
         const absolute = path.join(this.gazeDir, fileName);
         const image = await page.screenshot({ type: 'jpeg', quality: 82 });
-        await writeFile(absolute, image);
+        atomicWriteFile(absolute, image);
         captures.push({ angle: view.angle, caption: view.caption, filePath: path.posix.join('gaze', fileName) });
       } catch (error) {
         console.warn('[poppop] a gaze failed:', error instanceof Error ? error.message : String(error));

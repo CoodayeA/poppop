@@ -1,5 +1,6 @@
 import type { Config } from '../config';
 import type { BrainUsage } from '../../shared/types';
+import { providerConfigFromAppConfig, type ResolvedProviderConfig } from './providers';
 
 export type ChatMessagePart =
   | { type: 'text'; text: string }
@@ -19,11 +20,13 @@ export interface ChatResult {
 export class LlmError extends Error {
   status: number | null;
   retryable: boolean;
-  constructor(message: string, opts: { status?: number | null; retryable?: boolean } = {}) {
+  usage?: BrainUsage;
+  constructor(message: string, opts: { status?: number | null; retryable?: boolean; usage?: BrainUsage } = {}) {
     super(message);
     this.name = 'LlmError';
     this.status = opts.status ?? null;
     this.retryable = opts.retryable ?? false;
+    this.usage = opts.usage;
   }
 }
 
@@ -34,23 +37,32 @@ function wait(ms: number): Promise<void> {
 const RETRYABLE_STATUS = new Set([408, 409, 425, 429, 500, 502, 503, 504]);
 
 export class LlmClient {
-  constructor(private readonly config: Config) {}
+  private readonly provider: ResolvedProviderConfig;
+
+  constructor(configOrProvider: Config | ResolvedProviderConfig) {
+    this.provider = 'baseUrl' in configOrProvider ? configOrProvider : providerConfigFromAppConfig(configOrProvider);
+  }
 
   async chat(
     messages: ChatMessage[],
     opts: { maxTokens: number; jsonMode?: boolean; thinking?: boolean },
   ): Promise<ChatResult> {
-    const { config } = this;
-    const url = `${config.deepseekBaseUrl}/chat/completions`;
+    const { provider } = this;
+    const url = `${provider.baseUrl}/chat/completions`;
     const body: Record<string, unknown> = {
-      model: config.deepseekModel,
+      model: provider.model,
       messages,
-      thinking: { type: opts.thinking === false ? 'disabled' : 'enabled' },
       max_tokens: opts.maxTokens,
       stream: false,
     };
+    if (provider.supportsThinking) {
+      body.thinking = { type: opts.thinking === false ? 'disabled' : 'enabled' };
+      if (opts.thinking !== false) body.reasoning_effort = provider.thinkingEffort;
+    }
     if (opts.jsonMode !== false) body.response_format = { type: 'json_object' };
-    if (opts.thinking !== false) body.reasoning_effort = config.thinkingEffort;
+
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (provider.apiKey) headers.authorization = `Bearer ${provider.apiKey}`;
 
     let lastError: unknown;
     for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -59,10 +71,7 @@ export class LlmClient {
       try {
         const response = await fetch(url, {
           method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${config.deepseekApiKey}`,
-          },
+          headers,
           body: JSON.stringify(body),
           signal: controller.signal,
         });
@@ -128,28 +137,42 @@ export class LlmClient {
     opts: { maxTokens: number; jsonMode?: boolean; thinking?: boolean },
     onDelta: (delta: string) => void,
   ): Promise<ChatResult> {
-    const { config } = this;
-    const url = `${config.deepseekBaseUrl}/chat/completions`;
+    const { provider } = this;
+    const url = `${provider.baseUrl}/chat/completions`;
     const body: Record<string, unknown> = {
-      model: config.deepseekModel,
+      model: provider.model,
       messages,
       max_tokens: opts.maxTokens,
       stream: true,
       stream_options: { include_usage: true },
-      thinking: { type: opts.thinking ? 'enabled' : 'disabled' },
     };
-    if (opts.thinking) body.reasoning_effort = config.thinkingEffort;
+    if (provider.supportsThinking) {
+      body.thinking = { type: opts.thinking ? 'enabled' : 'disabled' };
+      if (opts.thinking) body.reasoning_effort = provider.thinkingEffort;
+    }
     if (opts.jsonMode) body.response_format = { type: 'json_object' };
+
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (provider.apiKey) headers.authorization = `Bearer ${provider.apiKey}`;
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 180_000);
+    let content = '';
+    const usage: BrainUsage = { inputTokens: 0, outputTokens: 0 };
+    const estimatedInputTokens = Math.ceil(
+      messages.reduce((sum, m) => sum + (typeof m.content === 'string' ? m.content.length : 500), 0) / 4,
+    );
+    const resolveUsage = (): BrainUsage | undefined => {
+      if (usage.inputTokens + usage.outputTokens > 0) return usage;
+      if (content.length > 0) {
+        return { inputTokens: estimatedInputTokens, outputTokens: Math.ceil(content.length / 4) };
+      }
+      return undefined;
+    };
     try {
       const response = await fetch(url, {
         method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${config.deepseekApiKey}`,
-        },
+        headers,
         body: JSON.stringify(body),
         signal: controller.signal,
       });
@@ -172,9 +195,7 @@ export class LlmClient {
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
-      let content = '';
       let finishReason: string | null = null;
-      const usage: BrainUsage = { inputTokens: 0, outputTokens: 0 };
 
       const consumeLine = (line: string): boolean => {
         const trimmed = line.trim();
@@ -227,12 +248,17 @@ export class LlmClient {
 
       return { content, finishReason, usage };
     } catch (error) {
-      if (error instanceof LlmError) throw error;
+      const partialUsage = resolveUsage();
+      if (error instanceof LlmError) {
+        if (!error.usage && partialUsage) error.usage = partialUsage;
+        throw error;
+      }
       if (error instanceof Error && error.name === 'AbortError') {
-        throw new LlmError('DeepSeek stream timed out', { retryable: true });
+        throw new LlmError('DeepSeek stream timed out', { retryable: true, usage: partialUsage });
       }
       throw new LlmError(`DeepSeek stream failed: ${error instanceof Error ? error.message : String(error)}`, {
         retryable: true,
+        usage: partialUsage,
       });
     } finally {
       clearTimeout(timeout);

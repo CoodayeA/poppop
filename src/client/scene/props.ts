@@ -103,8 +103,32 @@ function noteTexture(note: Note): THREE.CanvasTexture {
 
     ctx.fillStyle = '#3b352c';
     ctx.font = '22px Georgia, "Times New Roman", serif';
-    const lines = wrappedLines(ctx, note.body, 216, 7);
+    const lines = wrappedLines(ctx, note.body, 216, note.sketch ? 3 : 7);
     lines.forEach((line, i) => ctx.fillText(line, 20, 72 + i * 30));
+
+    if (note.sketch && note.sketch.strokes.length > 0) {
+      ctx.save();
+      ctx.translate(48, 184);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
+      ctx.fillRect(0, 0, 160, 120);
+      ctx.strokeStyle = 'rgba(130, 108, 76, 0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(0, 0, 160, 120);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      for (const stroke of note.sketch.strokes) {
+        if (stroke.points.length < 2) continue;
+        ctx.strokeStyle = stroke.color;
+        ctx.beginPath();
+        ctx.moveTo(stroke.points[0][0], stroke.points[0][1]);
+        for (let i = 1; i < stroke.points.length; i += 1) {
+          ctx.lineTo(stroke.points[i][0], stroke.points[i][1]);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     ctx.fillStyle = 'rgba(110, 85, 55, 0.35)';
     ctx.fillRect(20, 318, 80, 2);
@@ -262,6 +286,55 @@ function buildOfferingProp(item: string): THREE.Group {
       const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.11, 4), flatStandard('#5f4529'));
       stem.position.y = 0.34;
       group.add(stem);
+      break;
+    }
+    case 'wildflower_seed': {
+      const packet = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.06, 0.26), flatStandard('#e8dec4'));
+      packet.position.y = 0.04;
+      packet.rotation.y = 0.3;
+      group.add(packet);
+      const sprout = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 5), flatStandard('#7fa65a'));
+      sprout.position.set(0.04, 0.13, 0);
+      group.add(sprout);
+      break;
+    }
+    case 'glow_moss': {
+      const mat = new THREE.MeshStandardMaterial({
+        color: '#5fa876',
+        emissive: '#72c48c',
+        emissiveIntensity: 0.75,
+        roughness: 0.75,
+        flatShading: true,
+      });
+      for (const [x, y, z, r] of [
+        [0, 0.09, 0, 0.13],
+        [0.11, 0.07, 0.05, 0.09],
+        [-0.09, 0.08, -0.05, 0.1],
+      ] as [number, number, number, number][]) {
+        const tuft = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), mat);
+        tuft.position.set(x, y, z);
+        group.add(tuft);
+      }
+      break;
+    }
+    case 'colored_ink': {
+      const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 0.22, 8), flatStandard('#384e77'));
+      bottle.position.y = 0.11;
+      group.add(bottle);
+      const cork = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.05, 0.08, 7), flatStandard('#b48a5a'));
+      cork.position.y = 0.25;
+      group.add(cork);
+      break;
+    }
+    case 'tinker_gear': {
+      const gearMat = flatStandard('#c9964c');
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.14, 0.038, 6, 12), gearMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.06;
+      group.add(ring);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.06, 6), gearMat);
+      hub.position.y = 0.06;
+      group.add(hub);
       break;
     }
     default: {

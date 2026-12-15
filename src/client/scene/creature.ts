@@ -1,8 +1,15 @@
 import * as THREE from 'three';
+import type { GrowthStage } from '../../shared/catalog';
 import type { CreatureRecord } from '../../shared/types';
 import { flatStandard } from './utils';
 
 const SIZE_SCALE: Record<string, number> = { tiny: 0.86, small: 1.0, medium: 1.13 };
+const GROWTH_SCALE: Record<GrowthStage, number> = {
+  hatchling: 0.85,
+  young: 0.96,
+  grown: 1.08,
+  elder: 1.2,
+};
 
 interface BodyShape {
   rx: number;
@@ -55,18 +62,27 @@ export class Creature {
   private eyeBaseScaleY = 1.15;
   private actType: string | null = null;
   private faceDir = 0;
+  private readonly baseSizeScale: number;
+  private growthScale = 1;
 
   constructor(readonly record: CreatureRecord) {
     this.root.add(this.rig);
     this.rig.add(this.head);
     this.build();
 
-    const size = SIZE_SCALE[record.body.size] ?? 1;
-    this.root.scale.setScalar(size * 1.32);
+    this.baseSizeScale = SIZE_SCALE[record.body.size] ?? 1;
+    this.root.scale.setScalar(this.baseSizeScale * this.growthScale * 1.32);
   }
 
   setAct(actType: string | null): void {
     this.actType = actType;
+  }
+
+  setGrowthStage(stage: GrowthStage | null): void {
+    const next = stage ? GROWTH_SCALE[stage] ?? 1 : 1;
+    if (next === this.growthScale) return;
+    this.growthScale = next;
+    this.root.scale.setScalar(this.baseSizeScale * this.growthScale * 1.32);
   }
 
   private build(): void {

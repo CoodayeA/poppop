@@ -20,6 +20,10 @@ const EDGE_LIST: [NavNodeId, NavNodeId][] = [
   ['garden', 'workshop'],
   ['workshop', 'pond'],
   ['hollow', 'notice_post'],
+  ['bench', 'hollow'],
+  ['bench', 'notice_post'],
+  ['pond', 'waystone'],
+  ['workshop', 'waystone'],
 ];
 
 export const NAV_EDGES: [NavNodeId, NavNodeId][] = EDGE_LIST;
@@ -33,6 +37,8 @@ const ADJACENCY: Record<NavNodeId, NavNodeId[]> = {
   garden: [],
   notice_post: [],
   offering_stone: [],
+  bench: [],
+  waystone: [],
 };
 
 for (const [a, b] of EDGE_LIST) {

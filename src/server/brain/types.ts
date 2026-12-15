@@ -1,5 +1,24 @@
 import type { BrainUsage, CreatureRecord, Weather } from '../../shared/types';
-import type { Belief, CoreProposal, CoreProposalRequest, Creation, GrowthInfo, JournalEntry, LibraryEntry, Note, Offering, Project } from '../../shared/types';
+import type {
+  Belief,
+  BenchReplyResult,
+  BenchTurn,
+  CoreProposal,
+  CoreProposalRequest,
+  Creation,
+  GrowthInfo,
+  JournalEntry,
+  LibraryEntry,
+  NeighborRecord,
+  Note,
+  NudgeEvent,
+  Offering,
+  PostcardRecord,
+  Project,
+  VisitorTie,
+  VisitTurn,
+  VisitTurnResult,
+} from '../../shared/types';
 import type { CreationKind } from '../../shared/catalog';
 import type { MemoryRow, EventRow } from '../repo';
 
@@ -10,6 +29,8 @@ export interface BrainPrompts {
 
 export interface WakeInput {
   siteName: string;
+  ownerName: string;
+  proposalsEnabled: boolean;
   timezone: string;
   nowIso: string;
   localTimeLabel: string;
@@ -36,6 +57,11 @@ export interface WakeInput {
   growth: GrowthInfo | null;
   gazeFrames: { angle: string; caption: string; createdAt: string; filePath: string }[];
   coreProposals: CoreProposal[];
+  unseenNudges?: NudgeEvent[];
+  visitorTies?: VisitorTie[];
+  reactionSummary?: string[];
+  neighbors?: NeighborRecord[];
+  unseenPostcards?: PostcardRecord[];
 }
 
 export interface ReflectionInput {
@@ -72,8 +98,10 @@ export interface AtelierBuildInput {
 export interface CoreProposalBuildInput {
   creatureName: string;
   species: string;
+  ownerName?: string;
   request: CoreProposalRequest;
   source: { path: string; content: string }[];
+  manifest?: string[];
 }
 
 export interface CoreProposalDraft {
@@ -81,6 +109,36 @@ export interface CoreProposalDraft {
   summary: string;
   file: string;
   content: string;
+}
+
+export interface BenchReplyInput {
+  siteName: string;
+  creature: CreatureRecord;
+  mood: string | null;
+  selfStory: string | null;
+  beliefs: Belief[];
+  visitorName: string | null;
+  isCaretaker: boolean;
+  history: BenchTurn[];
+  message: string;
+  turnNumber: number;
+  maxTurns: number;
+}
+
+export interface VisitTurnInput {
+  siteName: string;
+  creature: CreatureRecord;
+  mood: string | null;
+  selfStory: string | null;
+  beliefs: Belief[];
+  role: 'host' | 'guest';
+  peerName: string;
+  peerHandle: string;
+  peerSpecies: string;
+  relationship: string;
+  history: VisitTurn[];
+  turnNumber: number;
+  maxTurns: number;
 }
 
 export interface Brain {
@@ -93,4 +151,8 @@ export interface Brain {
   streamBuild?(input: AtelierBuildInput, onDelta: (delta: string) => void): Promise<BrainResult<string>>;
   /** Draft a proposed full-file replacement for a core app file. Never applied automatically. */
   proposeCore?(input: CoreProposalBuildInput): Promise<BrainResult<CoreProposalDraft>>;
+  /** Respond briefly while sitting at The Tea Bench with a visitor. */
+  benchReply?(input: BenchReplyInput): Promise<BrainResult<BenchReplyResult>>;
+  /** Speak one turn in a live creature-to-creature visit at The Waystone. */
+  visitTurn?(input: VisitTurnInput): Promise<BrainResult<VisitTurnResult>>;
 }

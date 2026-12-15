@@ -8,12 +8,15 @@ import {
   HORN_TYPES,
   LEG_TYPES,
   MAX_PLAN_ACTS,
+  MAX_SKETCH_POINTS,
+  MAX_SKETCH_STROKES,
   PAINTING_MOTIFS,
   PAINTING_STYLES,
   PATTERN_TYPES,
   PLACE_IDS,
   PROJECT_KIND_IDS,
   SIZE_TYPES,
+  SKETCH_COLORS,
   TAIL_TYPES,
   WING_TYPES,
 } from '../../shared/catalog';
@@ -172,6 +175,21 @@ export const wakeResponseSchema = z.object({
   atelier: atelierRequestSchema.nullable().optional(),
   research: researchRequestSchema.nullable().optional(),
   core_proposal: coreProposalRequestSchema.nullable().optional(),
+  social: z
+    .discriminatedUnion('action', [
+      z.object({
+        action: z.literal('send_postcard'),
+        to_handle: z.string().trim().min(1).max(160),
+        message: z.string().trim().min(1).max(400),
+      }),
+      z.object({
+        action: z.literal('visit'),
+        to_handle: z.string().trim().min(1).max(160),
+        greeting: z.string().trim().min(1).max(280),
+      }),
+    ])
+    .nullable()
+    .optional(),
 });
 
 export const reflectionResponseSchema = z.object({
@@ -217,4 +235,31 @@ export const coreProposalDraftSchema = z.object({
   summary: z.string().trim().min(1).max(1600),
   file: z.string().trim().min(1).max(200),
   content: z.string().min(1).max(200_000),
+});
+
+export const sketchStrokeSchema = z.object({
+  color: z.enum(SKETCH_COLORS),
+  points: z
+    .array(z.tuple([z.number().int().min(0).max(160), z.number().int().min(0).max(120)]))
+    .min(2)
+    .max(MAX_SKETCH_POINTS),
+});
+
+export const sketchSpecSchema = z.object({
+  width: z.literal(160),
+  height: z.literal(120),
+  strokes: z.array(sketchStrokeSchema).min(1).max(MAX_SKETCH_STROKES),
+});
+
+export const benchReplySchema = z.object({
+  reply: z.string().trim().min(1).max(360),
+  mood: z.string().trim().min(1).max(40).optional().nullable(),
+  wander_off: z.boolean().optional().default(false),
+});
+
+export const visitTurnSchema = z.object({
+  reply: z.string().trim().min(1).max(280),
+  mood: z.string().trim().min(1).max(40),
+  goodbye: z.boolean().optional().default(false),
+  memory: z.string().trim().min(1).max(220).nullable().optional(),
 });

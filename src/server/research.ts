@@ -20,6 +20,20 @@ function collapse(text: string, max: number): string {
   return text.replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/** Ensures stored and rendered external URLs only ever use http: or https:. */
+export function sanitizeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 async function callTool(config: Config, endpoint: 'search' | 'fetch', body: unknown): Promise<unknown> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 45_000);
@@ -94,11 +108,12 @@ function mockResearch(request: ResearchRequest): ResearchEntry[] {
     ];
   }
   if (request.url) {
+    const safeUrl = sanitizeHttpUrl(request.url);
     return [
       {
         kind: 'page',
         title: 'A page from elsewhere',
-        url: request.url,
+        url: safeUrl,
         summary: 'In live mode this page would be fetched and summarised for reading.',
         content: '',
         query: request.question ?? request.query ?? null,
@@ -147,7 +162,7 @@ export async function runResearch(config: Config, request: ResearchRequest): Pro
     };
     for (const item of (result.results ?? []).slice(0, 4)) {
       const title = item.title?.trim() || 'untitled result';
-      const url = item.url ?? null;
+      const url = sanitizeHttpUrl(item.url);
       const summary = item.summary?.trim() || item.snippet?.trim() || '';
       entries.push({
         kind: 'search',
@@ -162,16 +177,12 @@ export async function runResearch(config: Config, request: ResearchRequest): Pro
   }
 
   if (request.url) {
-    let parsed: URL;
-    try {
-      parsed = new URL(request.url);
-    } catch {
-      throw new Error('That is not a valid URL.');
+    const safeUrl = sanitizeHttpUrl(request.url);
+    if (!safeUrl) {
+      throw new Error('Only valid http and https pages can be read.');
     }
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      throw new Error('Only http and https pages can be read.');
-    }
-    const result = (await callTool(config, 'fetch', { url: parsed.toString() })) as {
+    const parsed = new URL(safeUrl);
+    const result = (await callTool(config, 'fetch', { url: safeUrl })) as {
       title?: string;
       content?: string;
     };
@@ -179,7 +190,7 @@ export async function runResearch(config: Config, request: ResearchRequest): Pro
     entries.push({
       kind: 'page',
       title: result.title?.trim() || parsed.hostname,
-      url: parsed.toString(),
+      url: safeUrl,
       summary: collapse(content || `(page at ${parsed.hostname})`, 1600),
       content: content.slice(0, MAX_FETCH_BYTES),
       query: request.question ?? request.query ?? null,

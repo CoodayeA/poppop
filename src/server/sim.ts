@@ -34,6 +34,7 @@ function actLabel(act: ResolvedAct): string {
       if (act.place === 'notice_post') return 'reading the notes';
       if (act.place === 'offering_stone') return 'studying the offerings';
       if (act.place === 'hollow') return 'resting by home';
+      if (act.place === 'bench') return 'sitting by the tea bench';
       return 'looking around';
     case 'think':
       return 'lost in thought';
@@ -259,6 +260,12 @@ export class Simulation {
       this.position = { ...NAV_NODES[fallback] };
       this.emitPosition(true);
     }
+  }
+
+  moveToPlace(place: PlaceId): void {
+    this.place = place;
+    this.position = { ...NAV_NODES[place] };
+    this.emitPosition(true);
   }
 
   activatePlan(planId: number, acts: ResolvedAct[], now = new Date()): void {

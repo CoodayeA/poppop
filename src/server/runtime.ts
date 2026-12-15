@@ -1,7 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-import { createTwoFilesPatch } from 'diff';
+import { createHash, randomBytes } from 'node:crypto';
 import { DateTime } from 'luxon';
 import type { Config } from './config';
 import type { Db } from './db';
@@ -14,47 +11,56 @@ import { Simulation, resolvePlan } from './sim';
 import { assembleReflectionContext, assembleWakeContext, localMoment } from './brain/context';
 import { createBrain } from './brain/index';
 import type { Brain } from './brain/types';
+import type { ResolvedProviderConfig } from './brain/providers';
 import { BrainValidationError, errorMessage } from './brain/errors';
+import { LlmError } from './brain/llm';
 import { FALLBACK_IDENTITY, fallbackWakeResponse } from './brain/fallback';
 import { normalizePalette } from './brain/schema';
 import { renderPainting } from './painting';
 import { HttpError } from './errors';
 import { awardSkills, getGrowthInfo, normalizeSkills, totalSkillXp } from './growth';
-import { runResearch } from './research';
-import { validateCreation, placeDisplayName } from './atelier';
-import { GazeService } from './gaze';
-import { collectSourceFiles, normalizeProposalPath } from './proposal';
+import { AtelierRunner } from './runners/atelier-runner';
+import { ProposalRunner } from './runners/proposal-runner';
+import { ResearchRunner } from './runners/research-runner';
+import { GazeRunner } from './runners/gaze-runner';
+import type { RunnerDeps } from './runners/types';
 import {
-  MAX_ACTIVE_CREATIONS,
-  MAX_CREATION_OFFSET,
-  MAX_GAZE_FRAMES,
+  BENCH_MAX_TURNS,
+  BENCH_TIMEOUT_MS,
   MAX_NOTE_LENGTH,
   MAX_OFFERING_MESSAGE,
   MAX_VISITOR_NAME,
   OFFERINGS,
   PLACES,
-  type CreationKind,
+  type BenchPolicy,
+  type ClearingVisibility,
+  type NudgeKind,
   type OfferingId,
   type PlaceId,
+  type ReactionKind,
   type SkillId,
 } from '../shared/catalog';
 import type {
-  AtelierRequest,
+  ActorCard,
+  BenchSession,
+  BenchTurn,
   BrainUsage,
-  CoreProposalRequest,
   CreatureRecord,
   Identity,
   JournalEntry,
-  LibraryEntry,
   LiveAtelierState,
   Note,
   NoteInput,
+  NudgeEvent,
   Offering,
   OfferingInput,
   RawAct,
-  ResearchRequest,
+  ReactionCounts,
   ResolvedAct,
+  SocialRequest,
   Thought,
+  VisitTurn,
+  VisitTurnResult,
   WakeResponse,
   Weather,
   WorldSnapshot,
@@ -62,9 +68,29 @@ import type {
 } from '../shared/types';
 
 const TICK_MS = 250;
+const LAZY_PLAN_POLL_MS = 5_000;
 const REFLECTION_MIN_WAKES = 8;
 const REFLECTION_MIN_MS = 6 * 3600 * 1000;
 const REFLECTION_ATTEMPT_GAP_MS = 30 * 60 * 1000;
+const PRUNE_INTERVAL_MS = 24 * 3600 * 1000;
+
+export interface RuntimeOptions {
+  slug?: string;
+  handle?: string;
+  apiBase?: string;
+  isFlagship?: boolean;
+  deploymentMode?: 'single' | 'multi';
+  visibility?: ClearingVisibility;
+  benchPolicy?: BenchPolicy;
+  benchCooldownMs?: number;
+  paused?: boolean;
+  lazyTick?: boolean;
+  providerConfig?: ResolvedProviderConfig;
+  genesisWhisper?: string | null;
+  eyesPathPrefix?: string;
+  onSocialAction?: (fromSlug: string, social: SocialRequest) => Promise<void>;
+  onGenesisComplete?: (slug: string) => void;
+}
 
 interface CommitInput {
   response: WakeResponse;
@@ -75,7 +101,10 @@ interface CommitInput {
   now: Date;
   markSeenNoteIds: number[];
   markSeenOfferingIds: number[];
+  markSeenNudgeIds: number[];
+  markSeenPostcardIds: number[];
   selectedMemoryIds: number[];
+  seenGazeFrameIds: number[];
 }
 
 interface CommitResult {
@@ -83,7 +112,6 @@ interface CommitResult {
   resolved: ResolvedAct[];
   mood: string;
 }
-
 
 function addAward(awards: Partial<Record<SkillId, number>>, skill: SkillId, amount: number): void {
   awards[skill] = (awards[skill] ?? 0) + amount;
@@ -166,27 +194,34 @@ export function initialSelfStory(identity: Identity): string {
     .join(' ');
 }
 
-
-function clampOffset(value: number | undefined): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
-  return Math.min(MAX_CREATION_OFFSET, Math.max(-MAX_CREATION_OFFSET, value));
-}
-
-function safeAccent(value: string | undefined, fallback: string): string {
-  if (value && /^#[0-9a-fA-F]{6}$/.test(value)) return value.toLowerCase();
-  return /^#[0-9a-fA-F]{6}$/.test(fallback) ? fallback.toLowerCase() : '#c98a3c';
-}
-
-function hashIp(ip: string): string {
-  return createHash('sha256').update(`poppop:${ip}`).digest('hex').slice(0, 32);
+function isBrainInstance(value: unknown): value is Brain {
+  return Boolean(value && typeof value === 'object' && 'wake' in value && 'genesis' in value);
 }
 
 export class Runtime {
-  readonly brain: Brain;
-  private readonly budget: BudgetGuard;
+  config: Config;
+  brain: Brain;
+  readonly slug: string;
+  readonly handle: string;
+  readonly apiBase: string;
+  readonly isFlagship: boolean;
+  readonly deploymentMode: 'single' | 'multi';
+  private visibility: ClearingVisibility;
+  private benchPolicy: BenchPolicy;
+  private readonly benchCooldownMs: number;
+  private paused: boolean;
+  private readonly lazyTick: boolean;
+  private readonly onSocialAction?: (fromSlug: string, social: SocialRequest) => Promise<void>;
+  private readonly onGenesisComplete?: (slug: string) => void;
+  private readonly nudgeHits = new Map<string, number>();
+
+  private budget: BudgetGuard;
   private readonly limiter = new RateLimiter();
   private readonly sim: Simulation;
-  private readonly gazeService: GazeService | null;
+  private readonly atelierRunner: AtelierRunner;
+  private readonly proposalRunner: ProposalRunner;
+  private readonly researchRunner: ResearchRunner;
+  private readonly gazeRunner: GazeRunner;
 
   private status: WorldStatus = 'awake';
   private weather: Weather = 'clear';
@@ -196,30 +231,44 @@ export class Runtime {
   private failureCount = 0;
   private lastWakeStartedAt = 0;
   private lastReflectAttemptAt = 0;
-  private liveAtelier: LiveAtelierState | null = null;
-  private atelierQueue: AtelierRequest[] = [];
-  private atelierRunning = false;
-  private proposalQueue: CoreProposalRequest[] = [];
-  private proposalRunning = false;
-  private proposalPollTimer: NodeJS.Timeout | null = null;
+  private ipSaltCache: string | null = null;
 
   private tickTimer: NodeJS.Timeout | null = null;
+  private lazyPlanTimer: NodeJS.Timeout | null = null;
   private weatherTimer: NodeJS.Timeout | null = null;
   private wakeTimer: NodeJS.Timeout | null = null;
   private budgetTimer: NodeJS.Timeout | null = null;
   private genesisRetryTimer: NodeJS.Timeout | null = null;
   private gazeTimer: NodeJS.Timeout | null = null;
   private gazeBootTimer: NodeJS.Timeout | null = null;
-  private gazeBusy = false;
+  private proposalPollTimer: NodeJS.Timeout | null = null;
+  private pruneTimer: NodeJS.Timeout | null = null;
 
   constructor(
-    readonly config: Config,
+    config: Config,
     readonly db: Db,
     readonly hub: Hub,
-    brain?: Brain,
+    brainOrOptions?: Brain | RuntimeOptions,
+    maybeOptions?: RuntimeOptions,
   ) {
-    this.brain = brain ?? createBrain(config);
-    this.gazeService = config.eyesEnabled ? new GazeService(config) : null;
+    const explicitBrain = isBrainInstance(brainOrOptions) ? brainOrOptions : undefined;
+    const opts = (isBrainInstance(brainOrOptions) ? maybeOptions : brainOrOptions) ?? {};
+
+    this.config = config;
+    this.slug = opts.slug ?? 'home';
+    this.handle = opts.handle ?? this.slug;
+    this.apiBase = opts.apiBase ?? '/api';
+    this.isFlagship = opts.isFlagship ?? true;
+    this.deploymentMode = opts.deploymentMode ?? config.deploymentMode;
+    this.visibility = opts.visibility ?? 'public';
+    this.benchPolicy = opts.benchPolicy ?? 'everyone';
+    this.benchCooldownMs = opts.benchCooldownMs ?? 5 * 60 * 1000;
+    this.paused = opts.paused ?? false;
+    this.lazyTick = opts.lazyTick ?? false;
+    this.onSocialAction = opts.onSocialAction;
+    this.onGenesisComplete = opts.onGenesisComplete;
+
+    this.brain = explicitBrain ?? createBrain(config, opts.providerConfig, opts.genesisWhisper);
     this.budget = new BudgetGuard(db, config);
     this.sim = new Simulation({
       onActChange: (act) => {
@@ -236,6 +285,95 @@ export class Runtime {
         this.queueWake('plan_end');
       },
     });
+
+    const self = this;
+    const runnerDeps: RunnerDeps = {
+      get config() {
+        return self.config;
+      },
+      get db() {
+        return self.db;
+      },
+      get brain() {
+        return self.brain;
+      },
+      get budget() {
+        return self.budget;
+      },
+      recordUsage: (kind, usage, now) => this.recordUsage(kind, usage, now),
+      recordErrorUsage: (kind, error, now) => this.recordErrorUsage(kind, error, now),
+      broadcastSnapshot: () => this.broadcastSnapshot(),
+      broadcastAtelier: (state) => this.broadcastAtelier(state),
+      captureGaze: () => this.gazeRunner.capture(),
+      log: (...args) => this.log(...args),
+      warn: (...args) => this.warn(...args),
+    };
+    this.atelierRunner = new AtelierRunner(runnerDeps);
+    this.proposalRunner = new ProposalRunner(runnerDeps);
+    this.researchRunner = new ResearchRunner(runnerDeps);
+    this.gazeRunner = new GazeRunner(runnerDeps, opts.eyesPathPrefix ?? '');
+  }
+
+  // -------------------------------------------------------------------------
+  // live reconfiguration (used by multi-clearing settings updates)
+
+  reconfigure(params: {
+    configPatch?: Partial<Config>;
+    providerConfig?: ResolvedProviderConfig;
+    visibility?: ClearingVisibility;
+    benchPolicy?: BenchPolicy;
+    paused?: boolean;
+  }): void {
+    if (params.configPatch) {
+      this.config = { ...this.config, ...params.configPatch };
+      this.budget = new BudgetGuard(this.db, this.config);
+    }
+    if (params.providerConfig) {
+      this.brain = createBrain(this.config, params.providerConfig);
+    }
+    if (params.visibility) {
+      this.visibility = params.visibility;
+    }
+    if (params.benchPolicy) {
+      this.benchPolicy = params.benchPolicy;
+    }
+    if (typeof params.paused === 'boolean') {
+      this.setPaused(params.paused);
+    } else {
+      this.broadcastSnapshot();
+      this.broadcastMeta();
+    }
+  }
+
+  setPaused(paused: boolean): void {
+    if (this.paused === paused) return;
+    this.paused = paused;
+    if (paused) {
+      if (this.wakeTimer) {
+        clearTimeout(this.wakeTimer);
+        this.wakeTimer = null;
+      }
+      if (repo.getCreature(this.db)) this.status = 'resting';
+      this.broadcastMeta();
+      this.broadcastSnapshot();
+      return;
+    }
+    if (repo.getCreature(this.db)) {
+      this.status = 'awake';
+      this.broadcastMeta();
+      this.broadcastSnapshot();
+      if (!this.sim.isActive()) this.queueWake('resume');
+    } else if (this.started && !this.genesisInFlight) {
+      void this.runGenesis();
+    }
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
+  getVisibility(): ClearingVisibility {
+    return this.visibility;
   }
 
   // -------------------------------------------------------------------------
@@ -249,24 +387,41 @@ export class Runtime {
     this.ensureWeather(now, false);
 
     this.tickTimer = setInterval(() => {
-      this.sim.tick(new Date());
+      if (!this.lazyTick || this.hub.count() > 0) {
+        this.sim.tick(new Date());
+      }
     }, TICK_MS);
+
+    if (this.lazyTick) {
+      this.lazyPlanTimer = setInterval(() => {
+        if (this.hub.count() === 0) {
+          this.sim.tick(new Date());
+        }
+      }, LAZY_PLAN_POLL_MS);
+    }
+
     this.weatherTimer = setInterval(() => {
       this.ensureWeather(new Date(), true);
     }, 60_000);
+    this.pruneTimer = setInterval(() => {
+      try {
+        repo.pruneHistory(this.db);
+      } catch (error) {
+        this.warn('history prune failed:', errorMessage(error));
+      }
+    }, PRUNE_INTERVAL_MS);
 
-    if (this.gazeService) {
-      // Open the creature's eyes shortly after boot and then at a steady, unhurried cadence.
-      this.gazeBootTimer = setTimeout(() => void this.captureGaze(), 6_000);
+    if (this.gazeRunner.isEnabled()) {
+      this.gazeBootTimer = setTimeout(() => void this.gazeRunner.capture(), 6_000);
       this.gazeTimer = setInterval(
-        () => void this.captureGaze(),
+        () => void this.gazeRunner.capture(),
         Math.max(30, this.config.gazeMinIntervalSeconds) * 1000,
       );
     }
 
-    if (this.config.proposalTestsEnabled) {
-      this.proposalPollTimer = setInterval(() => this.pollProposalResults(), 5_000);
-      this.pollProposalResults();
+    if (this.config.proposalTestsEnabled && this.config.proposalsEnabled) {
+      this.proposalPollTimer = setInterval(() => this.proposalRunner.pollResults(), 5_000);
+      this.proposalRunner.pollResults();
     }
 
     const creature = repo.getCreature(this.db);
@@ -274,13 +429,14 @@ export class Runtime {
       this.status = 'genesis';
       this.sim.setRestingPlace('hollow');
       this.broadcastMeta();
-      void this.runGenesis();
+      if (!this.paused) void this.runGenesis();
       return;
     }
 
     this.backfillLegacySkills(creature);
+    repo.pruneHistory(this.db);
 
-    this.status = 'awake';
+    this.status = this.paused ? 'resting' : 'awake';
     const active = repo.getActivePlan(this.db, now.toISOString());
     if (active && active.resolved && active.resolved.length > 0) {
       this.sim.activatePlan(active.id, active.resolved, now);
@@ -291,13 +447,14 @@ export class Runtime {
     const lastAct = latest?.resolved?.[latest.resolved.length - 1];
     const place = (lastAct?.place ?? creature.favoritePlace) as PlaceId;
     this.sim.setRestingPlace(place);
-    this.queueWake('startup');
+    if (!this.paused) this.queueWake('startup');
   }
 
   stop(): void {
     this.started = false;
     for (const timer of [
       this.tickTimer,
+      this.lazyPlanTimer,
       this.weatherTimer,
       this.wakeTimer,
       this.budgetTimer,
@@ -305,10 +462,12 @@ export class Runtime {
       this.gazeTimer,
       this.gazeBootTimer,
       this.proposalPollTimer,
+      this.pruneTimer,
     ]) {
       if (timer) clearTimeout(timer);
     }
     this.tickTimer = null;
+    this.lazyPlanTimer = null;
     this.weatherTimer = null;
     this.wakeTimer = null;
     this.budgetTimer = null;
@@ -316,7 +475,8 @@ export class Runtime {
     this.gazeTimer = null;
     this.gazeBootTimer = null;
     this.proposalPollTimer = null;
-    void this.gazeService?.close();
+    this.pruneTimer = null;
+    void this.gazeRunner.close();
   }
 
   getStatus(): WorldStatus {
@@ -324,15 +484,29 @@ export class Runtime {
   }
 
   private log(...args: unknown[]): void {
-    // A tiny, deliberately boring logger. Request bodies (visitor text) are never logged.
-    console.log('[poppop]', ...args);
+    console.log(`[poppop:${this.slug}]`, ...args);
   }
 
-  private warn(...args: unknown[]): void {
-    console.warn('[poppop]', ...args);
+  warn(...args: unknown[]): void {
+    console.warn(`[poppop:${this.slug}]`, ...args);
   }
 
-  /** Older worlds predate the growth system; let their existing history count once. */
+  hashActorIp(ip: string): string {
+    return this.hashIp(ip);
+  }
+
+  private hashIp(ip: string): string {
+    if (!this.ipSaltCache) {
+      let salt = repo.getMeta(this.db, 'ip_hash_salt');
+      if (!salt) {
+        salt = randomBytes(32).toString('hex');
+        repo.setMeta(this.db, 'ip_hash_salt', salt);
+      }
+      this.ipSaltCache = salt;
+    }
+    return createHash('sha256').update(`${this.ipSaltCache}:${ip}`).digest('hex').slice(0, 32);
+  }
+
   private backfillLegacySkills(creature: CreatureRecord): void {
     const current = normalizeSkills(repo.getCreatureSkills(this.db));
     if (totalSkillXp(current) > 0) return;
@@ -378,10 +552,37 @@ export class Runtime {
   // -------------------------------------------------------------------------
   // snapshots & broadcasts
 
-  getSnapshot(): WorldSnapshot {
+  private rewriteApiUrl(url: string): string {
+    if (this.apiBase === '/api') return url;
+    if (url.startsWith('/api/')) return `${this.apiBase}${url.slice(4)}`;
+    return url;
+  }
+
+  getSnapshot(opts: { isOwner?: boolean } = {}): WorldSnapshot {
     const now = new Date();
+    if (this.started && this.lazyTick && this.sim.isActive()) {
+      this.sim.tick(now);
+    }
+
+    const artifacts = repo.listArtifacts(this.db, 100).map((a) => ({
+      ...a,
+      imageUrl: this.rewriteApiUrl(a.imageUrl),
+    }));
+    const gaze = repo.listPublicGazeFrames(this.db, 8).map((g) => ({
+      ...g,
+      imageUrl: this.rewriteApiUrl(g.imageUrl),
+    }));
+
     const base: WorldSnapshot = {
       siteName: this.config.siteName,
+      ownerName: this.config.ownerName,
+      proposalsEnabled: this.config.proposalsEnabled,
+      slug: this.slug,
+      apiBase: this.apiBase,
+      deploymentMode: this.deploymentMode,
+      isOwner: opts.isOwner ?? false,
+      visibility: this.visibility,
+      paused: this.paused,
       creature: null,
       status: this.status,
       mood: repo.getMood(this.db),
@@ -400,18 +601,30 @@ export class Runtime {
       responses: repo.listResponses(this.db, 300),
       journal: repo.listJournal(this.db, 100),
       projects: repo.listProjects(this.db, 100),
-      artifacts: repo.listArtifacts(this.db, 100),
+      artifacts,
       thoughts: repo.listThoughts(this.db, 60),
       creations: [],
-      liveAtelier: this.liveAtelier,
+      liveAtelier: this.atelierRunner.getLiveState(),
       library: repo.listPublicLibrary(this.db, 24),
       growth: null,
-      gaze: repo.listPublicGazeFrames(this.db, 8),
+      gaze,
       proposals: repo.listPublicProposals(this.db, 8),
+      reactions: repo.getReactionCountsMap(this.db),
+      activeBench: this.getActiveBenchPublic(now),
+      benchPolicy: this.benchPolicy,
+      handle: this.handle,
+      neighbors: repo.listNeighbors(this.db, { includeBlocked: opts.isOwner ?? false }),
+      postcards: repo.listPostcards(this.db, 20),
+      activeVisit: repo.getActiveVisit(this.db),
+      recentVisits: repo.listRecentVisits(this.db, 10).filter((v) => v.status === 'ended').slice(0, 6),
     };
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
     const profile = repo.getProfile(this.db);
+    const creations = repo.listPublicCreations(this.db, 60).map((c) => ({
+      ...c,
+      renderUrl: c.renderUrl ? this.rewriteApiUrl(c.renderUrl) : null,
+    }));
     return {
       ...base,
       creature,
@@ -420,8 +633,42 @@ export class Runtime {
       position: this.sim.getPosition(),
       place: this.sim.getPlace(),
       act: this.sim.getCurrentAct(),
-      creations: repo.listPublicCreations(this.db, 60),
+      creations,
       growth: getGrowthInfo(this.db, now),
+    };
+  }
+
+  getSummaryFields(): {
+    creatureName: string | null;
+    creatureSpecies: string | null;
+    palette: string[];
+    mood: string | null;
+    actLabel: string | null;
+    growthStage: import('../shared/catalog').GrowthStage | null;
+    growthLabel: string | null;
+  } {
+    const creature = repo.getCreature(this.db);
+    if (!creature) {
+      return {
+        creatureName: null,
+        creatureSpecies: null,
+        palette: [],
+        mood: null,
+        actLabel: null,
+        growthStage: null,
+        growthLabel: null,
+      };
+    }
+    const growth = getGrowthInfo(this.db, new Date());
+    const act = this.sim.getCurrentAct();
+    return {
+      creatureName: creature.name,
+      creatureSpecies: creature.species,
+      palette: creature.palette,
+      mood: repo.getMood(this.db),
+      actLabel: act?.label ?? null,
+      growthStage: growth?.stage ?? null,
+      growthLabel: growth?.stageLabel ?? null,
     };
   }
 
@@ -440,11 +687,15 @@ export class Runtime {
     this.hub.broadcast({ type: 'presence', data: { count: this.hub.count() } });
   }
 
+  private broadcastAtelier(state: LiveAtelierState): void {
+    this.hub.broadcast({ type: 'atelier', data: { ...state } });
+  }
+
   // -------------------------------------------------------------------------
   // genesis
 
   private async runGenesis(): Promise<void> {
-    if (this.genesisInFlight) return;
+    if (this.genesisInFlight || this.paused) return;
     this.genesisInFlight = true;
     this.status = 'genesis';
 
@@ -498,6 +749,7 @@ export class Runtime {
     const creature = repo.getCreature(this.db);
     if (creature) this.sim.setRestingPlace(creature.favoritePlace);
     this.log(`genesis complete: ${identity.name} the ${identity.species}${usedFallback ? ' (fallback)' : ''}`);
+    this.onGenesisComplete?.(this.slug);
     this.broadcastSnapshot();
     this.broadcastMeta();
     this.queueWake('genesis');
@@ -525,7 +777,7 @@ export class Runtime {
     const delay = Math.max(1000, resumeAt.getTime() - Date.now() + 250);
     this.budgetTimer = setTimeout(() => {
       this.budgetTimer = null;
-      if (!this.started) return;
+      if (!this.started || this.paused) return;
       this.status = 'awake';
       this.broadcastMeta();
       this.log('budget window reopened');
@@ -534,7 +786,7 @@ export class Runtime {
   }
 
   private queueWake(trigger: string, delayMs = 0): void {
-    if (!this.started) return;
+    if (!this.started || this.paused) return;
     if (this.busy || this.genesisInFlight) return;
     if (this.status === 'genesis' || this.status === 'resting') return;
     if (this.sim.isActive()) return;
@@ -567,9 +819,11 @@ export class Runtime {
 
   private recordErrorUsage(kind: string, error: unknown, now: Date): void {
     if (this.brain.mode !== 'live') return;
-    if (error instanceof BrainValidationError) {
-      const total = error.usage.inputTokens + error.usage.outputTokens;
-      if (total > 0) this.recordUsage(kind, error.usage, now);
+    if (error instanceof BrainValidationError || (error instanceof LlmError && error.usage)) {
+      const usage = error.usage;
+      if (usage && usage.inputTokens + usage.outputTokens > 0) {
+        this.recordUsage(kind, usage, now);
+      }
     }
   }
 
@@ -622,7 +876,7 @@ export class Runtime {
   }
 
   private async runWake(trigger: string): Promise<void> {
-    if (this.busy || this.genesisInFlight) return;
+    if (this.busy || this.genesisInFlight || this.paused) return;
     if (!this.started) return;
     this.busy = true;
     this.lastWakeStartedAt = Date.now();
@@ -673,7 +927,10 @@ export class Runtime {
         now: finishedAt,
         markSeenNoteIds: assembled.unseenNoteIds,
         markSeenOfferingIds: assembled.unseenOfferingIds,
+        markSeenNudgeIds: assembled.unseenNudgeIds,
+        markSeenPostcardIds: assembled.unseenPostcardIds,
         selectedMemoryIds: assembled.selectedMemoryIds,
+        seenGazeFrameIds: assembled.seenGazeFrameIds,
       });
 
       this.failureCount = 0;
@@ -681,9 +938,14 @@ export class Runtime {
       this.sim.activatePlan(committed.planId, committed.resolved, finishedAt);
       this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
       this.broadcastMeta();
-      if (result.data.atelier) this.enqueueAtelier(result.data.atelier);
-      if (result.data.research) this.enqueueResearch(result.data.research);
-      if (result.data.core_proposal) this.enqueueProposal(result.data.core_proposal);
+      if (result.data.atelier) this.atelierRunner.enqueue(result.data.atelier);
+      if (result.data.research) this.researchRunner.enqueue(result.data.research);
+      if (result.data.core_proposal && this.config.proposalsEnabled) {
+        this.proposalRunner.enqueue(result.data.core_proposal);
+      }
+      if (result.data.social && this.onSocialAction) {
+        void this.onSocialAction(this.slug, result.data.social);
+      }
     } catch (error) {
       this.failureCount += 1;
       this.warn(`wake failed (${trigger}):`, errorMessage(error));
@@ -702,7 +964,7 @@ export class Runtime {
   }
 
   private scheduleRetry(delayMs = 30_000): void {
-    if (!this.started || this.wakeTimer) return;
+    if (!this.started || this.wakeTimer || this.paused) return;
     this.wakeTimer = setTimeout(() => {
       this.wakeTimer = null;
       void this.runWake('retry');
@@ -722,7 +984,10 @@ export class Runtime {
       now,
       markSeenNoteIds: [],
       markSeenOfferingIds: [],
+      markSeenNudgeIds: [],
+      markSeenPostcardIds: [],
       selectedMemoryIds: [],
+      seenGazeFrameIds: [],
     });
     this.sim.activatePlan(committed.planId, committed.resolved, now);
   }
@@ -741,7 +1006,6 @@ export class Runtime {
       const markNoteIds = new Set<number>(input.markSeenNoteIds);
       const markOfferingIds = new Set<number>(input.markSeenOfferingIds);
 
-      // Projects: start/abandon first, then apply build acts.
       if (response.project) {
         if (response.project.action === 'start') {
           const created = repo.createProject(this.db, response.project, ts);
@@ -787,7 +1051,6 @@ export class Runtime {
         }
       }
 
-      // Journal entries: write acts plus the optional top-level journal.
       const journalDrafts: { title: string; body: string }[] = [];
       for (const act of planActs) {
         if (act.type === 'write') journalDrafts.push({ title: act.title, body: act.body });
@@ -809,7 +1072,6 @@ export class Runtime {
         });
       }
 
-      // Paintings.
       for (const act of planActs) {
         if (act.type !== 'paint') continue;
         const artifact = repo.addArtifact(this.db, {
@@ -830,7 +1092,6 @@ export class Runtime {
         });
       }
 
-      // Replies to visitor notes/offerings.
       const replies = response.replies ?? [];
       for (const reply of replies.slice(0, 3)) {
         const match = /^(note|offering):(\d+)$/.exec(reply.to);
@@ -859,12 +1120,10 @@ export class Runtime {
         }
       }
 
-      // Memories.
       if (response.memories && response.memories.length > 0) {
         repo.addMemories(this.db, response.memories, ts);
       }
 
-      // Resolve the act plan with the projects that now exist.
       const currentPlace = (this.sim.getPlace() ?? creature.favoritePlace) as PlaceId;
       const projects = repo.listProjects(this.db, 50);
       const resolvedPlan = resolvePlan(planActs, {
@@ -912,519 +1171,26 @@ export class Runtime {
       repo.setMood(this.db, response.mood);
       if (markNoteIds.size > 0) repo.markNotesSeen(this.db, [...markNoteIds], ts);
       if (markOfferingIds.size > 0) repo.markOfferingsSeen(this.db, [...markOfferingIds], ts);
+      if (input.markSeenNudgeIds.length > 0) repo.markNudgesSeen(this.db, input.markSeenNudgeIds, ts);
+      if (input.markSeenPostcardIds.length > 0) repo.markPostcardsSeen(this.db, input.markSeenPostcardIds, ts);
       if (input.selectedMemoryIds.length > 0) repo.markMemoriesRecalled(this.db, input.selectedMemoryIds, ts);
+      if (input.seenGazeFrameIds.length > 0) repo.markGazeFramesSeen(this.db, input.seenGazeFrameIds, ts);
 
       return { planId: plan.id, resolved: resolvedPlan.acts, mood: response.mood };
     });
   }
 
-
-  // -------------------------------------------------------------------------
-  // eyes
-
-  /** Captures fresh screenshots of the clearing from Wick's viewpoint(s) and makes them public. */
-  private async captureGaze(): Promise<void> {
-    if (!this.gazeService || this.gazeBusy) return;
-    if (!repo.getCreature(this.db)) return;
-    this.gazeBusy = true;
-    try {
-      const captures = await this.gazeService.capture();
-      if (captures.length === 0) return;
-      const ts = new Date().toISOString();
-      for (const capture of captures) {
-        repo.addGazeFrame(this.db, {
-          angle: capture.angle,
-          filePath: capture.filePath,
-          caption: capture.caption,
-          ts,
-        });
-      }
-      // Keep only the most recent frames; old screenshots would otherwise grow the data directory forever.
-      for (const frame of repo.listGazeRecords(this.db, 200).slice(MAX_GAZE_FRAMES)) {
-        repo.deleteGazeRecord(this.db, frame.id);
-        rmSync(path.join(this.config.dataDir, frame.filePath), { force: true });
-      }
-      this.broadcastSnapshot();
-    } catch (error) {
-      this.warn('eyes failed:', errorMessage(error));
-    } finally {
-      this.gazeBusy = false;
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // core proposals (drafted in a separate sandbox; never applied automatically)
-
-  private updateProposalError(id: number, message: string): void {
-    repo.updateProposalRecord(this.db, id, {
-      status: 'error',
-      testStatus: 'not_run',
-      testOutput: truncate(message, 4000),
-    });
-    this.broadcastSnapshot();
-  }
-
-  private enqueueProposal(request: CoreProposalRequest): void {
-    this.proposalQueue.push(request);
-    void this.pumpProposals();
-  }
-
-  private async pumpProposals(): Promise<void> {
-    if (this.proposalRunning) return;
-    this.proposalRunning = true;
-    try {
-      while (this.proposalQueue.length > 0) {
-        const request = this.proposalQueue.shift();
-        if (request) await this.processProposal(request);
-      }
-    } finally {
-      this.proposalRunning = false;
-    }
-  }
-
-  private async processProposal(request: CoreProposalRequest): Promise<void> {
-    const creature = repo.getCreature(this.db);
-    if (!creature) return;
-    if (!this.brain.proposeCore) return;
-    const source = collectSourceFiles();
-    const created = repo.createProposalRecord(this.db, {
-      title: request.title,
-      summary: request.idea,
-      idea: request.idea,
-      filePath: request.file ?? '',
-    });
-    this.broadcastSnapshot();
-    if (this.brain.mode === 'live' && !this.budget.check(new Date()).allowed) {
-      this.updateProposalError(created.id, 'The proposal could not be drafted because the model budget is exhausted.');
-      return;
-    }
-    let draft;
-    try {
-      draft = await this.brain.proposeCore({
-        creatureName: creature.name,
-        species: creature.species,
-        request,
-        source,
-      });
-    } catch (error) {
-      this.updateProposalError(created.id, `The proposal hand could not finish: ${errorMessage(error)}`);
-      return;
-    }
-    if (this.brain.mode === 'live') this.recordUsage('proposal', draft.usage, new Date());
-    const filePath = normalizeProposalPath(draft.data.file);
-    const base = source.find((file) => file.path === filePath);
-    if (!filePath || !base) {
-      this.updateProposalError(created.id, `The proposed file "${draft.data.file}" is not an existing file under src/.`);
-      return;
-    }
-    if (!draft.data.content.trim() || draft.data.content === base.content) {
-      this.updateProposalError(created.id, 'The proposal hand returned no actual change to the file.');
-      return;
-    }
-    if (draft.data.content.length > 160_000) {
-      this.updateProposalError(created.id, 'The proposed file is too large to review safely.');
-      return;
-    }
-    const diff = createTwoFilesPatch(filePath, filePath, base.content, draft.data.content, 'current', 'proposed');
-    const testing = this.config.proposalTestsEnabled;
-    repo.updateProposalRecord(this.db, created.id, {
-      title: draft.data.title.slice(0, 120),
-      summary: draft.data.summary.slice(0, 1600),
-      filePath,
-      baseContent: base.content,
-      proposedContent: draft.data.content,
-      diff,
-      status: testing ? 'testing' : 'ready',
-      testStatus: testing ? 'running' : 'not_run',
-      testOutput: testing ? 'Waiting for the isolated test sandbox…' : 'Automatic sandbox tests are disabled on this instance.',
-    });
-    this.broadcastSnapshot();
-
-    if (testing) {
-      try {
-        const jobsDir = path.join(this.config.sandboxDir, 'jobs');
-        mkdirSync(jobsDir, { recursive: true });
-        writeFileSync(
-          path.join(jobsDir, `${created.id}.json`),
-          JSON.stringify(
-            {
-              id: created.id,
-              filePath,
-              content: draft.data.content,
-              submittedAt: new Date().toISOString(),
-            },
-            null,
-            2,
-          ),
-        );
-      } catch (error) {
-        repo.updateProposalRecord(this.db, created.id, {
-          status: 'error',
-          testStatus: 'error',
-          testOutput: `Could not submit the proposal to the test sandbox: ${errorMessage(error)}`,
-        });
-        this.broadcastSnapshot();
-      }
-    }
-  }
-
-  private pollProposalResults(): void {
-    if (!this.config.proposalTestsEnabled) return;
-    const resultsDir = path.join(this.config.sandboxDir, 'results');
-    let names: string[];
-    try {
-      names = readdirSync(resultsDir).filter((name) => name.endsWith('.json'));
-    } catch {
-      return;
-    }
-    for (const name of names) {
-      const absolute = path.join(resultsDir, name);
-      try {
-        const result = JSON.parse(readFileSync(absolute, 'utf8')) as {
-          id?: number;
-          status?: string;
-          output?: string;
-        };
-        if (typeof result.id === 'number' && repo.getProposalRecord(this.db, result.id)) {
-          const passed = result.status === 'passed';
-          repo.updateProposalRecord(this.db, result.id, {
-            status: result.status === 'error' ? 'error' : passed ? 'ready' : 'tests_failed',
-            testStatus: result.status === 'error' ? 'error' : passed ? 'passed' : 'failed',
-            testOutput: (result.output ?? '').slice(0, 8000),
-          });
-          this.broadcastSnapshot();
-        }
-        rmSync(absolute, { force: true });
-      } catch (error) {
-        this.warn('could not read a proposal test result:', errorMessage(error));
-      }
-    }
-  }
-
-  // -------------------------------------------------------------------------
-  // atelier (creation studio) & research
-
-  private broadcastAtelier(): void {
-    if (this.liveAtelier) {
-      this.hub.broadcast({ type: 'atelier', data: { ...this.liveAtelier } });
-    }
-  }
-
-  private enqueueAtelier(request: AtelierRequest): void {
-    this.atelierQueue.push(request);
-    void this.pumpAtelier();
-  }
-
-  private async pumpAtelier(): Promise<void> {
-    if (this.atelierRunning) return;
-    this.atelierRunning = true;
-    try {
-      while (this.atelierQueue.length > 0) {
-        const request = this.atelierQueue.shift();
-        if (!request) continue;
-        try {
-          await this.processAtelier(request);
-        } catch (error) {
-          this.warn('atelier request failed:', errorMessage(error));
-        }
-      }
-    } finally {
-      this.atelierRunning = false;
-    }
-  }
-
-  private async processAtelier(request: AtelierRequest): Promise<void> {
-    const creature = repo.getCreature(this.db);
-    if (!creature) return;
-    const session: LiveAtelierState = {
-      sessionId: randomUUID(),
-      action: request.action,
-      kind: request.kind === 'object' ? 'object' : 'web',
-      title: request.title?.trim() || 'Untitled creation',
-      status: 'thinking',
-      message: 'The atelier is considering the idea…',
-      code: '',
-      creationId: request.creation_id ?? null,
-      startedAt: new Date().toISOString(),
-      finishedAt: null,
-    };
-    const publish = () => {
-      this.liveAtelier = session;
-      this.broadcastAtelier();
-    };
-    const fail = (message: string) => {
-      session.status = 'error';
-      session.message = message;
-      session.finishedAt = new Date().toISOString();
-      publish();
-      this.log('atelier:', message);
-    };
-
-    if (request.action === 'remove') {
-      const id = Number(request.creation_id);
-      const existing = Number.isInteger(id) ? repo.getCreationRecord(this.db, id) : null;
-      if (!existing || existing.status !== 'active') {
-        fail('There is no such creation to take down.');
-        return;
-      }
-      session.kind = existing.kind;
-      session.title = existing.title;
-      session.creationId = existing.id;
-      const ts = new Date().toISOString();
-      transactional(this.db, () => {
-        repo.deleteCreationRecord(this.db, existing.id, ts);
-        repo.addEvent(this.db, {
-          kind: 'atelier',
-          summary: `Took down "${existing.title}".`,
-          data: { creationId: existing.id, action: 'remove' },
-          source: 'atelier',
-          ts,
-        });
-      });
-      session.status = 'done';
-      session.message = 'Taken down and kept in the version history.';
-      session.finishedAt = new Date().toISOString();
-      publish();
-      this.broadcastSnapshot();
-      return;
-    }
-
-    let existing: repo.CreationRecord | null = null;
-    let kind: CreationKind;
-    let title: string;
-    let idea: string;
-    let accent: string;
-    let place: PlaceId;
-    let offsetX: number;
-    let offsetZ: number;
-
-    if (request.action === 'revise') {
-      const id = Number(request.creation_id);
-      existing = Number.isInteger(id) ? repo.getCreationRecord(this.db, id) : null;
-      if (!existing || existing.status !== 'active') {
-        fail('That creation could not be found for revision.');
-        return;
-      }
-      kind = existing.kind;
-      title = request.title?.trim() || existing.title;
-      idea = request.idea?.trim() || `Refine and improve "${existing.title}" while keeping its spirit.`;
-      accent = safeAccent(request.accent, existing.accent);
-      place = request.place ?? existing.anchor.place;
-      offsetX = clampOffset(request.offset_x ?? existing.anchor.offsetX);
-      offsetZ = clampOffset(request.offset_z ?? existing.anchor.offsetZ);
-    } else if (request.action === 'create') {
-      if (request.kind !== 'web' && request.kind !== 'object') {
-        fail('The atelier needs to know whether this is a web window or a 3D object.');
-        return;
-      }
-      if (!request.place || !request.title?.trim() || !request.idea?.trim()) {
-        fail('A new creation needs a title, an idea, and a place in the clearing.');
-        return;
-      }
-      const activeCount = repo.listCreationRecords(this.db, { limit: 200 }).length;
-      if (activeCount >= MAX_ACTIVE_CREATIONS) {
-        fail('The atelier is full. Take something down before making more.');
-        return;
-      }
-      kind = request.kind;
-      title = request.title.trim();
-      idea = request.idea.trim();
-      accent = safeAccent(request.accent, creature.palette[1] ?? '#c98a3c');
-      place = request.place;
-      offsetX = clampOffset(request.offset_x ?? 0);
-      offsetZ = clampOffset(request.offset_z ?? 0);
-    } else {
-      fail('Unknown atelier action.');
-      return;
-    }
-
-    session.kind = kind;
-    session.title = title;
-    session.creationId = existing?.id ?? null;
-    publish();
-
-    if (!this.brain.streamBuild) {
-      fail('This brain has no atelier yet.');
-      return;
-    }
-    if (this.brain.mode === 'live' && !this.budget.check(new Date()).allowed) {
-      fail('The atelier has no budget left for this hour.');
-      return;
-    }
-
-    session.status = 'writing';
-    session.message = 'The atelier is writing…';
-    publish();
-
-    let lastBroadcast = Date.now();
-    let result: { data: string; usage: BrainUsage };
-    try {
-      result = await this.brain.streamBuild(
-        {
-          creatureName: creature.name,
-          species: creature.species,
-          palette: creature.palette,
-          action: request.action,
-          kind,
-          title,
-          idea,
-          accent,
-          placeName: placeDisplayName(place),
-          existing: existing
-            ? {
-                title: existing.title,
-                description: existing.description,
-                data: existing.data,
-                version: existing.version,
-              }
-            : null,
-        },
-        (delta) => {
-          session.code += delta;
-          const now = Date.now();
-          if (now - lastBroadcast >= 150) {
-            lastBroadcast = now;
-            publish();
-          }
-        },
-      );
-    } catch (error) {
-      fail(`The atelier could not finish: ${truncate(errorMessage(error), 160)}`);
-      return;
-    }
-
-    if (this.brain.mode === 'live') this.recordUsage('atelier', result.usage, new Date());
-    session.code = result.data;
-    session.status = 'validating';
-    session.message = 'Checking the work…';
-    publish();
-
-    const checked = validateCreation(kind, result.data);
-    if (!checked.ok) {
-      fail(checked.error);
-      return;
-    }
-
-    const ts = new Date().toISOString();
-    let saved: repo.CreationRecord | null = null;
-    try {
-      saved = transactional(this.db, () => {
-        const description = existing ? existing.description : idea;
-        const record = existing
-          ? repo.updateCreationRecord(this.db, existing.id, {
-              title,
-              description,
-              accent,
-              anchor: { place, offsetX, offsetZ },
-              data: checked.data,
-              note: idea,
-              ts,
-            })
-          : repo.createCreationRecord(this.db, {
-              kind,
-              title,
-              description,
-              accent,
-              anchor: { place, offsetX, offsetZ },
-              data: checked.data,
-              note: idea,
-              ts,
-            });
-        if (!record) return null;
-        const events: { kind: string; summary: string; data?: unknown }[] = [
-          {
-            kind: 'atelier',
-            summary: existing
-              ? `Reworked "${title}" (version ${record.version}).`
-              : `Made "${title}" near ${placeDisplayName(place)}.`,
-            data: { creationId: record.id, kind, action: request.action },
-          },
-        ];
-        awardSkills(
-          this.db,
-          creature,
-          kind === 'web' ? { coding: existing ? 4 : 7 } : { making: existing ? 4 : 7 },
-          ts,
-          events,
-        );
-        for (const event of events) {
-          repo.addEvent(this.db, { ...event, source: 'atelier', ts });
-        }
-        return record;
-      });
-    } catch (error) {
-      fail(`The atelier could not hang it up: ${truncate(errorMessage(error), 160)}`);
-      return;
-    }
-    if (!saved) {
-      fail('The atelier could not save that creation.');
-      return;
-    }
-
-    session.status = 'done';
-    session.message = existing ? 'Reworked and hung back in the clearing.' : 'Made and hung in the clearing.';
-    session.code = checked.data;
-    session.creationId = saved.id;
-    session.finishedAt = new Date().toISOString();
-    publish();
-    this.broadcastSnapshot();
-    if (this.gazeService) void this.captureGaze();
-  }
-
-  private enqueueResearch(request: ResearchRequest): void {
-    void this.processResearch(request);
-  }
-
-  private async processResearch(request: ResearchRequest): Promise<void> {
-    const creature = repo.getCreature(this.db);
-    if (!creature) return;
-    try {
-      const entries = await runResearch(this.config, request);
-      if (entries.length === 0) return;
-      const ts = new Date().toISOString();
-      transactional(this.db, () => {
-        const events: { kind: string; summary: string; data?: unknown }[] = [];
-        for (const entry of entries) {
-          const saved = repo.addLibraryEntry(this.db, {
-            kind: entry.kind,
-            title: entry.title,
-            url: entry.url,
-            summary: entry.summary,
-            content: entry.content,
-            query: entry.query,
-            sourcePath: entry.sourcePath,
-            ts,
-          });
-          events.push({
-            kind: 'research',
-            summary: `Read ${entry.kind === 'search' ? 'search results' : entry.kind === 'page' ? 'a page' : 'a file'} about "${truncate(entry.title, 80)}".`,
-            data: { libraryId: saved.id, kind: entry.kind },
-          });
-        }
-        awardSkills(this.db, creature, { learning: Math.min(6, entries.length * 2) }, ts, events);
-        for (const event of events) {
-          repo.addEvent(this.db, { ...event, source: 'tools', ts });
-        }
-      });
-      this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
-    } catch (error) {
-      const message = errorMessage(error);
-      this.warn('research failed:', message);
-      repo.addEvent(this.db, {
-        kind: 'research',
-        summary: `An attempt to read failed: ${truncate(message, 200)}`,
-        source: 'tools',
-        ts: new Date().toISOString(),
-      });
-      this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
-    }
-  }
-
   // -------------------------------------------------------------------------
   // visitors
 
-  createNote(input: NoteInput, ip: string, now = new Date()): Note {
-    const rate = this.limiter.consume('note', hashIp(ip), now.getTime());
+  createNote(
+    input: NoteInput,
+    ip: string,
+    now = new Date(),
+    actor?: { key: string; isCaretaker: boolean },
+  ): Note {
+    const ipHash = this.hashIp(ip);
+    const rate = this.limiter.consume('note', ipHash, now.getTime());
     if (!rate.allowed) {
       throw new HttpError(
         429,
@@ -1438,16 +1204,24 @@ export class Runtime {
     if (!body) throw new HttpError(400, 'empty_note', 'A note needs at least a few words.');
 
     const ts = now.toISOString();
+    const actorKey = actor?.key ?? `ip:${ipHash}`;
     const note = transactional(this.db, () => {
       const created = repo.addNote(this.db, {
         visitorName: name,
         body,
-        ipHash: hashIp(ip),
+        ipHash,
+        sketch: input.sketch ?? null,
+        ts,
+      });
+      repo.touchVisitorTie(this.db, {
+        actorKey,
+        displayName: name ?? 'a visitor',
+        isCaretaker: actor?.isCaretaker ?? false,
         ts,
       });
       repo.addEvent(this.db, {
         kind: 'note',
-        summary: `A visitor${name ? ` (${name})` : ''} pinned a note: "${truncate(body, 160)}"`,
+        summary: `A visitor${name ? ` (${name})` : ''} pinned a ${input.sketch ? 'sketch ' : ''}note: "${truncate(body, 160)}"`,
         data: { noteId: created.id },
         source: 'visitor',
         ts,
@@ -1460,8 +1234,14 @@ export class Runtime {
     return note;
   }
 
-  createOffering(input: OfferingInput, ip: string, now = new Date()): Offering {
-    const rate = this.limiter.consume('offering', hashIp(ip), now.getTime());
+  createOffering(
+    input: OfferingInput,
+    ip: string,
+    now = new Date(),
+    actor?: { key: string; isCaretaker: boolean },
+  ): Offering {
+    const ipHash = this.hashIp(ip);
+    const rate = this.limiter.consume('offering', ipHash, now.getTime());
     if (!rate.allowed) {
       throw new HttpError(
         429,
@@ -1478,12 +1258,19 @@ export class Runtime {
     const item: OfferingId = input.item;
 
     const ts = now.toISOString();
+    const actorKey = actor?.key ?? `ip:${ipHash}`;
     const offering = transactional(this.db, () => {
       const created = repo.addOffering(this.db, {
         visitorName: name,
         item,
         body,
-        ipHash: hashIp(ip),
+        ipHash,
+        ts,
+      });
+      repo.touchVisitorTie(this.db, {
+        actorKey,
+        displayName: name ?? 'a visitor',
+        isCaretaker: actor?.isCaretaker ?? false,
         ts,
       });
       repo.addEvent(this.db, {
@@ -1499,6 +1286,375 @@ export class Runtime {
     this.hub.broadcast({ type: 'offering', data: offering });
     if (!this.sim.isActive()) this.queueWake('visitor');
     return offering;
+  }
+
+  toggleReaction(input: {
+    targetKind: repo.ReactionTargetKind;
+    targetId: number;
+    kind: ReactionKind;
+    actorKey: string;
+    now?: Date;
+  }): { active: boolean; counts: ReactionCounts } {
+    const exists =
+      input.targetKind === 'artifact'
+        ? Boolean(repo.getArtifact(this.db, input.targetId))
+        : input.targetKind === 'journal'
+          ? repo.listJournal(this.db, 200).some((j) => j.id === input.targetId)
+          : Boolean(repo.getCreationRecord(this.db, input.targetId));
+    if (!exists) {
+      throw new HttpError(404, 'not_found', 'That item could not be found.');
+    }
+    const result = repo.toggleReaction(this.db, {
+      ...input,
+      ts: (input.now ?? new Date()).toISOString(),
+    });
+    const key = repo.reactionTargetKey(input.targetKind, input.targetId);
+    this.hub.broadcast({ type: 'reactions', data: { key, counts: result.counts } });
+    return result;
+  }
+
+  sendNudge(input: {
+    kind: NudgeKind;
+    visitorName?: string | null;
+    actorKey: string;
+    now?: Date;
+  }): NudgeEvent {
+    const now = input.now ?? new Date();
+    const last = this.nudgeHits.get(input.actorKey) ?? 0;
+    const gapMs = 90_000;
+    if (now.getTime() - last < gapMs) {
+      const waitSec = Math.max(1, Math.ceil((gapMs - (now.getTime() - last)) / 1000));
+      throw new HttpError(429, 'rate_limited', `Let the sound settle for ${waitSec}s.`, waitSec);
+    }
+    this.nudgeHits.set(input.actorKey, now.getTime());
+    if (this.nudgeHits.size > 1000) {
+      const cutoff = now.getTime() - gapMs;
+      for (const [k, t] of this.nudgeHits) {
+        if (t < cutoff) this.nudgeHits.delete(k);
+      }
+    }
+    const name = input.visitorName ? sanitizeText(input.visitorName, MAX_VISITOR_NAME) || null : null;
+    const nudge = repo.addNudge(this.db, {
+      kind: input.kind,
+      visitorName: name,
+      actorKey: input.actorKey,
+      ts: now.toISOString(),
+    });
+    this.hub.broadcast({ type: 'nudge', data: nudge });
+    return nudge;
+  }
+
+  private getActiveBenchPublic(now = new Date()): BenchSession | null {
+    const active = repo.getActiveBenchSession(this.db);
+    if (!active) return null;
+    const lastTs = active.turns.length > 0 ? Date.parse(active.turns[active.turns.length - 1].ts) : Date.parse(active.startedAt);
+    if (Number.isFinite(lastTs) && now.getTime() - lastTs > BENCH_TIMEOUT_MS) {
+      this.finalizeBenchSession(active, now, 'The bench grew quiet and both wandered on.');
+      return null;
+    }
+    return repo.toPublicBenchSession(active);
+  }
+
+  private finalizeBenchSession(session: repo.BenchSessionRecord, now: Date, summaryOverride?: string): BenchSession {
+    const ts = now.toISOString();
+    const summary =
+      summaryOverride ??
+      (session.turns.length > 0
+        ? `Sat at the tea bench with ${session.visitorName ?? 'a visitor'} (${Math.ceil(session.turns.length / 2)} exchanges).`
+        : 'Sat briefly at the tea bench.');
+    const creature = repo.getCreature(this.db);
+    const ended = transactional(this.db, () => {
+      const record = repo.endBenchSessionRecord(this.db, session.id, summary, ts)!;
+      if (session.turns.length > 0 && creature) {
+        repo.addMemories(this.db, [{ text: summary, importance: 0.65 }], ts);
+        const events: { kind: string; summary: string; data?: unknown }[] = [
+          { kind: 'bench', summary, data: { sessionId: session.id } },
+        ];
+        awardSkills(this.db, creature, { noticing: 1, expression: 2 }, ts, events);
+        for (const ev of events) {
+          repo.addEvent(this.db, { ...ev, source: 'world', ts });
+        }
+      }
+      return record;
+    });
+    this.hub.broadcast({ type: 'bench', data: null });
+    this.broadcastSnapshot();
+    return repo.toPublicBenchSession(ended)!;
+  }
+
+  startBenchSession(input: {
+    actorKey: string;
+    visitorName?: string | null;
+    isCaretaker: boolean;
+    now?: Date;
+  }): BenchSession {
+    const now = input.now ?? new Date();
+    if (this.benchPolicy === 'off') {
+      throw new HttpError(403, 'bench_disabled', 'The tea bench is resting privately right now.');
+    }
+    if (this.benchPolicy === 'caretaker_only' && !input.isCaretaker) {
+      throw new HttpError(403, 'caretaker_only', 'Only this clearing’s caretaker can sit at the bench right now.');
+    }
+    const creature = repo.getCreature(this.db);
+    if (!creature) throw new HttpError(409, 'no_creature', 'The creature is still deciding what to be.');
+    if (this.paused || this.status === 'resting') {
+      throw new HttpError(409, 'resting', `${creature.name} is resting right now.`);
+    }
+    if (this.sim.getCurrentAct()?.type === 'sleep') {
+      throw new HttpError(409, 'sleeping', `${creature.name} is asleep right now.`);
+    }
+    if (this.getActiveBenchPublic(now)) {
+      throw new HttpError(409, 'bench_busy', 'Someone is already sitting at the tea bench.');
+    }
+    if (repo.getActiveVisit(this.db)) {
+      throw new HttpError(409, 'visit_busy', `${creature.name} is at The Waystone with a neighbor right now.`);
+    }
+    const lastEnded = repo.getLastEndedBenchSession(this.db);
+    if (lastEnded?.endedAt && this.benchCooldownMs > 0) {
+      const elapsed = now.getTime() - Date.parse(lastEnded.endedAt);
+      if (Number.isFinite(elapsed) && elapsed < this.benchCooldownMs) {
+        const waitSec = Math.max(1, Math.ceil((this.benchCooldownMs - elapsed) / 1000));
+        throw new HttpError(429, 'bench_cooldown', `${creature.name} just stood up — give it ${waitSec}s.`, waitSec);
+      }
+    }
+
+    const name = input.visitorName ? sanitizeText(input.visitorName, MAX_VISITOR_NAME) || null : null;
+    const ts = now.toISOString();
+    const session = transactional(this.db, () => {
+      const created = repo.createBenchSession(this.db, {
+        visitorName: name,
+        actorKey: input.actorKey,
+        ts,
+      });
+      repo.touchVisitorTie(this.db, {
+        actorKey: input.actorKey,
+        displayName: name ?? 'a visitor',
+        isCaretaker: input.isCaretaker,
+        ts,
+      });
+      return created;
+    });
+
+    this.sim.moveToPlace('bench');
+    const pub = repo.toPublicBenchSession(session)!;
+    this.hub.broadcast({ type: 'bench', data: pub });
+    this.broadcastSnapshot();
+    return pub;
+  }
+
+  async sendBenchMessage(input: {
+    sessionId: number;
+    actorKey: string;
+    isCaretaker: boolean;
+    body: string;
+    now?: Date;
+  }): Promise<{ session: BenchSession; wanderedOff: boolean }> {
+    const now = input.now ?? new Date();
+    const session = repo.getBenchSession(this.db, input.sessionId);
+    if (!session || session.status !== 'active') {
+      throw new HttpError(404, 'bench_closed', 'That bench visit has already ended.');
+    }
+    if (session.actorKey !== input.actorKey && !input.isCaretaker) {
+      throw new HttpError(403, 'forbidden', 'Someone else is sitting at the bench.');
+    }
+    const lastTs = session.turns.length > 0 ? Date.parse(session.turns[session.turns.length - 1].ts) : Date.parse(session.startedAt);
+    if (Number.isFinite(lastTs) && now.getTime() - lastTs > BENCH_TIMEOUT_MS) {
+      const ended = this.finalizeBenchSession(session, now, 'The bench grew quiet and both wandered on.');
+      return { session: ended, wanderedOff: true };
+    }
+
+    const creature = repo.getCreature(this.db);
+    if (!creature) throw new HttpError(409, 'no_creature', 'No creature exists.');
+    if (!this.brain.benchReply) {
+      throw new HttpError(501, 'bench_unsupported', 'This mind does not support bench conversation.');
+    }
+    if (this.brain.mode === 'live' && !this.budget.check(now).allowed) {
+      throw new HttpError(429, 'budget_resting', `${creature.name} is resting its mind for a while.`);
+    }
+
+    const message = sanitizeText(input.body, 240);
+    if (!message) throw new HttpError(400, 'empty_message', 'Say at least a few words.');
+
+    const turnNumber = Math.floor(session.turns.length / 2) + 1;
+    const profile = repo.getProfile(this.db);
+    const beliefs = repo.getBeliefs(this.db);
+
+    let replyResult;
+    try {
+      replyResult = await this.brain.benchReply({
+        siteName: this.config.siteName,
+        creature,
+        mood: repo.getMood(this.db),
+        selfStory: profile?.selfStory ?? null,
+        beliefs,
+        visitorName: session.visitorName,
+        isCaretaker: input.isCaretaker,
+        history: session.turns,
+        message,
+        turnNumber,
+        maxTurns: BENCH_MAX_TURNS,
+      });
+    } catch (error) {
+      this.recordErrorUsage('bench', error, new Date());
+      throw new HttpError(502, 'bench_error', `${creature.name} got distracted and could not reply.`);
+    }
+
+    const finishedAt = new Date();
+    if (this.brain.mode === 'live') {
+      this.recordUsage('bench', replyResult.usage, finishedAt);
+    }
+
+    const visitorTurn: BenchTurn = { role: 'visitor', text: message, ts: now.toISOString() };
+    const creatureTurn: BenchTurn = {
+      role: 'creature',
+      text: replyResult.data.reply,
+      ts: finishedAt.toISOString(),
+    };
+    const nextTurns = [...session.turns, visitorTurn, creatureTurn];
+    const updated = repo.saveBenchTurns(this.db, session.id, nextTurns)!;
+    if (replyResult.data.mood) {
+      repo.setMood(this.db, replyResult.data.mood);
+      this.broadcastMeta();
+    }
+
+    const hitLimit = turnNumber >= BENCH_MAX_TURNS;
+    const wanderedOff = Boolean(replyResult.data.wander_off) || hitLimit;
+    if (wanderedOff) {
+      const reason = replyResult.data.wander_off
+        ? `${creature.name} decided to wander back into the clearing after talking with ${session.visitorName ?? 'a visitor'}.`
+        : undefined;
+      const ended = this.finalizeBenchSession(updated, finishedAt, reason);
+      return { session: ended, wanderedOff: true };
+    }
+
+    const pub = repo.toPublicBenchSession(updated)!;
+    this.hub.broadcast({ type: 'bench', data: pub });
+    return { session: pub, wanderedOff: false };
+  }
+
+  endBenchSession(sessionId: number, actorKey: string, isCaretaker: boolean, now = new Date()): BenchSession {
+    const session = repo.getBenchSession(this.db, sessionId);
+    if (!session) throw new HttpError(404, 'not_found', 'No such bench visit.');
+    if (session.status === 'ended') return repo.toPublicBenchSession(session)!;
+    if (session.actorKey !== actorKey && !isCaretaker) {
+      throw new HttpError(403, 'forbidden', 'Cannot end another visitor’s bench visit.');
+    }
+    return this.finalizeBenchSession(session, now);
+  }
+
+  // -------------------------------------------------------------------------
+  // social visits & neighbors
+
+  moveToPlace(place: PlaceId): void {
+    this.sim.moveToPlace(place);
+  }
+
+  getActorCard(
+    serverUrl: string | null = null,
+    publicKeyPem: string | null = null,
+    handleOverride?: string,
+  ): ActorCard | null {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return null;
+    const growth = getGrowthInfo(this.db, new Date());
+    return {
+      handle: handleOverride ?? this.handle,
+      slug: this.slug,
+      serverUrl,
+      name: creature.name,
+      species: creature.species,
+      appearance: {
+        body: creature.body,
+        palette: creature.palette,
+      },
+      stage: growth?.stage ?? 'hatchling',
+      publicKeyPem,
+      mood: repo.getMood(this.db),
+    };
+  }
+
+  isAvailableForVisit(now = new Date()): { ok: boolean; reason?: string } {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return { ok: false, reason: 'This creature is still deciding what to be.' };
+    if (this.paused || this.status === 'resting') {
+      return { ok: false, reason: `${creature.name} is resting right now.` };
+    }
+    if (this.getActiveBenchPublic(now)) {
+      return { ok: false, reason: `${creature.name} is sitting at the tea bench.` };
+    }
+    if (repo.getActiveVisit(this.db)) {
+      return { ok: false, reason: `${creature.name} is already welcoming or visiting a neighbor.` };
+    }
+    return { ok: true };
+  }
+
+  recordSocialSkills(awards: Partial<Record<SkillId, number>>, now = new Date()): void {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return;
+    const ts = now.toISOString();
+    transactional(this.db, () => {
+      const events: { kind: string; summary: string; data?: unknown }[] = [];
+      awardSkills(this.db, creature, awards, ts, events);
+      for (const ev of events) {
+        repo.addEvent(this.db, { ...ev, source: 'world', ts });
+      }
+    });
+  }
+
+  async generateVisitTurn(input: {
+    role: 'host' | 'guest';
+    peerName: string;
+    peerHandle: string;
+    peerSpecies: string;
+    relationship: string;
+    history: VisitTurn[];
+    turnNumber: number;
+    maxTurns: number;
+  }): Promise<VisitTurnResult> {
+    const now = new Date();
+    const creature = repo.getCreature(this.db);
+    if (!creature) throw new HttpError(409, 'no_creature', 'No creature exists.');
+    if (!this.brain.visitTurn) {
+      throw new HttpError(501, 'visit_unsupported', 'This mind does not support neighbor visits.');
+    }
+    if (this.brain.mode === 'live' && !this.budget.check(now).allowed) {
+      throw new HttpError(429, 'budget_resting', `${creature.name} is resting its mind for a while.`);
+    }
+
+    const profile = repo.getProfile(this.db);
+    const beliefs = repo.getBeliefs(this.db);
+
+    let result;
+    try {
+      result = await this.brain.visitTurn({
+        siteName: this.config.siteName,
+        creature,
+        mood: repo.getMood(this.db),
+        selfStory: profile?.selfStory ?? null,
+        beliefs,
+        role: input.role,
+        peerName: input.peerName,
+        peerHandle: input.peerHandle,
+        peerSpecies: input.peerSpecies,
+        relationship: input.relationship,
+        history: input.history,
+        turnNumber: input.turnNumber,
+        maxTurns: input.maxTurns,
+      });
+    } catch (error) {
+      this.recordErrorUsage('visit', error, new Date());
+      throw new HttpError(502, 'visit_error', `${creature.name} lost the thread of conversation.`);
+    }
+
+    const finishedAt = new Date();
+    if (this.brain.mode === 'live') {
+      this.recordUsage('visit', result.usage, finishedAt);
+    }
+    if (result.data.mood) {
+      repo.setMood(this.db, result.data.mood);
+      this.broadcastMeta();
+    }
+    return result.data;
   }
 
   // -------------------------------------------------------------------------

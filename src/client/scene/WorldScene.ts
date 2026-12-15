@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import type { NudgeKind } from '../../shared/catalog';
+import { PLACES } from '../../shared/catalog';
 import type { Vec2, Weather, WorldSnapshot } from '../../shared/types';
 import { Sky, computeTimeStyle, type TimeStyle } from './sky';
 import { Environment } from './environment';
@@ -12,6 +14,7 @@ export interface WorldSceneCallbacks {
   onSelectNote: (id: number) => void;
   onSelectOffering: (id: number) => void;
   onSelectCreation: (id: number) => void;
+  onSelectBench?: () => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -44,6 +47,8 @@ export class WorldScene {
 
   private creature: Creature | null = null;
   private creatureSig = '';
+  private guestCreature: Creature | null = null;
+  private guestSig = '';
   private nest: THREE.Group | null = null;
   private notesGroup: THREE.Group | null = null;
   private notesSig = '';
@@ -68,6 +73,12 @@ export class WorldScene {
   private weather: Weather = 'clear';
   private hour = 12;
   private hourAccumulator = 1;
+  private timeStyle: TimeStyle = computeTimeStyle(12, 'clear');
+  private readonly tmpWhite = new THREE.Color('#ffffff');
+  private readonly tmpGround = new THREE.Color('#4d583d');
+  private readonly tmpFog = new THREE.Color('#d6e3e5');
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
   private elapsed = 0;
   private raf = 0;
   private disposed = false;
@@ -130,6 +141,7 @@ export class WorldScene {
 
     this.sky = new Sky(this.scene);
     this.env = new Environment(this.scene);
+    this.rebuildClickables();
 
     this.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
     this.hour = localHourFloat(new Date(), this.timezone);
@@ -179,7 +191,50 @@ export class WorldScene {
         this.scene.add(this.nest);
       }
     }
-    if (this.creature) this.creature.setAct(this.actType);
+    if (this.creature) {
+      this.creature.setAct(this.actType);
+      this.creature.setGrowthStage(snapshot.growth?.stage ?? null);
+    }
+
+    // Active neighbor guest beside The Waystone
+    const visit = snapshot.activeVisit && snapshot.activeVisit.status === 'active' ? snapshot.activeVisit : null;
+    const nextGuestSig = visit
+      ? JSON.stringify([visit.sessionId, visit.peerName, visit.peerAppearance, visit.peerStage])
+      : '';
+    if (nextGuestSig !== this.guestSig) {
+      this.guestSig = nextGuestSig;
+      if (this.guestCreature) {
+        this.scene.remove(this.guestCreature.root);
+        disposeObject3D(this.guestCreature.root);
+        this.guestCreature = null;
+      }
+      if (visit) {
+        this.guestCreature = new Creature({
+          id: -1,
+          name: visit.peerName,
+          species: 'neighbor',
+          body: visit.peerAppearance.body,
+          palette: visit.peerAppearance.palette,
+          traits: ['curious', 'gentle', 'far'],
+          longing: '',
+          fear: '',
+          favoritePlace: 'waystone',
+          birthNote: '',
+          createdAt: visit.startedAt,
+        });
+        this.guestCreature.setGrowthStage(visit.peerStage);
+        this.guestCreature.setAct('idle');
+        const hostNav = PLACES.waystone.nav;
+        const guestX = hostNav.x + 1.05;
+        const guestZ = hostNav.z - 0.9;
+        this.guestCreature.root.position.set(guestX, 0, guestZ);
+        this.guestCreature.root.rotation.y = Math.atan2(hostNav.x - guestX, hostNav.z - guestZ);
+        this.scene.add(this.guestCreature.root);
+        this.env.setWaystoneActive(visit.peerAppearance.palette[1] ?? visit.peerAppearance.palette[0] ?? '#8ad2dc');
+      } else {
+        this.env.setWaystoneActive(null);
+      }
+    }
 
     // Live position frames own the target once streaming has started. Only use the snapshot
     // position as a first-resort fallback (the snapshot's position field is not updated by
@@ -189,7 +244,9 @@ export class WorldScene {
     }
 
     // Notes pinned to the board.
-    const notesSig = JSON.stringify(snapshot.notes.slice(-10).map((n) => [n.id, n.visitorName, n.body]));
+    const notesSig = JSON.stringify(
+      snapshot.notes.slice(-10).map((n) => [n.id, n.visitorName, n.body, Boolean(n.sketch)]),
+    );
     if (notesSig !== this.notesSig) {
       this.notesSig = notesSig;
       if (this.notesGroup) {
@@ -272,6 +329,10 @@ export class WorldScene {
     this.follow = follow;
   }
 
+  triggerNudge(kind: NudgeKind): void {
+    this.env.triggerNudge(kind);
+  }
+
   /** Used by the headless screenshot pipeline. In gaze mode the camera is fixed and the UI is hidden. */
   setGazeMode(mode: GazeMode | null): void {
     this.gazeMode = mode;
@@ -300,15 +361,16 @@ export class WorldScene {
   // frame loop
 
   private applyTimeStyle(): void {
-    const style: TimeStyle = computeTimeStyle(this.hour, this.weather);
-    this.hemi.color.copy(style.top).lerp(new THREE.Color('#ffffff'), 0.5);
-    this.hemi.groundColor.copy(style.bottom).lerp(new THREE.Color('#4d583d'), 0.55);
+    this.timeStyle = computeTimeStyle(this.hour, this.weather);
+    const style = this.timeStyle;
+    this.hemi.color.copy(style.top).lerp(this.tmpWhite, 0.5);
+    this.hemi.groundColor.copy(style.bottom).lerp(this.tmpGround, 0.55);
     this.hemi.intensity = 0.24 + style.ambient * 1.12;
     this.sunLight.color.copy(style.light);
     this.sunLight.intensity = style.lightIntensity * 0.9;
     this.fillLight.intensity = 0.14 + style.ambient * 0.35;
     if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.color.copy(style.bottom).lerp(new THREE.Color('#d6e3e5'), 0.35);
+      this.scene.fog.color.copy(style.bottom).lerp(this.tmpFog, 0.35);
     }
   }
 
@@ -322,11 +384,11 @@ export class WorldScene {
     if (this.hourAccumulator >= 1) {
       this.hourAccumulator = 0;
       this.hour = localHourFloat(new Date(), this.timezone);
+      this.applyTimeStyle();
     }
-    this.applyTimeStyle();
-    const style = computeTimeStyle(this.hour, this.weather);
+    const style = this.timeStyle;
     this.sky.update(style, this.hour, this.weather, this.elapsed, dt);
-    this.env.update(this.elapsed, style.night, this.weather);
+    this.env.update(this.elapsed, style.night, this.weather, dt);
     this.creationAnimate?.(this.elapsed, dt);
 
     if (this.target && this.creature) {
@@ -350,18 +412,19 @@ export class WorldScene {
       this.creature.root.rotation.y = this.facing;
     }
     this.creature?.update(this.elapsed, dt);
+    this.guestCreature?.update(this.elapsed, dt);
 
     if (this.gazeMode === 'creature' && this.creature) {
-      const desiredTarget = new THREE.Vector3(this.current.x, 1.1, this.current.z);
-      const desiredCamera = new THREE.Vector3(this.current.x + 1.25, 5.2, this.current.z + 9.7);
+      this.tmpVecA.set(this.current.x, 1.1, this.current.z);
+      this.tmpVecB.set(this.current.x + 1.25, 5.2, this.current.z + 9.7);
       const settle = Math.min(1, dt * 2.6);
-      this.controls.target.lerp(desiredTarget, settle);
-      this.camera.position.lerp(desiredCamera, settle);
+      this.controls.target.lerp(this.tmpVecA, settle);
+      this.camera.position.lerp(this.tmpVecB, settle);
     } else if (this.gazeMode === null && this.follow && this.creature) {
-      const desired = new THREE.Vector3(this.current.x, 1.0, this.current.z);
-      const shift = desired.sub(this.controls.target).multiplyScalar(Math.min(1, dt * 2.4));
-      this.controls.target.add(shift);
-      this.camera.position.add(shift);
+      this.tmpVecA.set(this.current.x, 1.0, this.current.z);
+      this.tmpVecB.copy(this.tmpVecA).sub(this.controls.target).multiplyScalar(Math.min(1, dt * 2.4));
+      this.controls.target.add(this.tmpVecB);
+      this.camera.position.add(this.tmpVecB);
     }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
@@ -379,7 +442,7 @@ export class WorldScene {
   // picking
 
   private rebuildClickables(): void {
-    const list: THREE.Object3D[] = [];
+    const list: THREE.Object3D[] = [this.env.benchGroup];
     if (this.notesGroup) list.push(this.notesGroup);
     if (this.offeringsGroup) list.push(this.offeringsGroup);
     if (this.creationsGroup) list.push(this.creationsGroup);
@@ -390,7 +453,10 @@ export class WorldScene {
     let cursor: THREE.Object3D | null = object;
     while (cursor) {
       const data = cursor.userData as { kind?: unknown; id?: unknown };
-      if ((data.kind === 'note' || data.kind === 'offering' || data.kind === 'creation') && typeof data.id === 'number') {
+      if (
+        (data.kind === 'note' || data.kind === 'offering' || data.kind === 'creation' || data.kind === 'bench') &&
+        typeof data.id === 'number'
+      ) {
         return { kind: data.kind, id: data.id };
       }
       cursor = cursor.parent;
@@ -413,6 +479,7 @@ export class WorldScene {
       if (interactive.kind === 'note') this.callbacks.onSelectNote(interactive.id);
       else if (interactive.kind === 'offering') this.callbacks.onSelectOffering(interactive.id);
       else if (interactive.kind === 'creation') this.callbacks.onSelectCreation(interactive.id);
+      else if (interactive.kind === 'bench') this.callbacks.onSelectBench?.();
       return;
     }
   }

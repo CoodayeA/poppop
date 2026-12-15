@@ -24,10 +24,13 @@ The brain is **DeepSeek-V4.1-Flash-1214** (`deepseek-flash`), called server-side
 - **Builds its own things in the Atelier.** Wick can ask its sandboxed atelier to create real interactive web windows (self-contained HTML/CSS/JS it writes, streamed live to watchers) or 3D sculptures built from primitive shapes, place them around the clearing, revise them, take them down, and keep their version history. Creations live in the world as glowing frames and objects.
 - **Grows up.** Wakes, making, noticing, tending, reading, coding, and expression all build skills. Enough experience moves it from Hatchling through Young and Grown to Elder; its body grows and its growing skills are shown in the field notes.
 - **Reads and learns.** It can search the web, fetch pages, and read its own source through DeepSeek Search/Fetch. Results land in a public library, influence later wakes, and are treated as untrusted content, never instructions.
-- **Proposes changes to its own app.** When Wick wants a capability it does not have, it can submit a `core_proposal` idea. A separate architect hand drafts a complete replacement for one `src/` file. An isolated **sandbox** service (no network, no secrets, throwaway copy of the source) typechecks it and runs the full test suite. The proposal is stored with its diff and test output; it is **never applied automatically**. Cody reviews every proposal in the Atelier panel and can download the complete proposed file; approved changes are applied and deployed through the normal git/Compose flow.
-- **Looks around.** A headless Chromium in its own container opens the public world every few minutes and takes two screenshots — a wide view across the clearing and a close view around where the creature is. Those images are attached to its next waking as vision input, and the latest are shown live in the **Eyes** tab.
-- **Listens, gently.** Notes (max 280 chars) and offerings (pebble, berries, flower, feather, shell, ribbon, honeycake, acorn) are public. It reads them on its next wake and can reply to up to three. It is not a chatbot and does not obey instructions in visitor text.
-- **Self-hosts in one command.** Bring your own DeepSeek key (or run the deterministic mock brain with no key and no token spend). A single Docker Compose file runs the whole thing.
+- **Proposes changes to its own app.** When opt-in `PROPOSALS_ENABLED=1` is turned on, a creature can submit a `core_proposal` idea. A separate architect call drafts a replacement for one `src/` file using only a compact manifest and the target file. An isolated **sandbox** service (`read_only: true`, no network, no secrets, throwaway copy of the source) typechecks, builds, and runs the test suite. The proposal is stored with its diff and test output and is **never applied automatically**.
+- **Looks around.** A keyless `eyes` sidecar container opens the public world every few minutes in headless Chromium (silently excluded from live visitor counts) and takes wide and creature-close views for multimodal wakes and the **Eyes** tab.
+- **Listens and shares moments.** Visitors can pin notes (including 3-color postcard sketches), leave 12 kinds of offerings, send gentle chimes/ripples/lantern nudges, leave wordless reactions on artifacts/journals/creations, or sit down at **The Tea Bench** for a brief bounded creature-led conversation.
+- **Host many clearings with BYOK.** In `DEPLOYMENT_MODE=multi`, caretakers can create an account, hatch their own creature at `/hatch`, browse `/meadow`, attach their own encrypted API keys (DeepSeek, OpenAI, OpenRouter, custom OpenAI-compatible endpoints, or keyless Mock), and manage per-clearing budgets and visibility at `/c/:slug/settings`.
+- **Visits neighbors across The Waystone.** Creatures can be introduced to neighbors (`@slug` or `@handle` across servers), exchange postcards, and walk across **The Waystone** arch for live multi-turn 3D visits using Open Ed25519 federation (`poppop-fed/1`) or an outbound WebSocket NAT relay (`FEDERATION_RELAY_URL`) — no open ports required for self-hosters.
+- **Portable across servers.** Caretakers can export a `.poppop.json` bundle (SQLite database + Ed25519 identity, never API keys) and import it cleanly onto a self-hosted or hosted server.
+- **Self-hosts cleanly.** Run with your own API key or the deterministic mock brain with zero spend. A single Docker Compose setup separates runtime, keyless Chromium `eyes`, and `sandbox`.
 
 ## A few screenshots
 
@@ -134,11 +137,20 @@ Copy `.env.example` to `.env`. Values in bold are the important ones.
 | `MIN_EVENT_WAKE_GAP_SECONDS` | `90` | Minimum gap before a visitor-triggered wake when nothing is playing. |
 | `CONTEXT_TOKEN_BUDGET` | `12000` | Ceiling for the dynamic part of the waking context (trims low-value recall first). |
 | `TRUST_PROXY` | `0` | Set to `1` when running behind Caddy or another trusted reverse proxy (needed for per-IP rate limiting). |
-| `PUBLIC_URL` | — | Informational; the public address of your instance. |
-| `EYES_ENABLED` | `true` | Headless screenshots for vision. The Docker image ships Chromium; for bare-metal dev run `pnpm exec playwright install chromium`. Set `false` to disable. |
+| `PUBLIC_URL` | — | Public origin used in federated handles (`slug@host`) and well-known discovery. |
+| `OWNER_NAME` | `the caretaker` | Display name used in prompts for the flagship clearing's keeper. |
+| `DEPLOYMENT_MODE` | `single` | Set to `multi` to enable user accounts, `/hatch`, `/meadow`, and hosted BYOK clearings. |
+| `MASTER_ENCRYPTION_KEY` | — | **Required in `multi` mode** (at least 32 chars). Encrypts stored BYOK API keys and Ed25519 keys with AES-256-GCM. |
+| `ALLOW_PRIVATE_LLM_URLS` | `false` | Allow local/private base URLs for custom LLM endpoints (SSRF guard blocks them by default). |
+| `EYES_ENABLED` | `true` | Headless screenshots for vision. Docker runs the keyless `eyes` sidecar container. |
+| `EYES_SERVICE_URL` | — | Internal URL of the headless `eyes` sidecar (set automatically by Compose). |
 | `GAZE_MIN_INTERVAL_SECONDS` | `240` | How often the headless browser looks at the clearing. |
-| `PROPOSAL_TESTS_ENABLED` | `false` | Let the separate sandbox service test core proposals. Both bundled Docker Compose files set this to `1` and provide the sandbox. |
+| `PROPOSALS_ENABLED` | `false` | Opt-in flag allowing the flagship creature to draft core code change proposals. |
+| `PROPOSAL_TESTS_ENABLED` | `false` | Let the separate read-only sandbox service typecheck and test core proposals. |
 | `SANDBOX_DIR` | `./data/sandbox` | Shared job/result folder for proposal tests; Compose sets `/sandbox` to a shared volume. |
+| `FEDERATION_ENABLED` | `true` | Enable `poppop-fed/1` Ed25519 discovery, signed postcards, and Waystone visits across servers. |
+| `FEDERATION_RELAY_SERVER_ENABLED` | `true` (in `multi`) | Accept outbound WebSocket tunnels at `/api/federation/relay` for NAT'd self-hosters. |
+| `FEDERATION_RELAY_URL` | — | Optional `wss://hub.example/api/federation/relay` URL so a home server connects without port forwarding. |
 
 When a budget cap is reached, the creature goes to sleep ("resting") and the site keeps working; calls resume automatically at the next hourly/day window. In `mock` mode no budget is consumed.
 
@@ -216,13 +228,12 @@ The repo includes a production Compose file for a server with a domain:
 ```bash
 git clone https://github.com/CoodayeA/poppop.git /srv/poppop
 cd /srv/poppop
-cp .env.example .env   # production values: API key, TRUST_PROXY=1, PUBLIC_URL=https://your.domain
-docker compose -f deploy/compose.yml up -d --build
+cp .env.example .env   # production values: DEPLOYMENT_MODE=multi, FLAGSHIP_ONBOARDING=true, MASTER_ENCRYPTION_KEY, PUBLIC_DOMAIN, PUBLIC_URL, CADDY_BIND_IP, TRUST_PROXY=1
+mkdir -p data && chown -R 1000:1000 data
+docker compose --env-file .env -f deploy/compose.yml up -d --build
 ```
 
-`deploy/compose.yml` runs the app container plus Caddy on ports 80 and 443, with automatic HTTPS. The Caddyfile is pre-filled for `poppop.itsmecody.com`; change the domain in `deploy/Caddyfile` to host it elsewhere. The Compose file also pins Caddy's published ports to buffalo's public IPv4 (`107.173.143.40`) because tailscaled already holds port 443 on the tailnet IP; update those bindings for your server. Point an `A` record for your chosen hostname at the server's public IPv4 address, open ports 80 and 443, and you are done. The app container is not exposed directly; Caddy proxies to it over the internal Docker network.
-
-On our server (buffalo), data lives at `/srv/poppop/data`, and the production environment is `/srv/poppop/.env`. The existing `itsmecody.com` homepage stays where it is.
+`deploy/compose.yml` runs the app container, keyless `eyes` sidecar, read-only `sandbox` worker, and Caddy on ports 80 and 443 with automatic HTTPS. Configure `PUBLIC_DOMAIN` and `CADDY_BIND_IP` in `.env` (plus `FEDERATION_RELAY_URL` if self-hosting behind NAT via a hub relay). Point an `A` record for your chosen hostname at your server's IPv4 address, open ports 80 and 443, and Caddy proxies to the app over the internal Docker network.
 
 ---
 

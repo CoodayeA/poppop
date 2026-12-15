@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { Note, Offering, ServerMessage, WorldSnapshot } from '../shared/types';
+import type { NudgeKind, ReactionKind } from '../shared/catalog';
+import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, WorldSnapshot } from '../shared/types';
 import { WorldCanvas } from './components/WorldCanvas';
 import { SidePanel, type PanelTab } from './components/SidePanel';
 import type { GazeMode } from './scene/WorldScene';
 import {
   ArtifactModal,
+  BenchTalkModal,
   CreationModal,
   IntroOverlay,
   NoteComposerModal,
@@ -12,10 +14,28 @@ import {
   Toast,
   VisitorDetailModal,
 } from './components/Modals';
+import { AuthModal } from './components/AuthModal';
 import { EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, SunIcon } from './components/Icons';
 import { LiveState } from './lib/live';
-import { getWorld } from './lib/api';
+import {
+  getMe,
+  getMeadow,
+  getWorld,
+  introduceNeighbor,
+  logoutAccount,
+  postNudge,
+  postReaction,
+  sendSocialPostcard,
+  setNeighborBlocked,
+  startBenchSession,
+  startSocialVisit,
+  type AuthSessionResponse,
+} from './lib/api';
 import { capitalize, formatAge, formatClock, getLocalHour, phaseLabel, phaseOfHour } from './lib/format';
+import { navigate, useRoute } from './lib/router';
+import { HatchPage } from './pages/HatchPage';
+import { MeadowPage } from './pages/MeadowPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 const INTRO_KEY = 'poppop.intro.seen.v1';
 
@@ -37,12 +57,25 @@ function mergeOffering(snapshot: WorldSnapshot, offering: Offering): WorldSnapsh
 function activityText(snapshot: WorldSnapshot): string {
   if (!snapshot.creature) return snapshot.status === 'genesis' ? 'still becoming…' : 'not here yet';
   if (snapshot.act?.label) return snapshot.act.label;
+  if (snapshot.paused) return 'paused by caretaker';
   if (snapshot.status === 'resting') return 'resting for now';
   if (snapshot.status === 'quiet') return 'sitting quietly';
   return 'wondering what to do';
 }
 
-export default function App() {
+function ClearingScreen({
+  slug,
+  deploymentMode,
+  user,
+  onOpenAuth,
+  onLogout,
+}: {
+  slug?: string;
+  deploymentMode: 'single' | 'multi';
+  user: PublicUser | null;
+  onOpenAuth: (mode: 'login' | 'register') => void;
+  onLogout: () => void;
+}) {
   const [snapshot, setSnapshot] = useState<WorldSnapshot | null>(null);
   const gazeMode = useMemo<GazeMode | null>(() => {
     const value = new URLSearchParams(window.location.search).get('gaze');
@@ -58,6 +91,7 @@ export default function App() {
   const [selectedVisitor, setSelectedVisitor] = useState<SelectedVisitor>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(null);
   const [selectedCreationId, setSelectedCreationId] = useState<number | null>(null);
+  const [benchModalSession, setBenchModalSession] = useState<BenchSession | null>(null);
   const [showIntro, setShowIntro] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => new Date());
@@ -79,10 +113,19 @@ export default function App() {
     };
   }, []);
 
-  // Initial fetch. The WebSocket snapshot usually wins; never overwrite a fresher snapshot with this one.
+  // Reset snapshot cleanly when navigating between clearings.
+  useEffect(() => {
+    gotSnapshot.current = false;
+    setSnapshot(null);
+    setLoadError(null);
+    setSelectedVisitor(null);
+    setSelectedArtifactId(null);
+    setSelectedCreationId(null);
+  }, [slug]);
+
   useEffect(() => {
     let cancelled = false;
-    getWorld()
+    getWorld(slug)
       .then((data) => {
         if (cancelled || gotSnapshot.current) return;
         gotSnapshot.current = true;
@@ -96,7 +139,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [live]);
+  }, [live, slug]);
 
   // Live WebSocket connection.
   useEffect(() => {
@@ -148,6 +191,41 @@ export default function App() {
         setSnapshot((prev) => (prev ? { ...prev, liveAtelier: message.data } : prev));
         return;
       }
+      if (message.type === 'nudge') {
+        live.emitNudge(message.data.kind);
+        return;
+      }
+      if (message.type === 'reactions') {
+        setSnapshot((prev) =>
+          prev
+            ? {
+                ...prev,
+                reactions: { ...(prev.reactions ?? {}), [message.data.key]: message.data.counts },
+              }
+            : prev,
+        );
+        return;
+      }
+      if (message.type === 'bench') {
+        setSnapshot((prev) => (prev ? { ...prev, activeBench: message.data } : prev));
+        if (message.data) {
+          setBenchModalSession((prev) => (prev && prev.id === message.data?.id ? message.data : prev));
+        }
+        return;
+      }
+      if (message.type === 'visit') {
+        setSnapshot((prev) => (prev ? { ...prev, activeVisit: message.data } : prev));
+        return;
+      }
+      if (message.type === 'postcard') {
+        setSnapshot((prev) => {
+          if (!prev) return prev;
+          const existing = prev.postcards ?? [];
+          if (existing.some((p) => p.id === message.data.id)) return prev;
+          return { ...prev, postcards: [message.data, ...existing].slice(0, 20) };
+        });
+        return;
+      }
       if (message.type === 'meta') {
         setSnapshot((prev) =>
           prev
@@ -165,8 +243,10 @@ export default function App() {
     const connect = () => {
       if (closed) return;
       const protocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+      const basePath = slug ? `/ws/${encodeURIComponent(slug)}` : '/ws';
+      const query = gazeMode ? '?gaze=1' : '';
       try {
-        socket = new WebSocket(`${protocol}://${window.location.host}/ws`);
+        socket = new WebSocket(`${protocol}://${window.location.host}${basePath}${query}`);
       } catch {
         retryTimer = window.setTimeout(connect, 2000);
         return;
@@ -208,16 +288,14 @@ export default function App() {
         // ignore
       }
     };
-  }, [live]);
+  }, [live, gazeMode, slug]);
 
-  // A gentle once-a-minute clock for the world-time header.
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(new Date()), 15_000);
     return () => window.clearInterval(timer);
   }, []);
 
-  // Document title.
-  const creatureKey = snapshot?.creature ? `${snapshot.creature.name}@${snapshot.creature.createdAt}` : null;
+  const creatureKey = snapshot?.creature ? `${snapshot.slug ?? 'home'}:${snapshot.creature.name}@${snapshot.creature.createdAt}` : null;
   useEffect(() => {
     if (snapshot?.creature) {
       document.title = `${snapshot.siteName} · ${snapshot.creature.name}, the ${snapshot.creature.species}`;
@@ -226,7 +304,6 @@ export default function App() {
     }
   }, [snapshot?.creature, snapshot?.siteName]);
 
-  // First-visit welcome, once a creature exists.
   useEffect(() => {
     if (!creatureKey || introShownFor.current === creatureKey) return;
     introShownFor.current = creatureKey;
@@ -268,6 +345,91 @@ export default function App() {
   const openOffering = useCallback((id: number) => setSelectedVisitor({ kind: 'offering', id }), []);
   const openCreation = useCallback((id: number) => setSelectedCreationId(id), []);
 
+  const handleNudge = useCallback(
+    async (kind: NudgeKind) => {
+      try {
+        await postNudge(kind, user?.displayName, slug);
+        live.emitNudge(kind);
+        notify('A gentle chime echoed across the clearing.');
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'The clearing stayed quiet.');
+      }
+    },
+    [live, notify, slug, user?.displayName],
+  );
+
+  const handleToggleReaction = useCallback(
+    async (targetKind: 'artifact' | 'journal' | 'creation', targetId: number, kind: ReactionKind) => {
+      try {
+        const res = await postReaction(targetKind, targetId, kind, slug);
+        const key = `${targetKind}:${targetId}`;
+        setSnapshot((prev) =>
+          prev ? { ...prev, reactions: { ...(prev.reactions ?? {}), [key]: res.counts } } : prev,
+        );
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not leave reaction.');
+      }
+    },
+    [notify, slug],
+  );
+
+  const handleOpenBench = useCallback(async () => {
+    try {
+      const session = await startBenchSession(user?.displayName, slug);
+      setBenchModalSession(session);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'The tea bench is unavailable right now.');
+    }
+  }, [notify, slug, user?.displayName]);
+
+  const handleIntroduceNeighbor = useCallback(
+    async (handle: string) => {
+      try {
+        const neighbor = await introduceNeighbor(handle, slug);
+        notify(`Introduced ${neighbor.displayName} (@${neighbor.handle}).`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not introduce that neighbor.');
+      }
+    },
+    [slug, notify],
+  );
+
+  const handleToggleBlockNeighbor = useCallback(
+    async (handle: string, blocked: boolean) => {
+      try {
+        await setNeighborBlocked(handle, blocked, slug);
+        notify(blocked ? `Muted @${handle}.` : `Welcomed @${handle} back.`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not update neighbor.');
+      }
+    },
+    [slug, notify],
+  );
+
+  const handleSendPostcard = useCallback(
+    async (handle: string, message: string) => {
+      try {
+        await sendSocialPostcard(handle, message, slug);
+        notify(`Sent a postcard to @${handle}.`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not send postcard.');
+      }
+    },
+    [slug, notify],
+  );
+
+  const handleStartVisit = useCallback(
+    async (handle: string) => {
+      try {
+        await startSocialVisit(handle, undefined, slug);
+        notify(`Waystone visit with @${handle} finished.`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Could not start Waystone visit.');
+      }
+    },
+    [slug, notify],
+  );
+
   const artifact = useMemo(
     () => (selectedArtifactId === null ? null : snapshot?.artifacts.find((item) => item.id === selectedArtifactId) ?? null),
     [selectedArtifactId, snapshot],
@@ -290,6 +452,8 @@ export default function App() {
   const hasCreature = Boolean(creature);
   const canInteract = Boolean(snapshot && creature);
   const visitorDetail = snapshot && selectedVisitor ? selectedVisitor : null;
+  const effectiveDeploymentMode = snapshot?.deploymentMode ?? deploymentMode;
+  const clearingSlug = snapshot?.slug ?? slug;
 
   return (
     <div className={gazeMode ? 'app gaze-mode' : 'app'}>
@@ -301,15 +465,50 @@ export default function App() {
         onSelectNote={openNote}
         onSelectOffering={openOffering}
         onSelectCreation={openCreation}
+        onSelectBench={handleOpenBench}
       />
       <div className="scene-vignette" aria-hidden="true" />
+
+      {!gazeMode && effectiveDeploymentMode === 'multi' && (
+        <nav className="top-nav" aria-label="World navigation">
+          <button type="button" className="nav-pill" onClick={() => navigate('/meadow')}>
+            Meadow
+          </button>
+          <button type="button" className="nav-pill accent" onClick={() => navigate('/hatch')}>
+            Hatch yours
+          </button>
+          {snapshot?.isOwner && clearingSlug && (
+            <button
+              type="button"
+              className="nav-pill"
+              onClick={() => navigate(`/c/${clearingSlug}/settings`)}
+            >
+              Settings
+            </button>
+          )}
+          {user ? (
+            <button
+              type="button"
+              className="nav-pill"
+              onClick={onLogout}
+              title={`Signed in as ${user.username}. Click to sign out.`}
+            >
+              {user.displayName} · Sign out
+            </button>
+          ) : (
+            <button type="button" className="nav-pill" onClick={() => onOpenAuth('login')}>
+              Sign in
+            </button>
+          )}
+        </nav>
+      )}
 
       {snapshot && (
         <header className="masthead">
           <div className="brand-row">
             <LeafMark className="brand-leaf" width={18} height={18} />
             <span className="brand">{snapshot.siteName}</span>
-            <span className="brand-tag">a small world</span>
+            <span className="brand-tag">{slug ? `/c/${slug}` : 'a small world'}</span>
           </div>
           {creature ? (
             <>
@@ -372,7 +571,39 @@ export default function App() {
           onOpenOffering={openOffering}
           onOpenArtifact={(id) => setSelectedArtifactId(id)}
           onOpenCreation={openCreation}
+          onToggleReaction={handleToggleReaction}
+          onIntroduceNeighbor={handleIntroduceNeighbor}
+          onToggleBlockNeighbor={handleToggleBlockNeighbor}
+          onSendPostcard={handleSendPostcard}
+          onStartVisit={handleStartVisit}
         />
+      )}
+
+      {snapshot && snapshot.activeVisit && snapshot.activeVisit.status === 'active' && (
+        <div className="visit-banner" role="status">
+          <div className="visit-banner-text">
+            <strong>
+              {snapshot.activeVisit.direction === 'inbound'
+                ? `${snapshot.activeVisit.peerName} is visiting at The Waystone`
+                : `${creature?.name ?? 'Your creature'} is visiting ${snapshot.activeVisit.peerName}`}
+            </strong>
+            {snapshot.activeVisit.turns.length > 0 && (
+              <span>
+                “{snapshot.activeVisit.turns[snapshot.activeVisit.turns.length - 1].text}”
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            className="btn-inline"
+            onClick={() => {
+              setActiveTab('neighbors');
+              setPanelOpen(true);
+            }}
+          >
+            Listen
+          </button>
+        </div>
       )}
 
       {snapshot && hasCreature && !panelOpen && (
@@ -405,6 +636,26 @@ export default function App() {
               <span className="label-full">Leave an offering</span>
               <span className="label-short">Offering</span>
             </button>
+            <button
+              type="button"
+              className="btn btn-paper"
+              onClick={handleOpenBench}
+              disabled={!canInteract || snapshot.benchPolicy === 'off'}
+              title="Sit at The Tea Bench for a brief quiet talk"
+            >
+              <span className="label-full">Sit at bench</span>
+              <span className="label-short">Bench</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-paper"
+              onClick={() => handleNudge('chime')}
+              disabled={!canInteract}
+              title="Ring the wind chime gently"
+            >
+              <span className="label-full">Ring chime</span>
+              <span className="label-short">Chime</span>
+            </button>
           </div>
           <div className="presence" aria-live="polite">
             <EyeIcon width={16} height={16} />
@@ -421,7 +672,11 @@ export default function App() {
           <p className="kicker">a small world with a life of its own</p>
           <h1>PopPop</h1>
           <p className="boot-copy">{loadError ?? 'Waking the clearing…'}</p>
-          {loadError && <p className="boot-copy soft">Still trying to reach it.</p>}
+          {loadError && slug && (
+            <button type="button" className="btn btn-paper" onClick={() => navigate('/')}>
+              Return to main clearing
+            </button>
+          )}
         </div>
       )}
 
@@ -434,10 +689,10 @@ export default function App() {
       )}
 
       {noteOpen && (
-        <NoteComposerModal onClose={() => setNoteOpen(false)} onCreated={createdNote} />
+        <NoteComposerModal slug={slug} onClose={() => setNoteOpen(false)} onCreated={createdNote} />
       )}
       {offeringOpen && (
-        <OfferingComposerModal onClose={() => setOfferingOpen(false)} onCreated={createdOffering} />
+        <OfferingComposerModal slug={slug} onClose={() => setOfferingOpen(false)} onCreated={createdOffering} />
       )}
       {snapshot && visitorDetail && (
         <VisitorDetailModal
@@ -451,8 +706,116 @@ export default function App() {
       {selectedCreation && (
         <CreationModal creation={selectedCreation} onClose={() => setSelectedCreationId(null)} />
       )}
+      {benchModalSession && snapshot?.creature && (
+        <BenchTalkModal
+          session={benchModalSession}
+          creatureName={snapshot.creature.name}
+          mood={snapshot.mood}
+          slug={slug}
+          onUpdate={(next) => {
+            setBenchModalSession(next);
+            if (!next || next.status === 'ended') {
+              setSnapshot((prev) => (prev ? { ...prev, activeBench: null } : prev));
+            }
+          }}
+          onClose={() => setBenchModalSession(null)}
+        />
+      )}
       {showIntro && snapshot && hasCreature && <IntroOverlay snapshot={snapshot} onDismiss={dismissIntro} />}
       {toast && <Toast message={toast} />}
     </div>
+  );
+}
+
+export default function App() {
+  const route = useRoute();
+  const [user, setUser] = useState<PublicUser | null>(null);
+  const [ownedClearings, setOwnedClearings] = useState<ClearingSummary[]>([]);
+  const [deploymentMode, setDeploymentMode] = useState<'single' | 'multi'>('single');
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [meadowLoaded, setMeadowLoaded] = useState(false);
+  const [authModalMode, setAuthModalMode] = useState<'login' | 'register' | null>(null);
+
+  const refreshSession = useCallback(() => {
+    getMe()
+      .then((res) => {
+        setUser(res.user);
+        setOwnedClearings(res.clearings);
+      })
+      .catch(() => undefined);
+    getMeadow()
+      .then((res) => {
+        setDeploymentMode(res.deploymentMode);
+        setNeedsOnboarding(Boolean(res.needsOnboarding));
+      })
+      .catch(() => undefined)
+      .finally(() => setMeadowLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  const handleAuthenticated = useCallback((session: AuthSessionResponse) => {
+    setUser(session.user);
+    setOwnedClearings(session.clearings);
+  }, []);
+
+  const handleLogout = useCallback(async () => {
+    await logoutAccount().catch(() => undefined);
+    setUser(null);
+    setOwnedClearings([]);
+  }, []);
+
+  return (
+    <>
+      {route.page === 'meadow' && <MeadowPage user={user} ownedClearings={ownedClearings} />}
+      {route.page === 'hatch' && (
+        <HatchPage
+          user={user}
+          deploymentMode={deploymentMode}
+          onRequireAuth={(mode) => setAuthModalMode(mode)}
+          onHatched={refreshSession}
+        />
+      )}
+      {route.page === 'settings' && (
+        <SettingsPage slug={route.slug} onChanged={refreshSession} />
+      )}
+      {route.page === 'clearing' && !route.slug && !meadowLoaded && (
+        <div className="boot-screen" role="status">
+          <div className="boot-mark">
+            <LeafMark width={34} height={34} />
+          </div>
+          <p className="kicker">a small world with a life of its own</p>
+          <h1>PopPop</h1>
+          <p className="boot-copy">Listening to the clearing…</p>
+        </div>
+      )}
+      {route.page === 'clearing' && !route.slug && meadowLoaded && needsOnboarding && (
+        <HatchPage
+          user={user}
+          deploymentMode={deploymentMode}
+          isFlagshipOnboarding
+          onRequireAuth={(mode) => setAuthModalMode(mode)}
+          onHatched={refreshSession}
+        />
+      )}
+      {route.page === 'clearing' && (route.slug || (meadowLoaded && !needsOnboarding)) && (
+        <ClearingScreen
+          slug={route.slug}
+          deploymentMode={deploymentMode}
+          user={user}
+          onOpenAuth={(mode) => setAuthModalMode(mode)}
+          onLogout={handleLogout}
+        />
+      )}
+      {authModalMode && (
+        <AuthModal
+          initialMode={authModalMode}
+          onClose={() => setAuthModalMode(null)}
+          onAuthenticated={handleAuthenticated}
+        />
+      )}
+    </>
   );
 }

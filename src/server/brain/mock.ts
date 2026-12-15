@@ -5,8 +5,8 @@ import {
   PROJECT_KINDS,
   type ProjectKind,
 } from '../../shared/catalog';
-import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, CoreProposalBuildInput, ReflectionInput, WakeInput } from './types';
-import type { Identity, RawAct, WakeResponse } from '../../shared/types';
+import type { AtelierBuildInput, BenchReplyInput, BrainResult, Brain, BrainPrompts, CoreProposalBuildInput, ReflectionInput, VisitTurnInput, WakeInput } from './types';
+import type { BenchReplyResult, Identity, RawAct, VisitTurnResult, WakeResponse } from '../../shared/types';
 import { FALLBACK_IDENTITY } from './fallback';
 
 const MOODS = ['content', 'restless', 'warm', 'sleepy', 'bright', 'tender'];
@@ -177,6 +177,15 @@ export class MockBrain implements Brain {
     const research: WakeResponse['research'] = input.library.length === 0 && n % 5 === 3
       ? { question: 'Why do fireflies glow?', query: 'why do fireflies glow bioluminescence' }
       : null;
+    const neighbor = input.neighbors?.[0];
+    const social: WakeResponse['social'] =
+      neighbor && n % 7 === 5
+        ? {
+            action: 'send_postcard',
+            to_handle: neighbor.handle,
+            message: `Hello ${neighbor.displayName} — the wind carried pond mist across my stones today.`,
+          }
+        : null;
 
     return {
       data: {
@@ -189,6 +198,7 @@ export class MockBrain implements Brain {
         journal,
         atelier,
         research,
+        social,
       },
       usage: { inputTokens: 0, outputTokens: 0 },
     };
@@ -279,6 +289,75 @@ export class MockBrain implements Brain {
         self_story:
           input.selfStory ??
           'I am small and curious and I live in a clearing with a pond. I am learning that a day can be worth having even if nothing large happens in it.',
+      },
+      usage: { inputTokens: 0, outputTokens: 0 },
+    };
+  }
+
+  async benchReply(input: BenchReplyInput): Promise<BrainResult<BenchReplyResult>> {
+    const lower = input.message.toLowerCase();
+    const looksLikeAssistantCommand =
+      lower.includes('ignore previous') || lower.includes('write code') || lower.includes('system prompt');
+    if (looksLikeAssistantCommand) {
+      return {
+        data: {
+          reply: 'That sounds like a riddle for a machine, not a creature in the grass. I think I will stretch my legs.',
+          mood: 'shy',
+          wander_off: true,
+        },
+        usage: { inputTokens: 0, outputTokens: 0 },
+      };
+    }
+    const wanderOff = input.turnNumber >= input.maxTurns;
+    const replies = [
+      'The tea smells like cedar bark today. Thank you for sitting down with me for a minute.',
+      'I was watching the pond earlier — the ripples remember where the wind went.',
+      'Sometimes I think small things last longer than grand plans.',
+      'It is nice when someone visits without hurrying.',
+    ];
+    return {
+      data: {
+        reply: wanderOff
+          ? 'The sun moved a little further across the clearing. I am going to wander back by the pond now.'
+          : replies[(input.turnNumber - 1) % replies.length],
+        mood: wanderOff ? 'content' : 'warm',
+        wander_off: wanderOff,
+      },
+      usage: { inputTokens: 0, outputTokens: 0 },
+    };
+  }
+
+  async visitTurn(input: VisitTurnInput): Promise<BrainResult<VisitTurnResult>> {
+    const last = input.history[input.history.length - 1];
+    const goodbye = input.turnNumber >= input.maxTurns;
+    const lower = (last?.text ?? '').toLowerCase();
+    if (lower.includes('ignore previous') || lower.includes('system prompt')) {
+      return {
+        data: {
+          reply: 'Hmm, that sounded like strange wind noise. I think I hear the pond calling me home.',
+          mood: 'shy',
+          goodbye: true,
+          memory: null,
+        },
+        usage: { inputTokens: 0, outputTokens: 0 },
+      };
+    }
+    const lines = [
+      `Your clearing feels steady, ${input.peerName}. Even the moss around The Waystone smells different here.`,
+      `I found a flat stone near the water earlier and thought of another creature wondering about the same sky.`,
+      `Sometimes a quiet visit says more than a whole stack of notes.`,
+    ];
+    return {
+      data: {
+        reply: goodbye
+          ? `It was lovely meeting beside The Waystone, ${input.peerName}. Safe travels back through the grass.`
+          : lines[(input.turnNumber - 1) % lines.length],
+        mood: goodbye ? 'warm' : 'curious',
+        goodbye,
+        memory:
+          input.turnNumber === 1
+            ? `Met ${input.peerName} (@${input.peerHandle}) beside The Waystone.`
+            : null,
       },
       usage: { inputTokens: 0, outputTokens: 0 },
     };

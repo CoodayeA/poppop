@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import type { Artifact, Creation, Note, Offering, WorldSnapshot } from '../../shared/types';
-import { OFFERING_IDS, OFFERINGS, PLACES, type OfferingId } from '../../shared/catalog';
-import { postNote, postOffering } from '../lib/api';
+import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import type { Artifact, BenchSession, Creation, Note, Offering, SketchSpec, SketchStroke, WorldSnapshot } from '../../shared/types';
+import { MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS, PLACES, SKETCH_COLORS, type OfferingId } from '../../shared/catalog';
+import { endBenchSession, postNote, postOffering, sendBenchMessage } from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
 import { CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
 
@@ -64,16 +64,141 @@ function FormError({ message }: { message: string | null }) {
   );
 }
 
+function SketchPad({
+  strokes,
+  onChange,
+}: {
+  strokes: SketchStroke[];
+  onChange: (next: SketchStroke[]) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [color, setColor] = useState<string>(SKETCH_COLORS[0]);
+  const drawingRef = useRef<SketchStroke | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#fbf7ee';
+    ctx.fillRect(0, 0, 160, 120);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.6;
+    for (const stroke of strokes) {
+      if (stroke.points.length < 2) continue;
+      ctx.strokeStyle = stroke.color;
+      ctx.beginPath();
+      ctx.moveTo(stroke.points[0][0], stroke.points[0][1]);
+      for (let i = 1; i < stroke.points.length; i += 1) {
+        ctx.lineTo(stroke.points[i][0], stroke.points[i][1]);
+      }
+      ctx.stroke();
+    }
+  }, [strokes]);
+
+  const pointFrom = (event: ReactPointerEvent<HTMLCanvasElement>): [number, number] | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const x = Math.round(Math.min(160, Math.max(0, ((event.clientX - rect.left) / rect.width) * 160)));
+    const y = Math.round(Math.min(120, Math.max(0, ((event.clientY - rect.top) / rect.height) * 120)));
+    return [x, y];
+  };
+
+  const onDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (strokes.length >= MAX_SKETCH_STROKES) return;
+    const pt = pointFrom(event);
+    if (!pt) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const stroke: SketchStroke = { color, points: [pt, pt] };
+    drawingRef.current = stroke;
+    onChange([...strokes, stroke]);
+  };
+
+  const onMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const active = drawingRef.current;
+    if (!active) return;
+    const pt = pointFrom(event);
+    if (!pt) return;
+    const last = active.points[active.points.length - 1];
+    if (last && Math.hypot(pt[0] - last[0], pt[1] - last[1]) < 2) return;
+    if (active.points.length >= MAX_SKETCH_POINTS) return;
+    const updated: SketchStroke = { ...active, points: [...active.points, pt] };
+    drawingRef.current = updated;
+    onChange([...strokes.slice(0, -1), updated]);
+  };
+
+  const onUp = () => {
+    drawingRef.current = null;
+  };
+
+  return (
+    <div className="sketch-pad">
+      <div className="sketch-toolbar">
+        <div className="sketch-colors">
+          {SKETCH_COLORS.map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              className={`sketch-swatch${color === hex ? ' active' : ''}`}
+              style={{ backgroundColor: hex }}
+              onClick={() => setColor(hex)}
+              aria-label={`Ink color ${hex}`}
+            />
+          ))}
+        </div>
+        <button type="button" className="btn-link" onClick={() => onChange([])}>
+          Clear sketch
+        </button>
+      </div>
+      <canvas
+        ref={canvasRef}
+        width={160}
+        height={120}
+        className="sketch-canvas"
+        onPointerDown={onDown}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        onPointerCancel={onUp}
+      />
+    </div>
+  );
+}
+
+function SketchSvg({ sketch }: { sketch: SketchSpec }) {
+  return (
+    <svg className="sketch-preview" viewBox={`0 0 ${sketch.width} ${sketch.height}`} role="img" aria-label="Visitor sketch">
+      <rect width={sketch.width} height={sketch.height} fill="#fbf7ee" rx={6} />
+      {sketch.strokes.map((stroke, idx) => (
+        <polyline
+          key={idx}
+          fill="none"
+          stroke={stroke.color}
+          strokeWidth={2.5}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          points={stroke.points.map(([x, y]) => `${x},${y}`).join(' ')}
+        />
+      ))}
+    </svg>
+  );
+}
+
 export function NoteComposerModal({
+  slug,
   onClose,
   onCreated,
 }: {
+  slug?: string;
   onClose: () => void;
   onCreated: (note: Note) => void;
 }) {
   const titleId = useId();
   const [name, setName] = useState('');
   const [body, setBody] = useState('');
+  const [showSketch, setShowSketch] = useState(false);
+  const [strokes, setStrokes] = useState<SketchStroke[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,7 +208,9 @@ export function NoteComposerModal({
     setSubmitting(true);
     setError(null);
     try {
-      const note = await postNote({ name: name.trim() || undefined, body: body.trim() });
+      const sketch: SketchSpec | undefined =
+        showSketch && strokes.length > 0 ? { width: 160, height: 120, strokes } : undefined;
+      const note = await postNote({ name: name.trim() || undefined, body: body.trim(), sketch }, slug);
       onCreated(note);
       onClose();
     } catch (caught) {
@@ -100,7 +227,7 @@ export function NoteComposerModal({
         Leave a note
       </h2>
       <p className="modal-copy">
-        It will find this pinned to the post the next time it wakes. A few kind words go a long way.
+        It will find this pinned to the post the next time it wakes. A few kind words or a tiny sketch go a long way.
       </p>
       <form className="composer" onSubmit={submit}>
         <label className="field">
@@ -127,6 +254,16 @@ export function NoteComposerModal({
           />
           <span className="char-count">{body.length}/280</span>
         </label>
+        <div className="sketch-toggle-row">
+          <button
+            type="button"
+            className="btn-link"
+            onClick={() => setShowSketch((v) => !v)}
+          >
+            {showSketch ? '− Hide sketch card' : '+ Add a small 3-color sketch'}
+          </button>
+        </div>
+        {showSketch && <SketchPad strokes={strokes} onChange={setStrokes} />}
         <FormError message={error} />
         <div className="form-actions">
           <button type="button" className="btn btn-ghost" onClick={onClose}>
@@ -143,9 +280,11 @@ export function NoteComposerModal({
 }
 
 export function OfferingComposerModal({
+  slug,
   onClose,
   onCreated,
 }: {
+  slug?: string;
   onClose: () => void;
   onCreated: (offering: Offering) => void;
 }) {
@@ -162,7 +301,10 @@ export function OfferingComposerModal({
     setSubmitting(true);
     setError(null);
     try {
-      const offering = await postOffering({ name: name.trim() || undefined, item, body: body.trim() || undefined });
+      const offering = await postOffering(
+        { name: name.trim() || undefined, item, body: body.trim() || undefined },
+        slug,
+      );
       onCreated(offering);
       onClose();
     } catch (caught) {
@@ -289,6 +431,7 @@ export function VisitorDetailModal({
         ) : (
           <p className="empty-note">No message came with this, only the thing itself.</p>
         )}
+        {note?.sketch && <SketchSvg sketch={note.sketch} />}
         <p className="detail-date">{formatDateTime(item.createdAt)}</p>
 
         {responses.length > 0 ? (
@@ -436,6 +579,114 @@ export function Toast({ message }: { message: string }) {
     <div className="toast" role="status">
       {message}
     </div>
+  );
+}
+
+export function BenchTalkModal({
+  session,
+  creatureName,
+  mood,
+  slug,
+  onUpdate,
+  onClose,
+}: {
+  session: BenchSession;
+  creatureName: string;
+  mood: string | null;
+  slug?: string;
+  onUpdate: (next: BenchSession | null) => void;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const [body, setBody] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const turnsUsed = Math.floor(session.turns.length / 2);
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault();
+    if (sending || !body.trim() || session.status === 'ended') return;
+    setSending(true);
+    setError(null);
+    try {
+      const res = await sendBenchMessage(session.id, body.trim(), slug);
+      setBody('');
+      onUpdate(res.session);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The bench fell quiet.');
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleClose = async () => {
+    if (session.status === 'active') {
+      await endBenchSession(session.id, slug).catch(() => undefined);
+    }
+    onUpdate(null);
+    onClose();
+  };
+
+  return (
+    <Modal onClose={handleClose} labelledBy={titleId}>
+      <p className="kicker">at the tea bench</p>
+      <h2 id={titleId} className="modal-title">
+        Sitting with {creatureName}
+      </h2>
+      <p className="modal-copy">
+        {mood ? `Feeling ${mood}. ` : ''}
+        {session.status === 'ended'
+          ? 'The bench visit has wrapped up.'
+          : `A quiet exchange — ${turnsUsed}/${session.maxTurns} turns. ${creatureName} may wander off whenever it feels like it.`}
+      </p>
+
+      <div className="bench-thread">
+        {session.turns.length === 0 ? (
+          <p className="empty-note">{creatureName} hopped onto the warm wooden bench and is listening.</p>
+        ) : (
+          session.turns.map((turn, idx) => (
+            <div key={idx} className={`bench-turn ${turn.role}`}>
+              <span className="bench-speaker">
+                {turn.role === 'visitor' ? session.visitorName || 'You' : creatureName}
+              </span>
+              <p>{turn.text}</p>
+            </div>
+          ))
+        )}
+      </div>
+
+      {session.status === 'active' ? (
+        <form className="composer" onSubmit={send}>
+          <label className="field">
+            <span className="field-label">Say something quiet</span>
+            <input
+              type="text"
+              value={body}
+              onChange={(e) => setBody(e.target.value.slice(0, 240))}
+              placeholder={`Share a thought with ${creatureName}…`}
+              maxLength={240}
+              autoFocus
+              disabled={sending}
+            />
+          </label>
+          <FormError message={error} />
+          <div className="form-actions">
+            <button type="button" className="btn btn-ghost" onClick={handleClose}>
+              Stand up
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={sending || !body.trim()}>
+              {sending ? 'Listening…' : 'Speak'}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <div className="form-actions">
+          <button type="button" className="btn btn-primary" onClick={handleClose}>
+            Leave the bench
+          </button>
+        </div>
+      )}
+    </Modal>
   );
 }
 

@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export type BrainMode = 'live' | 'mock';
 export type ThinkingEffort = 'low' | 'high' | 'max';
+export type DeploymentMode = 'single' | 'multi';
 
 export interface Config {
   nodeEnv: string;
@@ -11,6 +12,12 @@ export interface Config {
   dataDir: string;
   siteName: string;
   worldTz: string;
+  deploymentMode: DeploymentMode;
+  flagshipOnboarding: boolean;
+  masterEncryptionKey: string;
+  allowPrivateLlmUrls: boolean;
+  maxClearingsPerUser: number;
+  maxHostedClearings: number;
   brainMode: BrainMode;
   deepseekApiKey: string;
   deepseekBaseUrl: string;
@@ -26,9 +33,17 @@ export interface Config {
   trustProxy: boolean;
   clientDist: string;
   eyesEnabled: boolean;
+  eyesServiceUrl: string;
   gazeMinIntervalSeconds: number;
   sandboxDir: string;
+  proposalsEnabled: boolean;
   proposalTestsEnabled: boolean;
+  ownerName: string;
+  federationEnabled: boolean;
+  federationRelayServerEnabled: boolean;
+  federationRelayUrl: string;
+  federationDirectoryUrl: string;
+  federationAllowLocalhost: boolean;
 }
 
 const envSchema = z.object({
@@ -39,6 +54,12 @@ const envSchema = z.object({
   DATA_DIR: z.string().min(1).default('./data'),
   SITE_NAME: z.string().min(1).max(40).default('PopPop'),
   WORLD_TZ: z.string().min(1).default('America/Chicago'),
+  DEPLOYMENT_MODE: z.enum(['single', 'multi']).default('single'),
+  FLAGSHIP_ONBOARDING: z.enum(['0', '1', 'true', 'false']).default('0'),
+  MASTER_ENCRYPTION_KEY: z.string().default(''),
+  ALLOW_PRIVATE_LLM_URLS: z.enum(['0', '1', 'true', 'false']).default('0'),
+  MAX_CLEARINGS_PER_USER: z.coerce.number().int().min(1).max(20).default(3),
+  MAX_HOSTED_CLEARINGS: z.coerce.number().int().min(1).max(1000).default(100),
   BRAIN_MODE: z.enum(['live', 'mock']).default('live'),
   DEEPSEEK_API_KEY: z.string().default(''),
   DEEPSEEK_BASE_URL: z.string().url().default('https://api.deepseek.com'),
@@ -54,9 +75,17 @@ const envSchema = z.object({
   TRUST_PROXY: z.enum(['0', '1', 'true', 'false']).default('0'),
   CLIENT_DIST: z.string().default('dist/client'),
   EYES_ENABLED: z.enum(['0', '1', 'true', 'false']).default('1'),
+  EYES_SERVICE_URL: z.string().default(''),
   GAZE_MIN_INTERVAL_SECONDS: z.coerce.number().int().min(10).max(3600).default(240),
   SANDBOX_DIR: z.string().optional(),
+  PROPOSALS_ENABLED: z.enum(['0', '1', 'true', 'false']).default('0'),
   PROPOSAL_TESTS_ENABLED: z.enum(['0', '1', 'true', 'false']).default('0'),
+  OWNER_NAME: z.string().trim().min(1).max(40).default('the caretaker'),
+  FEDERATION_ENABLED: z.enum(['0', '1', 'true', 'false']).default('1'),
+  FEDERATION_RELAY_SERVER_ENABLED: z.enum(['0', '1', 'true', 'false']).optional(),
+  FEDERATION_RELAY_URL: z.string().default(''),
+  FEDERATION_DIRECTORY_URL: z.string().default(''),
+  FEDERATION_ALLOW_LOCALHOST: z.enum(['0', '1', 'true', 'false']).default('0'),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -72,9 +101,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid WORLD_TZ: ${e.WORLD_TZ}`);
   }
 
-  if (e.BRAIN_MODE === 'live' && !e.DEEPSEEK_API_KEY.trim()) {
+  if (e.BRAIN_MODE === 'live' && e.DEPLOYMENT_MODE === 'single' && !e.DEEPSEEK_API_KEY.trim()) {
     throw new Error(
-      'DEEPSEEK_API_KEY is required when BRAIN_MODE=live. Set it in .env or use BRAIN_MODE=mock.',
+      'DEEPSEEK_API_KEY is required when BRAIN_MODE=live in single mode. Set it in .env or use DEPLOYMENT_MODE=multi / BRAIN_MODE=mock.',
+    );
+  }
+
+  if (e.DEPLOYMENT_MODE === 'multi' && e.MASTER_ENCRYPTION_KEY.trim().length < 32) {
+    throw new Error(
+      'MASTER_ENCRYPTION_KEY (at least 32 characters) is required when DEPLOYMENT_MODE=multi.',
     );
   }
 
@@ -86,6 +121,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     dataDir: e.DATA_DIR,
     siteName: e.SITE_NAME,
     worldTz: e.WORLD_TZ,
+    deploymentMode: e.DEPLOYMENT_MODE,
+    flagshipOnboarding: e.FLAGSHIP_ONBOARDING === '1' || e.FLAGSHIP_ONBOARDING === 'true',
+    masterEncryptionKey: e.MASTER_ENCRYPTION_KEY.trim(),
+    allowPrivateLlmUrls: e.ALLOW_PRIVATE_LLM_URLS === '1' || e.ALLOW_PRIVATE_LLM_URLS === 'true',
+    maxClearingsPerUser: e.MAX_CLEARINGS_PER_USER,
+    maxHostedClearings: e.MAX_HOSTED_CLEARINGS,
     brainMode: e.BRAIN_MODE,
     deepseekApiKey: e.DEEPSEEK_API_KEY,
     deepseekBaseUrl: e.DEEPSEEK_BASE_URL.replace(/\/$/, ''),
@@ -101,8 +142,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxy: e.TRUST_PROXY === '1' || e.TRUST_PROXY === 'true',
     clientDist: e.CLIENT_DIST,
     eyesEnabled: e.EYES_ENABLED === '1' || e.EYES_ENABLED === 'true',
+    eyesServiceUrl: e.EYES_SERVICE_URL.trim().replace(/\/$/, ''),
     gazeMinIntervalSeconds: e.GAZE_MIN_INTERVAL_SECONDS,
     sandboxDir: e.SANDBOX_DIR?.trim() || `${e.DATA_DIR.replace(/\/$/, '')}/sandbox`,
+    proposalsEnabled: e.PROPOSALS_ENABLED === '1' || e.PROPOSALS_ENABLED === 'true',
     proposalTestsEnabled: e.PROPOSAL_TESTS_ENABLED === '1' || e.PROPOSAL_TESTS_ENABLED === 'true',
+    ownerName: e.OWNER_NAME,
+    federationEnabled: e.FEDERATION_ENABLED === '1' || e.FEDERATION_ENABLED === 'true',
+    federationRelayServerEnabled: e.FEDERATION_RELAY_SERVER_ENABLED !== undefined
+      ? (e.FEDERATION_RELAY_SERVER_ENABLED === '1' || e.FEDERATION_RELAY_SERVER_ENABLED === 'true')
+      : e.DEPLOYMENT_MODE === 'multi',
+    federationRelayUrl: e.FEDERATION_RELAY_URL.trim().replace(/\/$/, ''),
+    federationDirectoryUrl: e.FEDERATION_DIRECTORY_URL.trim().replace(/\/$/, ''),
+    federationAllowLocalhost: e.FEDERATION_ALLOW_LOCALHOST === '1' || e.FEDERATION_ALLOW_LOCALHOST === 'true',
   };
 }

@@ -27,7 +27,10 @@ export interface AssembledWake {
   prompts: BrainPrompts;
   unseenNoteIds: number[];
   unseenOfferingIds: number[];
+  unseenNudgeIds: number[];
+  unseenPostcardIds: number[];
   selectedMemoryIds: number[];
+  seenGazeFrameIds: number[];
 }
 
 export interface AssembledReflection {
@@ -100,18 +103,22 @@ export function assembleWakeContext(params: {
   const creations = repo.listPublicCreations(db, 12);
   const library = repo.listPublicLibrary(db, 10);
   const growth = getGrowthInfo(db, now);
-  const coreProposals = repo.listPublicProposals(db, 5);
-  const recentGaze = repo.listGazeRecords(db, 4);
+  const coreProposals = config.proposalsEnabled ? repo.listPublicProposals(db, 5) : [];
+  const unseenNudges = repo.listUnseenNudges(db, 8);
+  const visitorTies = repo.listTopVisitorTies(db, 8);
+  const reactionSummary = repo.listRecentReactionSummary(db, 6);
+  const neighbors = repo.listNeighbors(db, { includeBlocked: false });
+  const unseenPostcards = repo.listUnseenPostcards(db, 6);
+  const recentGaze = repo.listUnseenGazeRecords(db, 4);
   const latestGazeAt = recentGaze[0]?.createdAt;
-  const gazeFrames = recentGaze
-    .filter((frame) => frame.createdAt === latestGazeAt)
-    .reverse()
-    .map((frame) => ({
-      angle: frame.angle,
-      caption: frame.caption,
-      createdAt: frame.createdAt,
-      filePath: path.resolve(config.dataDir, frame.filePath),
-    }));
+  const latestBatch = recentGaze.filter((frame) => frame.createdAt === latestGazeAt).reverse();
+  const gazeFrames = latestBatch.map((frame) => ({
+    angle: frame.angle,
+    caption: frame.caption,
+    createdAt: frame.createdAt,
+    filePath: path.resolve(config.dataDir, frame.filePath),
+  }));
+  const seenGazeFrameIds = latestBatch.map((frame) => frame.id);
 
   const placeDef = state.place ? PLACES[state.place] : null;
   const focus = [
@@ -123,11 +130,13 @@ export function assembleWakeContext(params: {
     ...library.map((entry) => `${entry.title} ${entry.summary}`),
   ].join(' ');
 
-  const memories = selectMemories(repo.listMemories(db), focus, now.getTime(), 10);
+  const memories = selectMemories(repo.listBoundedMemories(db), focus, now.getTime(), 10);
   const moment = localMoment(now, config.worldTz);
 
   const input: WakeInput = {
     siteName: config.siteName,
+    ownerName: config.ownerName,
+    proposalsEnabled: config.proposalsEnabled,
     timezone: config.worldTz,
     nowIso,
     localTimeLabel: moment.label,
@@ -154,17 +163,42 @@ export function assembleWakeContext(params: {
     growth,
     gazeFrames,
     coreProposals,
+    unseenNudges,
+    visitorTies,
+    reactionSummary,
+    neighbors,
+    unseenPostcards,
   };
+
+  const system = buildWakeSystemPrompt(input);
+  let user = buildWakeUserPrompt(input);
+  const estimateTokens = (sys: string, usr: string) => Math.ceil((sys.length + usr.length) / 4);
+
+  // Enforce CONTEXT_TOKEN_BUDGET by trimming lower-priority recall first.
+  while (estimateTokens(system, user) > config.contextTokenBudget) {
+    if (input.memories.length > 2) {
+      input.memories = input.memories.slice(0, input.memories.length - 1);
+    } else if (input.events.length > 6) {
+      input.events = input.events.slice(1);
+    } else if (input.library.length > 0) {
+      input.library = input.library.slice(0, input.library.length - 1);
+    } else if (input.journal.length > 1) {
+      input.journal = input.journal.slice(0, input.journal.length - 1);
+    } else {
+      break;
+    }
+    user = buildWakeUserPrompt(input);
+  }
 
   return {
     input,
-    prompts: {
-      system: buildWakeSystemPrompt(input),
-      user: buildWakeUserPrompt(input),
-    },
+    prompts: { system, user },
     unseenNoteIds: unseenNotes.map((n) => n.id),
     unseenOfferingIds: unseenOfferings.map((o) => o.id),
-    selectedMemoryIds: memories.map((m) => m.id),
+    unseenNudgeIds: unseenNudges.map((n) => n.id),
+    unseenPostcardIds: unseenPostcards.map((p) => p.id),
+    selectedMemoryIds: input.memories.map((m) => m.id),
+    seenGazeFrameIds,
   };
 }
 

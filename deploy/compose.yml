@@ -1,11 +1,12 @@
-# Production setup for buffalo / poppop.itsmecody.com.
-# Clone the repo to /srv/poppop, put the production .env in /srv/poppop/.env,
-# then run: docker compose -f deploy/compose.yml up -d --build
+# Production setup with Caddy automatic HTTPS.
+# Clone the repo, put your production .env in the repo root (set PUBLIC_DOMAIN and CADDY_BIND_IP if needed),
+# then run: docker compose --env-file .env -f deploy/compose.yml up -d --build
 services:
   poppop:
     build:
       context: ..
       dockerfile: Dockerfile
+      target: runtime
     image: poppop:latest
     restart: unless-stopped
     env_file:
@@ -17,18 +18,41 @@ services:
       DATA_DIR: /app/data
       TRUST_PROXY: "1"
       SANDBOX_DIR: /sandbox
-      PROPOSAL_TESTS_ENABLED: "1"
+      EYES_SERVICE_URL: http://eyes:3001
     volumes:
       - ../data:/app/data
       - proposal-sandbox:/sandbox
     depends_on:
       - sandbox
+      - eyes
 
-  # Isolated test runner for Wick's proposed core changes: no network, no secrets, throwaway copy.
+  # Keyless headless Chromium sidecar for the creature's vision (never receives API keys).
+  eyes:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      target: eyes
+    image: poppop-eyes:latest
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      EYES_HOST: 0.0.0.0
+      EYES_PORT: "3001"
+      EYES_TARGET_URL: http://poppop:3000
+    mem_limit: 1g
+    cpus: 1.0
+
+  # Isolated test runner for proposed core changes: no network, no secrets, read-only rootfs.
   sandbox:
     image: poppop:latest
     restart: unless-stopped
     network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
     healthcheck:
       disable: true
     environment:
@@ -43,11 +67,11 @@ services:
     restart: unless-stopped
     depends_on:
       - poppop
-    # Bind only on the public IPv4 address: tailscaled already holds port 443 on the tailnet IP.
-    # Change these IPs (and the Caddyfile domain) when deploying elsewhere.
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:-poppop.itsmecody.com}
     ports:
-      - "107.173.143.40:80:80"
-      - "107.173.143.40:443:443"
+      - "${CADDY_BIND_IP:-0.0.0.0}:80:80"
+      - "${CADDY_BIND_IP:-0.0.0.0}:443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - ../data/caddy:/data

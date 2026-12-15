@@ -1,18 +1,21 @@
 import { readFileSync } from 'node:fs';
 import type { ZodType } from 'zod';
 import type { Config } from '../config';
-import type { AtelierBuildInput, BrainResult, Brain, BrainPrompts, CoreProposalBuildInput, CoreProposalDraft, ReflectionInput, WakeInput } from './types';
-import type { BrainUsage } from '../../shared/types';
+import type { AtelierBuildInput, BenchReplyInput, BrainResult, Brain, BrainPrompts, CoreProposalBuildInput, CoreProposalDraft, ReflectionInput, VisitTurnInput, WakeInput } from './types';
+import type { BenchReplyResult, BrainUsage, VisitTurnResult } from '../../shared/types';
 import { LlmClient, type ChatMessage } from './llm';
+import { providerConfigFromAppConfig, type ResolvedProviderConfig } from './providers';
 import {
+  benchReplySchema,
   coreProposalDraftSchema,
   extractJsonObject,
   formatZodError,
   identitySchema,
   reflectionResponseSchema,
+  visitTurnSchema,
   wakeResponseSchema,
 } from './schema';
-import { buildGenesisPrompts } from './prompts';
+import { buildBenchReplyPrompts, buildGenesisPrompts, buildVisitTurnPrompts } from './prompts';
 import { buildCreationPrompts } from '../atelier';
 import { buildCoreProposalPrompts } from '../proposal';
 import { BrainValidationError, errorMessage } from './errors';
@@ -21,14 +24,20 @@ export class LiveBrain implements Brain {
   readonly mode = 'live' as const;
   readonly model: string;
   private readonly llm: LlmClient;
+  private readonly provider: ResolvedProviderConfig;
 
-  constructor(private readonly config: Config) {
-    this.model = config.deepseekModel;
-    this.llm = new LlmClient(config);
+  constructor(
+    private readonly config: Config,
+    providerOverride?: ResolvedProviderConfig,
+    private readonly genesisWhisper?: string | null,
+  ) {
+    this.provider = providerOverride ?? providerConfigFromAppConfig(config);
+    this.model = this.provider.model;
+    this.llm = new LlmClient(this.provider);
   }
 
   async genesis(): Promise<BrainResult<import('../../shared/types').Identity>> {
-    const prompts = buildGenesisPrompts(this.config.siteName);
+    const prompts = buildGenesisPrompts(this.config.siteName, this.genesisWhisper);
     return this.requestWithRepair(prompts, identitySchema, 4096);
   }
 
@@ -37,12 +46,14 @@ export class LiveBrain implements Brain {
     prompts: BrainPrompts,
   ): Promise<BrainResult<import('../../shared/types').WakeResponse>> {
     const images: string[] = [];
-    for (const frame of input.gazeFrames ?? []) {
-      try {
-        const bytes = readFileSync(frame.filePath);
-        images.push(`data:image/jpeg;base64,${bytes.toString('base64')}`);
-      } catch {
-        // If a frame file is missing, the creature simply wakes without that picture.
+    if (this.provider.supportsVision) {
+      for (const frame of input.gazeFrames ?? []) {
+        try {
+          const bytes = readFileSync(frame.filePath);
+          images.push(`data:image/jpeg;base64,${bytes.toString('base64')}`);
+        } catch {
+          // If a frame file is missing, the creature simply wakes without that picture.
+        }
       }
     }
     return this.requestWithRepair(prompts, wakeResponseSchema, 8192, images);
@@ -86,6 +97,16 @@ export class LiveBrain implements Brain {
   async proposeCore(input: CoreProposalBuildInput): Promise<BrainResult<CoreProposalDraft>> {
     const prompts = buildCoreProposalPrompts(input);
     return this.requestWithRepair(prompts, coreProposalDraftSchema, 20_000, [], false);
+  }
+
+  async benchReply(input: BenchReplyInput): Promise<BrainResult<BenchReplyResult>> {
+    const prompts = buildBenchReplyPrompts(input);
+    return this.requestWithRepair(prompts, benchReplySchema, 600, [], false);
+  }
+
+  async visitTurn(input: VisitTurnInput): Promise<BrainResult<VisitTurnResult>> {
+    const prompts = buildVisitTurnPrompts(input);
+    return this.requestWithRepair(prompts, visitTurnSchema, 600, [], false);
   }
 
   private async requestWithRepair<T>(

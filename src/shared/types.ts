@@ -1,11 +1,14 @@
 import type {
+  BenchPolicy,
   BodyType,
+  ClearingVisibility,
   CreationAnimation,
   CreationKind,
   EarType,
   GrowthStage,
   HornType,
   LegType,
+  NudgeKind,
   ObjectShapeType,
   OfferingId,
   PaintingMotif,
@@ -13,6 +16,8 @@ import type {
   PatternType,
   PlaceId,
   ProjectKind,
+  ProviderId,
+  ReactionKind,
   SizeType,
   SkillId,
   TailType,
@@ -136,6 +141,96 @@ export interface CoreProposalRequest {
   file?: string;
 }
 
+export interface CreatureAppearance {
+  body: BodySpec;
+  palette: string[];
+}
+
+export interface ActorCard {
+  handle: string;
+  slug: string;
+  serverUrl: string | null;
+  name: string;
+  species: string;
+  appearance: CreatureAppearance;
+  stage: GrowthStage;
+  publicKeyPem: string | null;
+  mood: string | null;
+}
+
+export type SocialRequest =
+  | {
+      action: 'send_postcard';
+      to_handle: string;
+      message: string;
+      sketch?: SketchSpec | null;
+    }
+  | {
+      action: 'visit';
+      to_handle: string;
+      greeting: string;
+    };
+
+export type NeighborRelationship = 'acquaintance' | 'friend' | 'close_friend';
+
+export interface NeighborRecord {
+  id: number;
+  handle: string;
+  slug: string;
+  serverUrl: string | null;
+  displayName: string;
+  species: string;
+  accent: string;
+  stage: GrowthStage;
+  relationship: NeighborRelationship;
+  visitsCount: number;
+  lastVisitedAt: string | null;
+  publicKey: string | null;
+  blocked: boolean;
+  introducedBy: string | null;
+  createdAt: string;
+}
+
+export interface PostcardRecord {
+  id: number;
+  ts: string;
+  direction: 'inbound' | 'outbound';
+  peerHandle: string;
+  peerName: string;
+  message: string;
+  sketch: SketchSpec | null;
+  seenAt: string | null;
+}
+
+export interface VisitTurn {
+  speaker: 'host' | 'guest';
+  name: string;
+  text: string;
+  mood: string;
+  ts: string;
+}
+
+export interface VisitSession {
+  sessionId: string;
+  direction: 'inbound' | 'outbound';
+  peerHandle: string;
+  peerName: string;
+  peerAppearance: CreatureAppearance;
+  peerStage: GrowthStage;
+  status: 'active' | 'ended';
+  startedAt: string;
+  endedAt: string | null;
+  turns: VisitTurn[];
+  summary: string | null;
+}
+
+export interface VisitTurnResult {
+  reply: string;
+  mood: string;
+  goodbye: boolean;
+  memory?: string | null;
+}
+
 export interface CoreProposal {
   id: number;
   createdAt: string;
@@ -160,6 +255,7 @@ export interface WakeResponse {
   atelier?: AtelierRequest | null;
   research?: ResearchRequest | null;
   core_proposal?: CoreProposalRequest | null;
+  social?: SocialRequest | null;
 }
 
 export interface ReflectionResponse {
@@ -167,11 +263,64 @@ export interface ReflectionResponse {
   self_story: string;
 }
 
+export interface SketchStroke {
+  color: string;
+  points: [number, number][];
+}
+
+export interface SketchSpec {
+  width: 160;
+  height: 120;
+  strokes: SketchStroke[];
+}
+
+export type ReactionCounts = Record<ReactionKind, number>;
+
+export interface NudgeEvent {
+  id: number;
+  kind: NudgeKind;
+  visitorName: string | null;
+  createdAt: string;
+}
+
+export interface VisitorTie {
+  actorKey: string;
+  displayName: string;
+  isCaretaker: boolean;
+  interactionsCount: number;
+  affinityNote: string;
+  lastSeenAt: string;
+}
+
+export interface BenchTurn {
+  role: 'visitor' | 'creature';
+  text: string;
+  ts: string;
+}
+
+export interface BenchSession {
+  id: number;
+  startedAt: string;
+  endedAt: string | null;
+  visitorName: string | null;
+  status: 'active' | 'ended';
+  turns: BenchTurn[];
+  summary: string | null;
+  maxTurns: number;
+}
+
+export interface BenchReplyResult {
+  reply: string;
+  mood?: string | null;
+  wander_off?: boolean;
+}
+
 export interface Note {
   id: number;
   createdAt: string;
   visitorName: string | null;
   body: string;
+  sketch?: SketchSpec | null;
 }
 
 export interface Offering {
@@ -357,6 +506,14 @@ export interface ResolvedAct {
 
 export interface WorldSnapshot {
   siteName: string;
+  ownerName: string;
+  proposalsEnabled: boolean;
+  slug?: string;
+  apiBase?: string;
+  deploymentMode?: 'single' | 'multi';
+  isOwner?: boolean;
+  visibility?: ClearingVisibility;
+  paused?: boolean;
   creature: CreatureRecord | null;
   status: WorldStatus;
   mood: string | null;
@@ -383,6 +540,14 @@ export interface WorldSnapshot {
   growth: GrowthInfo | null;
   gaze: GazeFrame[];
   proposals: CoreProposal[];
+  reactions?: Record<string, ReactionCounts>;
+  activeBench?: BenchSession | null;
+  benchPolicy?: BenchPolicy;
+  handle?: string;
+  neighbors?: NeighborRecord[];
+  postcards?: PostcardRecord[];
+  activeVisit?: VisitSession | null;
+  recentVisits?: VisitSession[];
 }
 
 export type ServerMessage =
@@ -394,11 +559,17 @@ export type ServerMessage =
   | { type: 'note'; data: Note }
   | { type: 'offering'; data: Offering }
   | { type: 'atelier'; data: LiveAtelierState }
+  | { type: 'nudge'; data: NudgeEvent }
+  | { type: 'reactions'; data: { key: string; counts: ReactionCounts } }
+  | { type: 'bench'; data: BenchSession | null }
+  | { type: 'visit'; data: VisitSession | null }
+  | { type: 'postcard'; data: PostcardRecord }
   | { type: 'meta'; data: { status: WorldStatus; mood: string | null; weather: Weather } };
 
 export interface NoteInput {
   name?: string;
   body: string;
+  sketch?: SketchSpec | null;
 }
 
 export interface OfferingInput {
@@ -408,3 +579,124 @@ export interface OfferingInput {
 }
 
 export type BrainUsage = { inputTokens: number; outputTokens: number };
+
+// ---------------------------------------------------------------------------
+// Multi-clearing, accounts & BYOK DTOs
+
+export interface PublicUser {
+  id: number;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  createdAt: string;
+}
+
+export interface ClearingSummary {
+  slug: string;
+  isFlagship: boolean;
+  visibility: ClearingVisibility;
+  directoryListed: boolean;
+  paused: boolean;
+  brainMode: 'live' | 'mock';
+  provider: ProviderId;
+  ownerUsername: string | null;
+  ownerDisplayName: string;
+  worldTz: string;
+  watchers: number;
+  status: WorldStatus;
+  mood: string | null;
+  actLabel: string | null;
+  creatureName: string | null;
+  creatureSpecies: string | null;
+  palette: string[];
+  growthStage: GrowthStage | null;
+  growthLabel: string | null;
+  createdAt: string;
+  handle?: string;
+  remote?: boolean;
+  serverUrl?: string | null;
+  viaRelay?: boolean;
+  online?: boolean;
+}
+
+export interface ClearingSettingsPublic {
+  slug: string;
+  isFlagship: boolean;
+  visibility: ClearingVisibility;
+  directoryListed: boolean;
+  worldTz: string;
+  brainMode: 'live' | 'mock';
+  provider: ProviderId;
+  providerBaseUrl: string;
+  providerModel: string;
+  hasApiKey: boolean;
+  apiKeyLast4: string | null;
+  thinkingEffort: 'low' | 'high' | 'max';
+  maxCallsPerHour: number;
+  maxCallsPerDay: number;
+  maxTokensPerDay: number;
+  benchTalkPolicy: BenchPolicy;
+  paused: boolean;
+  publicKeyPem: string;
+  createdAt: string;
+}
+
+export interface HatchInput {
+  slug: string;
+  worldTz?: string;
+  visibility?: ClearingVisibility;
+  directoryListed?: boolean;
+  whisper?: string;
+  brainMode: 'live' | 'mock';
+  provider?: ProviderId;
+  providerBaseUrl?: string;
+  providerModel?: string;
+  apiKey?: string;
+  thinkingEffort?: 'low' | 'high' | 'max';
+  maxCallsPerHour?: number;
+  maxCallsPerDay?: number;
+  maxTokensPerDay?: number;
+}
+
+export interface ClearingSettingsPatch {
+  visibility?: ClearingVisibility;
+  directoryListed?: boolean;
+  worldTz?: string;
+  brainMode?: 'live' | 'mock';
+  provider?: ProviderId;
+  providerBaseUrl?: string;
+  providerModel?: string;
+  apiKey?: string | null;
+  thinkingEffort?: 'low' | 'high' | 'max';
+  maxCallsPerHour?: number;
+  maxCallsPerDay?: number;
+  maxTokensPerDay?: number;
+  benchTalkPolicy?: BenchPolicy;
+  paused?: boolean;
+}
+
+export interface ProviderTestInput {
+  provider: ProviderId;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+}
+
+export interface ProviderTestResult {
+  ok: boolean;
+  message: string;
+  model: string;
+  latencyMs: number;
+}
+
+export interface ClearingExportBundle {
+  version: 1;
+  exportedAt: string;
+  slug: string;
+  worldTz: string;
+  visibility: ClearingVisibility;
+  directoryListed: boolean;
+  ed25519PublicKey: string;
+  ed25519PrivateKeyPem: string;
+  sqliteBase64: string;
+}

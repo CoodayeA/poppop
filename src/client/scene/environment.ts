@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { NAV_EDGES, NAV_NODES, distance } from '../../shared/nav';
-import { PLACES, type PlaceId } from '../../shared/catalog';
+import { PLACES, type NudgeKind, type PlaceId } from '../../shared/catalog';
 import { canvasTexture, disposeObject3D, flatStandard, mulberry32, pick } from './utils';
 
 interface Ripple {
@@ -95,12 +95,17 @@ function ico(
 
 export class Environment {
   readonly root = new THREE.Group();
+  readonly benchGroup = new THREE.Group();
   private readonly nightMaterials: NightMaterial[] = [];
   private readonly nightLights: NightLight[] = [];
   private readonly ripples: Ripple[] = [];
   private readonly floaters: Floater[] = [];
+  private readonly nudgePulses: { ring: THREE.Mesh; light: THREE.PointLight; life: number }[] = [];
   private easelMaterial: THREE.MeshStandardMaterial | null = null;
   private easelTexture: THREE.Texture | null = null;
+  private waystoneRingMat: THREE.MeshStandardMaterial | null = null;
+  private waystoneLight: THREE.PointLight | null = null;
+  private waystoneActive = false;
   private readonly textureLoader = new THREE.TextureLoader();
 
   constructor(private readonly scene: THREE.Scene) {
@@ -113,6 +118,8 @@ export class Environment {
     this.buildGarden();
     this.buildNoticePost();
     this.buildOfferingStone();
+    this.buildBench();
+    this.buildWaystone();
   }
 
   // -------------------------------------------------------------------------
@@ -830,6 +837,126 @@ export class Environment {
   }
 
   // -------------------------------------------------------------------------
+  // THE TEA BENCH
+
+  private buildBench(): void {
+    const { x, z } = PLACES.bench.feature;
+    const group = this.benchGroup;
+    group.position.set(x, 0, z);
+    group.rotation.y = FEATURE_TO_CENTER(x, z);
+    group.userData = { kind: 'bench', id: 1 };
+    this.root.add(group);
+
+    const wood = flatStandard('#846241');
+    const woodDark = flatStandard('#5f452d');
+    // Seat & legs
+    box(group, 1.9, 0.11, 0.62, wood, 0, 0.56, 0);
+    box(group, 0.16, 0.54, 0.52, woodDark, -0.74, 0.27, 0);
+    box(group, 0.16, 0.54, 0.52, woodDark, 0.74, 0.27, 0);
+    // Backrest
+    box(group, 1.9, 0.14, 0.09, wood, 0, 0.98, -0.26, { rx: -0.1 });
+    box(group, 0.1, 0.52, 0.1, woodDark, -0.72, 0.78, -0.25);
+    box(group, 0.1, 0.52, 0.1, woodDark, 0.72, 0.78, -0.25);
+
+    // A small warm tea mug resting on the corner of the bench
+    cylinder(group, 0.09, 0.08, 0.14, flatStandard('#e8dcc6'), 0.62, 0.68, 0.08, 8);
+    // Small hanging lantern beside the bench
+    cylinder(group, 0.04, 0.05, 1.65, woodDark, -1.18, 0.82, -0.1, 6);
+    box(group, 0.34, 0.06, 0.06, woodDark, -1.04, 1.62, -0.1);
+    const lanternMat = new THREE.MeshStandardMaterial({
+      color: '#f5cb78',
+      emissive: '#f5b855',
+      emissiveIntensity: 0.65,
+      roughness: 0.4,
+    });
+    this.nightMaterials.push({ material: lanternMat, base: 1.1 });
+    const lantern = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.09, 0.24, 6), lanternMat);
+    lantern.position.set(-0.9, 1.44, -0.1);
+    group.add(lantern);
+    const light = new THREE.PointLight('#ffcf7c', 0.45, 7, 1.8);
+    light.position.set(-0.9, 1.42, -0.1);
+    group.add(light);
+    this.nightLights.push({ light, base: 1.0 });
+  }
+
+  // -------------------------------------------------------------------------
+  // THE WAYSTONE
+
+  private buildWaystone(): void {
+    const { x, z } = PLACES.waystone.feature;
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+    group.rotation.y = FEATURE_TO_CENTER(x, z);
+    this.root.add(group);
+
+    const stone = flatStandard('#7f8079');
+    const stoneDark = flatStandard('#5f615b');
+    const moss = flatStandard('#688b4e');
+
+    // Stepped plinth base
+    box(group, 2.7, 0.24, 1.1, stoneDark, 0, 0.12, 0);
+    // Left and right standing pillars
+    box(group, 0.48, 2.05, 0.56, stone, -0.82, 1.24, 0, { rz: -0.04 });
+    box(group, 0.48, 2.05, 0.56, stone, 0.82, 1.24, 0, { rz: 0.04 });
+    // Arch lintels
+    box(group, 2.24, 0.36, 0.62, stone, 0, 2.34, 0);
+    box(group, 1.4, 0.24, 0.48, stoneDark, 0, 2.62, 0);
+    // Moss tufts
+    ico(group, 0.22, moss, -0.88, 2.26, 0.18, 0, { sx: 1.4, sy: 0.55 });
+    ico(group, 0.2, moss, 0.72, 2.52, -0.1, 0, { sx: 1.2, sy: 0.5 });
+    ico(group, 0.28, moss, 1.15, 0.26, 0.3, 0, { sx: 1.3, sy: 0.55 });
+
+    // Glowing rune ring inside the arch
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: '#9ad5de',
+      emissive: '#7bc6d4',
+      emissiveIntensity: 0.35,
+      roughness: 0.35,
+    });
+    this.waystoneRingMat = ringMat;
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.055, 8, 24), ringMat);
+    ring.position.set(0, 1.28, 0);
+    group.add(ring);
+
+    const portalLight = new THREE.PointLight('#8ad2dc', 0.35, 8, 1.6);
+    portalLight.position.set(0, 1.32, 0.35);
+    group.add(portalLight);
+    this.waystoneLight = portalLight;
+  }
+
+  setWaystoneActive(accentHex: string | null): void {
+    this.waystoneActive = Boolean(accentHex);
+    if (!this.waystoneRingMat || !this.waystoneLight) return;
+    const colorHex = accentHex || '#7bc6d4';
+    this.waystoneRingMat.color.set(colorHex);
+    this.waystoneRingMat.emissive.set(colorHex);
+    this.waystoneLight.color.set(colorHex);
+    if (!this.waystoneActive) {
+      this.waystoneRingMat.emissiveIntensity = 0.35;
+      this.waystoneLight.intensity = 0.35;
+    }
+  }
+
+  triggerNudge(kind: NudgeKind): void {
+    const place: PlaceId = kind === 'chime' ? 'old_tree' : kind === 'lantern' ? 'bench' : 'pond';
+    const target = PLACES[place].feature;
+    const color = kind === 'chime' ? '#f5df9c' : kind === 'lantern' ? '#ffb75e' : '#8ed0dc';
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.35, 0.52, 24),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(target.x, 0.18, target.z);
+    this.root.add(ring);
+
+    const light = new THREE.PointLight(color, 3.2, 10, 1.5);
+    light.position.set(target.x, 1.5, target.z);
+    this.root.add(light);
+
+    this.nudgePulses.push({ ring, light, life: 1 });
+  }
+
+  // -------------------------------------------------------------------------
 
   setEaselPainting(url: string | null): void {
     if (!this.easelMaterial) return;
@@ -863,13 +990,30 @@ export class Environment {
     );
   }
 
-  update(elapsed: number, night: number, weather: 'clear' | 'rain'): void {
+  update(elapsed: number, night: number, weather: 'clear' | 'rain', dt = 0.016): void {
     const lightFactor = 0.12 + Math.max(0, night) * 0.95;
     for (const { light, base } of this.nightLights) {
       light.intensity = 0.05 + base * lightFactor * (weather === 'rain' ? 1.15 : 1);
     }
     for (const { material, base } of this.nightMaterials) {
       material.emissiveIntensity = 0.15 + base * (0.18 + Math.max(0, night) * 0.82);
+    }
+    for (let i = this.nudgePulses.length - 1; i >= 0; i -= 1) {
+      const pulse = this.nudgePulses[i];
+      pulse.life -= dt * 0.45;
+      if (pulse.life <= 0) {
+        this.root.remove(pulse.ring);
+        this.root.remove(pulse.light);
+        pulse.ring.geometry.dispose();
+        (pulse.ring.material as THREE.Material).dispose();
+        this.nudgePulses.splice(i, 1);
+        continue;
+      }
+      const progress = 1 - pulse.life;
+      const scale = 1 + progress * 4.5;
+      pulse.ring.scale.set(scale, scale, 1);
+      (pulse.ring.material as THREE.MeshBasicMaterial).opacity = pulse.life * 0.85;
+      pulse.light.intensity = pulse.life * 3.2;
     }
     for (const ripple of this.ripples) {
       const t = ((elapsed * ripple.speed + ripple.phase) % 1 + 1) % 1;
@@ -882,6 +1026,11 @@ export class Environment {
     for (const floater of this.floaters) {
       floater.object.position.y = floater.baseY + Math.sin(elapsed * 0.35 + floater.phase) * floater.amp;
       floater.object.rotation.y = Math.sin(elapsed * 0.08 + floater.phase) * 0.15;
+    }
+    if (this.waystoneActive && this.waystoneRingMat && this.waystoneLight) {
+      const pulse = 0.78 + 0.22 * Math.sin(elapsed * 2.8);
+      this.waystoneRingMat.emissiveIntensity = 1.45 * pulse;
+      this.waystoneLight.intensity = 2.2 * pulse;
     }
   }
 

@@ -4,7 +4,9 @@
 #   3. open http://localhost:3000
 services:
   poppop:
-    build: .
+    build:
+      context: .
+      target: runtime
     image: poppop:local
     restart: unless-stopped
     env_file:
@@ -15,7 +17,7 @@ services:
       PORT: "3000"
       DATA_DIR: /app/data
       SANDBOX_DIR: /sandbox
-      PROPOSAL_TESTS_ENABLED: "1"
+      EYES_SERVICE_URL: http://eyes:3001
     ports:
       - "${PORT:-3000}:3000"
     volumes:
@@ -23,12 +25,34 @@ services:
       - proposal-sandbox:/sandbox
     depends_on:
       - sandbox
+      - eyes
+
+  # Keyless headless Chromium sidecar for the creature's vision (never receives API keys).
+  eyes:
+    build:
+      context: .
+      target: eyes
+    image: poppop-eyes:local
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      EYES_HOST: 0.0.0.0
+      EYES_PORT: "3001"
+      EYES_TARGET_URL: http://poppop:3000
+    mem_limit: 1g
+    cpus: 1.0
 
   # Runs proposed core changes against a throwaway copy of the source, with no network and no secrets.
   sandbox:
     image: poppop:local
     restart: unless-stopped
     network_mode: none
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 128
     healthcheck:
       disable: true
     environment:

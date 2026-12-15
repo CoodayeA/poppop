@@ -11,13 +11,14 @@ interface WorldCanvasProps {
   onSelectNote: (id: number) => void;
   onSelectOffering: (id: number) => void;
   onSelectCreation: (id: number) => void;
+  onSelectBench?: () => void;
 }
 
-export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote, onSelectOffering, onSelectCreation }: WorldCanvasProps) {
+export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote, onSelectOffering, onSelectCreation, onSelectBench }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
-  const callbacksRef = useRef({ onSelectNote, onSelectOffering, onSelectCreation });
-  callbacksRef.current = { onSelectNote, onSelectOffering, onSelectCreation };
+  const callbacksRef = useRef({ onSelectNote, onSelectOffering, onSelectCreation, onSelectBench });
+  callbacksRef.current = { onSelectNote, onSelectOffering, onSelectCreation, onSelectBench };
   const [failed, setFailed] = useState(false);
   const gazeRef = useRef<GazeMode | null>(gaze);
   gazeRef.current = gaze;
@@ -27,11 +28,13 @@ export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote,
     if (!container) return;
     let scene: WorldScene | null = null;
     let unsubscribe: (() => void) | null = null;
+    let unsubscribeNudge: (() => void) | null = null;
     try {
       scene = new WorldScene(container, {
         onSelectNote: (id) => callbacksRef.current.onSelectNote(id),
         onSelectOffering: (id) => callbacksRef.current.onSelectOffering(id),
         onSelectCreation: (id) => callbacksRef.current.onSelectCreation(id),
+        onSelectBench: () => callbacksRef.current.onSelectBench?.(),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -39,12 +42,16 @@ export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote,
       unsubscribe = live.subscribe((position) => {
         scene?.setTargetPosition(position);
       });
+      unsubscribeNudge = live.subscribeNudge((kind) => {
+        scene?.triggerNudge(kind);
+      });
     } catch (error) {
       console.error('[poppop] could not start the 3D scene', error);
       setFailed(true);
     }
     return () => {
       unsubscribe?.();
+      unsubscribeNudge?.();
       sceneRef.current = null;
       scene?.dispose();
     };

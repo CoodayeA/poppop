@@ -208,7 +208,7 @@ describe('runtime atelier integration', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
     const brain = new AtelierBrain();
-    const { runtime, db } = makeRuntime({ worldTz: 'UTC' }, brain);
+    const { runtime, db } = makeRuntime({ worldTz: 'UTC', proposalsEnabled: true }, brain);
     try {
       runtime.start();
       await flush(20);
@@ -241,7 +241,7 @@ describe('runtime atelier integration', () => {
     mkdirSync(path.join(sandboxDir, 'jobs'), { recursive: true });
     mkdirSync(path.join(sandboxDir, 'results'), { recursive: true });
     const brain = new AtelierBrain();
-    const { runtime, db } = makeRuntime({ worldTz: 'UTC', proposalTestsEnabled: true, sandboxDir }, brain);
+    const { runtime, db } = makeRuntime({ worldTz: 'UTC', proposalsEnabled: true, proposalTestsEnabled: true, sandboxDir }, brain);
     try {
       runtime.start();
       await flush(20);
@@ -268,6 +268,22 @@ describe('runtime atelier integration', () => {
       runtime.stop();
       db.close();
       rmSync(sandboxDir, { recursive: true, force: true });
+    }
+  });
+
+  it('does not draft core proposals when proposalsEnabled is false', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const brain = new AtelierBrain();
+    const { runtime, db } = makeRuntime({ worldTz: 'UTC', proposalsEnabled: false }, brain);
+    try {
+      runtime.start();
+      await flush(20);
+      await flush(50);
+      expect(runtime.getSnapshot().proposals).toHaveLength(0);
+    } finally {
+      runtime.stop();
+      db.close();
     }
   });
 

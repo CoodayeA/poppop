@@ -1,9 +1,30 @@
-import type { Note, NoteInput, Offering, OfferingInput, WorldSnapshot } from '../../shared/types';
+import type { NudgeKind, ReactionKind } from '../../shared/catalog';
+import type {
+  BenchSession,
+  ClearingExportBundle,
+  ClearingSettingsPatch,
+  ClearingSettingsPublic,
+  ClearingSummary,
+  HatchInput,
+  NeighborRecord,
+  Note,
+  NoteInput,
+  NudgeEvent,
+  Offering,
+  OfferingInput,
+  PostcardRecord,
+  ProviderTestInput,
+  ProviderTestResult,
+  PublicUser,
+  ReactionCounts,
+  VisitSession,
+  WorldSnapshot,
+} from '../../shared/types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, { credentials: 'same-origin', ...init });
   } catch {
     throw new Error('The clearing is out of reach. Check your connection and try again.');
   }
@@ -23,22 +44,206 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return payload as T;
 }
 
-export function getWorld(): Promise<WorldSnapshot> {
-  return request<WorldSnapshot>('/api/world');
+function clearingApiBase(slug?: string): string {
+  return slug ? `/api/clearings/${encodeURIComponent(slug)}` : '/api';
 }
 
-export function postNote(input: NoteInput): Promise<Note> {
-  return request<Note>('/api/notes', {
+export function getWorld(slug?: string): Promise<WorldSnapshot> {
+  return request<WorldSnapshot>(`${clearingApiBase(slug)}/world`);
+}
+
+export function postNote(input: NoteInput, slug?: string): Promise<Note> {
+  return request<Note>(`${clearingApiBase(slug)}/notes`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
   });
 }
 
-export function postOffering(input: OfferingInput): Promise<Offering> {
-  return request<Offering>('/api/offerings', {
+export function postOffering(input: OfferingInput, slug?: string): Promise<Offering> {
+  return request<Offering>(`${clearingApiBase(slug)}/offerings`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
+  });
+}
+
+export function postNudge(kind: NudgeKind, name?: string, slug?: string): Promise<NudgeEvent> {
+  return request<NudgeEvent>(`${clearingApiBase(slug)}/nudges`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ kind, name }),
+  });
+}
+
+export function postReaction(
+  targetKind: 'artifact' | 'journal' | 'creation',
+  targetId: number,
+  kind: ReactionKind,
+  slug?: string,
+): Promise<{ active: boolean; counts: ReactionCounts }> {
+  return request<{ active: boolean; counts: ReactionCounts }>(`${clearingApiBase(slug)}/reactions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ targetKind, targetId, kind }),
+  });
+}
+
+export function startBenchSession(name?: string, slug?: string): Promise<BenchSession> {
+  return request<BenchSession>(`${clearingApiBase(slug)}/bench/start`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+}
+
+export function sendBenchMessage(
+  sessionId: number,
+  body: string,
+  slug?: string,
+): Promise<{ session: BenchSession; wanderedOff: boolean }> {
+  return request<{ session: BenchSession; wanderedOff: boolean }>(
+    `${clearingApiBase(slug)}/bench/${sessionId}/message`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ body }),
+    },
+  );
+}
+
+export function endBenchSession(sessionId: number, slug?: string): Promise<BenchSession> {
+  return request<BenchSession>(`${clearingApiBase(slug)}/bench/${sessionId}/end`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+}
+
+export interface AuthSessionResponse {
+  user: PublicUser | null;
+  clearings: ClearingSummary[];
+}
+
+export function getMe(): Promise<AuthSessionResponse> {
+  return request<AuthSessionResponse>('/api/auth/me');
+}
+
+export function registerAccount(input: {
+  username: string;
+  email: string;
+  displayName?: string;
+  password: string;
+}): Promise<AuthSessionResponse> {
+  return request<AuthSessionResponse>('/api/auth/register', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function loginAccount(input: { identifier: string; password: string }): Promise<AuthSessionResponse> {
+  return request<AuthSessionResponse>('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function logoutAccount(): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' });
+}
+
+export function getMeadow(): Promise<{
+  deploymentMode: 'single' | 'multi';
+  needsOnboarding?: boolean;
+  clearings: ClearingSummary[];
+}> {
+  return request<{
+    deploymentMode: 'single' | 'multi';
+    needsOnboarding?: boolean;
+    clearings: ClearingSummary[];
+  }>('/api/meadow');
+}
+
+export function testProvider(input: ProviderTestInput): Promise<ProviderTestResult> {
+  return request<ProviderTestResult>('/api/providers/test', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function hatchClearing(input: HatchInput): Promise<ClearingSummary> {
+  return request<ClearingSummary>('/api/clearings', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function getClearingSettings(slug: string): Promise<ClearingSettingsPublic> {
+  return request<ClearingSettingsPublic>(`/api/clearings/${encodeURIComponent(slug)}/settings`);
+}
+
+export function updateClearingSettings(
+  slug: string,
+  patch: ClearingSettingsPatch,
+): Promise<ClearingSettingsPublic> {
+  return request<ClearingSettingsPublic>(`/api/clearings/${encodeURIComponent(slug)}/settings`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteClearing(slug: string): Promise<{ ok: boolean }> {
+  return request<{ ok: boolean }>(`/api/clearings/${encodeURIComponent(slug)}`, { method: 'DELETE' });
+}
+
+export function introduceNeighbor(handle: string, slug?: string): Promise<NeighborRecord> {
+  return request<NeighborRecord>(`${clearingApiBase(slug)}/neighbors/introduce`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ handle }),
+  });
+}
+
+export function setNeighborBlocked(handle: string, blocked: boolean, slug?: string): Promise<NeighborRecord> {
+  return request<NeighborRecord>(`${clearingApiBase(slug)}/neighbors/block`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ handle, blocked }),
+  });
+}
+
+export function sendSocialPostcard(handle: string, message: string, slug?: string): Promise<PostcardRecord> {
+  return request<PostcardRecord>(`${clearingApiBase(slug)}/social/postcard`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ handle, message }),
+  });
+}
+
+export function startSocialVisit(handle: string, greeting?: string, slug?: string): Promise<VisitSession> {
+  return request<VisitSession>(`${clearingApiBase(slug)}/social/visit`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ handle, greeting }),
+  });
+}
+
+export function exportClearingBundle(slug: string): Promise<ClearingExportBundle> {
+  return request<ClearingExportBundle>(`/api/clearings/${encodeURIComponent(slug)}/export`);
+}
+
+export function importClearingBundle(
+  bundle: ClearingExportBundle,
+  slug?: string,
+): Promise<ClearingSummary> {
+  return request<ClearingSummary>('/api/clearings/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ bundle, slug }),
   });
 }
