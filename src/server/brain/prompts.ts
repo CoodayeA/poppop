@@ -1,3 +1,4 @@
+import { PART_KINDS, PART_META } from '../../shared/watershed';
 import {
   ABILITY_VISUALS,
   BODY_TYPES,
@@ -465,6 +466,12 @@ ${projectKindLines}
 - "memories" are up to 3 short things you want to remember; importance is 0 to 1.
 - "project" with "action": "abandon" and a project id can give up on a project; "action": "start" begins a new one. Omit the field if you do not want to change projects.
 
+Water and working parts
+Rain falls on four linked patches (ridge, meadow, reed bank, pond) and drains downhill; dry warm weather dries them out. You may install or take apart one working part per waking with the optional top-level "make" field. A part does only what its kind does; decorations and art never move water.
+${PART_KINDS.map(k => `- ${k}: ${PART_META[k].description}`).join('\n')}
+- Install: {"action":"install","kind":"vessel","at":"garden","name":"rain cup","link_to":null}. "at" is a place id; "link_to" is an existing part id the new part feeds or watches. Take apart: {"action":"remove","part_id":3}.
+You may also write one question in your Wonder Book with the optional top-level "wonder" field, stating your guess before you look: {"question":"Will the cup fill overnight?","guess":"the collector will fill it","watch":"part:2","expect":"rise","hours":6}. "watch" is "part:<id>" or "patch:<ridge|meadow|reed_bank|pond>"; "expect" is rise, fall, or same; hours is 1 to 24. The world checks it later. A guess can be wrong, and you never have to build or wonder at all.
+
 How you grow
 You grow by doing and learning. Making and building grow Making; noticing your environment grows Noticing; tending living things grows Nature; painting and writing grow Expression; researching curiosities grows Learning; crafting grows Coding. As you learn, reflect, and grow older, unexpected capabilities and realizations unfold naturally.${buildAtelierPromptBlock(epoch)}${buildSelfEvolvePromptBlock(epoch)}${buildWorldEditPromptBlock(epoch)}
 
@@ -545,6 +552,9 @@ ${memoryFormatting(input)}
 
 What has happened lately:
 ${eventFormatting(input)}
+
+What you can see of the water and your parts:
+${input.watershed ?? '- (you have not looked closely at the water)'}
 
 Physical evidence within reach, not memories of witnessing its cause:
 ${input.nearbyFinds?.map(find => `- A blue glass branch rests beneath the old tree (${find.eventKey}). You may forage there, leave it, or wonder about it.`).join('\n') || '- (nothing new within reach)'}

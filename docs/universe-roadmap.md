@@ -2,10 +2,10 @@
 
 ## Resume here: latest handoff
 
-**The sleeping-pond acceptance gate passed on 2026-12-15, except two checks listed below. Milestone 2 (Curious Maker) is next.** Continuity and the sleeping pond are on `main` (909ea70, merged on top of the Friends/Invite rebuild e8bb2ca). Milestones 2–6 are not implemented.
+**Milestone 2 (Curious Maker) has its first playable slice on branch `milestone-2-curious-maker`: a four-patch watershed, six working parts, a lagged pond food web and a resident-written Wonder Book.** The sleeping-pond gate passed on 2026-12-15 (results below). Milestones 3–6 are not implemented.
 
-- Results, method and the one bug found are in "Sleeping-pond acceptance results" below.
-- Still open before calling the gate fully closed: an administrative pause → reload → shifted-timing resume in the browser (covered only by `tests/pond.test.ts` and `tests/runtime.test.ts`), and frame timing on a *populated* world. The minute recordings used a one-day-old hatchling.
+- What is left in milestone 2 is listed under "Curious maker: what exists and what is left".
+- Still open from the pond gate: an administrative pause → reload → resume in the browser, and frame timing on a populated world.
 - Production (`poppop.itsmecody.com`) is deployed by hand; check what it runs before assuming it has this work.
 - User authorized implementation in milestone order without stopping for routine design questions. Stop for genuine blockers, destructive migrations or spending changes.
 
@@ -149,6 +149,16 @@ Run on a Mac satellite (Apple Metal through ANGLE, headed Chromium via Playwrigh
 ### Known limitations
 
 The first pond species are time/weather representations, not a population model. Fishing releases fish and creates no harvest inventory. The old `landscape_resume_after` metadata cannot reveal a missing historical pause start, so legacy saves retain that old cutoff; new pauses record exact intervals. Advanced companion bodies, settlements and cosmic edits remain existing prototypes rather than completed independent residents or generations. A four-patch watershed, conservative material inventory, functional machines, food web, Wonder Book, independent companion routines, markets, institutions, succession and earned local-law changes are not implemented. No completed civilization, generation or performance/spending gate is claimed.
+
+## Curious maker: what exists and what is left
+
+- **Watershed** (`src/shared/watershed.ts`, settled by `src/server/watershed.ts`): ridge → meadow → reed bank → pond → outflow. Integer drops; rain comes from the landscape clock's fronts, evaporation happens in warm clear minutes, and overflow and drainage move one link per minute. The ledger (`rainIn`, `evaporated`, `outflow`) balances exactly against stored water. Minute steps run on the existing 60-second weather timer, catch up at most 24 hours, and skip administrative pause intervals. State lives in `meta.watershed_state` and `meta.pond_life`, so export carries it.
+- **Parts**: collector, channel, vessel, float, hinge, bell (`world_parts`, at most 16). The resident installs or removes one per wake through the optional `make` field. Channels cannot carry water uphill. Removing a part tips its contents back onto its patch. A float rises at half a vessel; a bell rings on that edge and records a `part_bell` event. Removing the collector stops the effect (tested). Art and Atelier creations never move water.
+- **Pond food web** (`src/shared/pond-life.ts`), hourly: light → pond film → shell grazers → moonfin → herons, with herons more likely when the pond is low. Every step reads the previous hour's stocks. Fewer herons gives more moonfin, fewer grazers and more film after a lag (tested). The visible fish count in `LivingPond` follows the moonfin population (0–5).
+- **Wonder Book** (`wonder_pages`): the resident writes a question, guess, subject (`part:<id>` or `patch:<id>`), expected direction and 1–24 hours through the optional `wonder` field. The baseline is recorded at writing time. The page is checked at its deadline during catch-up, not whenever settlement next runs. Outcomes are expected, surprise, or interrupted (part removed or pause during the test), and each check leaves a memory. Duplicate open questions and more than four open pages are refused. Shown in Field Notes → World with water levels, parts and pond life.
+- **Mock brain** builds a rain alarm one part per wake (cup, leaf funnel, float, bell), writes a guess about the cup, and every eleventh wake tries a bad link to exercise refusal.
+- **Verified:** typecheck, the full suite and build pass. In a mock world with short plans the resident assembled the alarm and wrote a page; parts render beside the garden and Field Notes lists them.
+- **Not done yet:** a live-model wake using `make`/`wonder`; a browser check that rain fills the cup and the bell sways (covered by tests only); the blueprint's exact 24-drop two-patch fixture; a dry-season comparison across a whole front; a home that the resident decorates; reed shelter and dense-reed effects on herons; patch-level plant cover and soil. Hinges are visual only.
 
 ## Next playable increments
 

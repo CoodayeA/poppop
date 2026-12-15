@@ -1,3 +1,4 @@
+import { PART_KINDS } from '../../shared/watershed';
 import { z } from 'zod';
 import {
   ABILITY_VISUALS,
@@ -376,6 +377,29 @@ export const wakeResponseSchema = z.object({
     .optional(),
   world_edit: worldEditRequestSchema.nullable().optional(),
   self_evolve: selfEvolveSchema.nullable().optional(),
+  make: z
+    .discriminatedUnion('action', [
+      z.object({
+        action: z.literal('install'),
+        kind: z.enum(PART_KINDS),
+        at: placeSchema,
+        name: z.string().trim().min(1).max(40),
+        link_to: z.coerce.number().int().positive().nullable().optional(),
+      }),
+      z.object({ action: z.literal('remove'), part_id: z.coerce.number().int().positive() }),
+    ])
+    .nullable()
+    .optional(),
+  wonder: z
+    .object({
+      question: z.string().trim().min(1).max(200),
+      guess: z.string().trim().min(1).max(200),
+      watch: z.string().trim().regex(/^(part:\d+|patch:(ridge|meadow|reed_bank|pond))$/),
+      expect: z.enum(['rise', 'fall', 'same']),
+      hours: z.number().int().min(1).max(24),
+    })
+    .nullable()
+    .optional(),
 });
 
 export const reflectionResponseSchema = z.object({

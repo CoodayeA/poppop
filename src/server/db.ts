@@ -446,6 +446,33 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_unseen_ripples ON nudges(ts) WHERE kind = 'ripple' AND seen_at IS NULL;
   `,
+  `
+  CREATE TABLE world_parts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    patch TEXT NOT NULL,
+    name TEXT NOT NULL,
+    link_id INTEGER,
+    contents INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    installed_at TEXT NOT NULL,
+    removed_at TEXT
+  );
+  CREATE TABLE wonder_pages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    question TEXT NOT NULL,
+    guess TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    expect TEXT NOT NULL,
+    baseline INTEGER NOT NULL,
+    check_after TEXT NOT NULL,
+    result INTEGER,
+    outcome TEXT,
+    resolved_at TEXT
+  );
+  `,
 ];
 
 export function migrate(db: Db): void {

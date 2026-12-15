@@ -6,6 +6,7 @@ import { navigate } from '../lib/router';
 import { CloseIcon } from './Icons';
 import { describeSky, moonPhaseName } from '../../shared/world-clock';
 import { readSightings } from '../lib/sightings';
+import { PART_META, PATCH_ANCHOR, PATCH_IDS, PATCH_META, type PartKind, type PatchId } from '../../shared/watershed';
 import { useWorldSky } from '../lib/world-sky';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
@@ -923,6 +924,61 @@ function NeighborsTab({
   );
 }
 
+const LINK_VERB: Record<PartKind, string> = { collector: 'pours into', channel: 'leads to', vessel: 'linked to', float: 'rides in', hinge: 'follows', bell: 'rings with' };
+
+const OUTCOME_LABEL = { expected: 'It happened as guessed', surprise: 'A surprise', interrupted: 'Interrupted' } as const;
+
+function WonderBook({ snapshot, creatureName, onFocusPoint }: {
+  snapshot: WorldSnapshot;
+  creatureName: string;
+  onFocusPoint?: (x: number, y: number, z: number) => void;
+}) {
+  const water = snapshot.watershed;
+  const pages = snapshot.wonderPages ?? [];
+  if (!water) return null;
+  const focusPatch = (patch: PatchId) => {
+    const p = PLACES[PATCH_ANCHOR[patch]].feature;
+    onFocusPoint?.(p.x, 0.4, p.z);
+  };
+  return (
+    <>
+      <div className="panel-section">
+        <h3>Wonder Book</h3>
+        {pages.length === 0
+          ? <p className="empty-note">{creatureName} has not written down a guess yet. Questions appear here when it decides to test one.</p>
+          : <ul className="wonder-pages">{pages.map(page => (
+            <li key={page.id} className={`wonder-page ${page.outcome ?? 'waiting'}`}>
+              <p className="wonder-q">{page.question}</p>
+              <p><span className="wonder-label">Guess</span> {page.guess} <small>({page.subjectLabel} will {page.expect === 'same' ? 'stay the same' : page.expect})</small></p>
+              {page.outcome
+                ? <p><span className="wonder-label">{OUTCOME_LABEL[page.outcome]}</span> {page.outcome === 'interrupted' ? 'The test could not be read.' : `${page.baseline} → ${page.result}`} <small>{formatRelative(page.resolvedAt ?? page.checkAfter)}</small></p>
+                : <p className="empty-note">Waiting to check, {formatRelative(page.checkAfter)}</p>}
+            </li>))}</ul>}
+      </div>
+      <div className="panel-section">
+        <h3>Water and working parts</h3>
+        <div className="water-patches">
+          {PATCH_IDS.map(id => (
+            <button type="button" key={id} className="water-patch" onClick={() => focusPatch(id)} title={`Look at ${PATCH_META[id].name}`}>
+              <span>{PATCH_META[id].name.replace(/^the /, '')}</span>
+              <span className="water-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, (water.patches[id] / PATCH_META[id].capacity) * 100)}%` }} /></span>
+              <strong>{water.patches[id]}</strong>
+            </button>
+          ))}
+        </div>
+        <p className="empty-note">Drops held. Rain has brought {water.ledger.rainIn}; {water.ledger.evaporated} dried away and {water.ledger.outflow} ran off the island.</p>
+        {water.parts.length
+          ? water.parts.map(part => {
+            const linked = water.parts.find(p => p.id === part.linkId);
+            return <p key={part.id}><strong>{part.name}</strong> <small>{part.kind} · {PATCH_META[part.patch].name}{linked ? ` · ${LINK_VERB[part.kind]} ${linked.name}` : ''}</small>{part.kind === 'vessel' ? ` — ${part.contents}/${PART_META.vessel.capacity}` : part.active ? ' — raised' : ''}</p>;
+          })
+          : <p className="empty-note">No working parts yet. Art can look like anything; only installed parts move water.</p>}
+        <p className="empty-note">Pond life: {water.pondLife.moonfin} moonfin, {water.pondLife.grazers} shell grazers{water.pondLife.herons ? ', and a heron in the shallows' : ''}.</p>
+      </div>
+    </>
+  );
+}
+
 function WorldTab({
   snapshot,
   onFocusPoint,
@@ -978,6 +1034,7 @@ function WorldTab({
             return <p key={trace.eventKey}>{find?.discoveredAt ? 'A glass branch found beneath the old tree now rests at home.' : trace.summary} {onFocusPoint && <button type="button" className="btn-inline" onClick={() => onFocusPoint(place.x, 0.4, place.z)}>Find the trace</button>}</p>;
           })}
         </div>
+        <WonderBook snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <div className="world-stat-row">
           <div className="world-stat-pill">
             <span>Land radius</span>

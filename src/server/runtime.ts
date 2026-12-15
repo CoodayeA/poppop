@@ -10,6 +10,7 @@ import { Hub } from './hub';
 import { Simulation, resolvePlan } from './sim';
 import { currentLandscape, landscapeContext, listLandscapeFinds, listLandscapeTraces, settleLandscape } from './landscape';
 import { settleActivity } from './activities';
+import { addWonder, applyMake, describeWatershedForWake, listWonderPages, settleWatershed, watershedView } from './watershed';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -612,12 +613,13 @@ export class Runtime {
   private ensureWeather(now: Date, broadcast: boolean, settleThrough = this.paused ? null : now): void {
     const landscape = currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime());
     const landscapeChanged = settleThrough !== null && settleLandscape(this.db, landscape.context, settleThrough.getTime());
+    const waterChanged = settleThrough !== null && settleWatershed(this.db, landscape.context, settleThrough.getTime());
     const next = legacyWeather(landscape.sky.weather.condition);
     if (next !== this.weather) {
       this.weather = next;
       if (broadcast) this.broadcastMeta();
     }
-    if (broadcast && landscapeChanged) this.broadcastSnapshot();
+    if (broadcast && (landscapeChanged || waterChanged)) this.broadcastSnapshot();
   }
 
   // -------------------------------------------------------------------------
@@ -666,6 +668,8 @@ export class Runtime {
       landscape: currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime()),
       landscapeTraces: listLandscapeTraces(this.db),
       landscapeFinds: listLandscapeFinds(this.db),
+      watershed: watershedView(this.db, now.getTime()),
+      wonderPages: listWonderPages(this.db),
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -1278,6 +1282,16 @@ export class Runtime {
       }
       if (response.world_edit) {
         this.applyWorldEdit(beforeEvo.epoch, response.world_edit, ts, events, skillAwards, creature);
+      }
+      if (response.make) {
+        const made = applyMake(this.db, response.make, now.getTime(), creature.name);
+        events.push({ kind: made.ok ? 'part_made' : 'part_refused', summary: made.summary, data: response.make });
+        if (made.ok) skillAwards.making = (skillAwards.making ?? 0) + 1;
+      }
+      if (response.wonder) {
+        const page = addWonder(this.db, response.wonder, now.getTime());
+        events.push({ kind: page.ok ? 'wonder_written' : 'wonder_refused', summary: page.summary, data: { watch: response.wonder.watch } });
+        if (page.ok) skillAwards.learning = (skillAwards.learning ?? 0) + 1;
       }
       awardSkills(this.db, creature, skillAwards, ts, events);
 

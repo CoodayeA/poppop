@@ -13,6 +13,8 @@ export class LivingPond {
   private frozen = false;
   private species: PondSpecies | null = 'amberkip';
   private gentleMotion = false;
+  /** How many of the five fish the food web currently supports. */
+  private population = 5;
   private firstSeenMs: number | null = null;
   private promptedLeap: { at: number; key: string; species: PondSpecies } | null = null;
 
@@ -61,6 +63,7 @@ export class LivingPond {
   }
 
   setFrozen(frozen: boolean): void { this.frozen = frozen; }
+  setPopulation(count: number): void { this.population = Math.max(0, Math.min(this.fish.length, Math.round(count))); }
   setGentleMotion(gentle: boolean): void { this.gentleMotion = gentle; }
   setSpecies(species: PondSpecies | null): void {
     this.species = species;
@@ -82,12 +85,12 @@ export class LivingPond {
       cycle,
       age: prompted ? (nowMs - prompted.at) / 1000 : t % 22 - (6 + rand01(this.seed, cycle, 103) * 6),
       key: `${prompted?.species ?? this.species}:${prompted?.key ?? `fish_leap:${cycle}`}`,
-      index: prompted ? 0 : ((cycle % 5) + 5) % 5,
+      index: prompted ? 0 : ((cycle % Math.max(1, this.population)) + this.population) % Math.max(1, this.population),
     };
   }
 
   sighting(nowMs: number): { key: string; fish: THREE.Object3D } | null {
-    if (this.frozen || !this.species) return null;
+    if (this.frozen || !this.species || this.population === 0) return null;
     const state = this.leapState(nowMs);
     return state.age >= 0.15 && state.age < 1.5 ? { key: state.key, fish: this.fish[state.index] } : null;
   }
@@ -106,7 +109,7 @@ export class LivingPond {
     const leap = state.age / 1.6;
     this.fish.forEach((fish, i) => {
       const phase = t * (0.18 + i * 0.012) + i * 1.4;
-      fish.visible = !this.frozen && this.species !== null;
+      fish.visible = !this.frozen && this.species !== null && i < this.population;
       fish.position.set(Math.sin(phase) * (1.1 + i * 0.16), 0.115, Math.cos(phase) * (1.1 + i * 0.16));
       fish.rotation.set(0, phase + Math.PI / 2, 0);
       fish.scale.y = 0.35;

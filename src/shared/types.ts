@@ -1,4 +1,5 @@
 import type { SkyState, WeatherContext } from './world-clock';
+import type { PartKind, PatchId, WaterPart } from './watershed';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -277,6 +278,46 @@ export interface WakeResponse {
   social?: SocialRequest | null;
   world_edit?: WorldEditRequest | null;
   self_evolve?: SelfEvolveRequest | null;
+  make?: MakeRequest | null;
+  wonder?: WonderRequest | null;
+}
+
+/** Install or remove one functional part. Parts only do what their kind supports. */
+export type MakeRequest =
+  | { action: 'install'; kind: PartKind; at: PlaceId; name: string; link_to?: number | null }
+  | { action: 'remove'; part_id: number };
+
+/** A guess written down before looking: what will a part or patch do over the next hours? */
+export interface WonderRequest {
+  question: string;
+  guess: string;
+  /** "part:<id>" or "patch:<ridge|meadow|reed_bank|pond>" */
+  watch: string;
+  expect: 'rise' | 'fall' | 'same';
+  hours: number;
+}
+
+export interface WonderPage {
+  id: number;
+  createdAt: string;
+  question: string;
+  guess: string;
+  subject: string;
+  subjectLabel: string;
+  expect: 'rise' | 'fall' | 'same';
+  baseline: number;
+  checkAfter: string;
+  result: number | null;
+  /** null while waiting; 'expected', 'surprise', or 'interrupted' once checked. */
+  outcome: 'expected' | 'surprise' | 'interrupted' | null;
+  resolvedAt: string | null;
+}
+
+export interface WatershedView {
+  patches: Record<PatchId, number>;
+  ledger: { rainIn: number; evaporated: number; outflow: number };
+  parts: WaterPart[];
+  pondLife: { film: number; grazers: number; moonfin: number; herons: number; visibleMoonfin: number };
 }
 
 export interface ReflectionResponse {
@@ -798,6 +839,8 @@ export interface WorldSnapshot {
   worldTime: string;
   landscape?: { context: WeatherContext; sky: SkyState };
   landscapeTraces?: { eventKey: string; createdAt: string; kind: string; summary: string }[];
+  watershed?: WatershedView;
+  wonderPages?: WonderPage[];
   landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
   watchers: number;

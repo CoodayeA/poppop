@@ -79,6 +79,10 @@ export interface WakeInput {
   wardrobe?: WardrobeItem[];
   companions?: CompanionCreature[];
   nearbyFinds?: { eventKey: string; place: string }[];
+  /** What the resident can perceive of the water, its parts and its open questions. */
+  watershed?: string;
+  /** Part ids the resident has installed, for the mock and validation hints. */
+  partIds?: number[];
 }
 
 export interface ReflectionInput {

@@ -194,6 +194,22 @@ export class MockBrain implements Brain {
           }
         : null;
 
+    // A small rain alarm, assembled one part per waking; then a written guess about it.
+    // Every eleventh waking tries a bad link so the refusal path stays exercised.
+    const ids = input.partIds ?? [];
+    const alarm: WakeResponse['make'][] = [
+      { action: 'install', kind: 'vessel', at: 'garden', name: 'rain cup', link_to: null },
+      { action: 'install', kind: 'collector', at: 'garden', name: 'leaf funnel', link_to: ids[0] },
+      { action: 'install', kind: 'float', at: 'garden', name: 'cork bob', link_to: ids[0] },
+      { action: 'install', kind: 'bell', at: 'garden', name: 'tin bell', link_to: ids[2] },
+    ];
+    const make: WakeResponse['make'] = n % 11 === 10
+      ? { action: 'install', kind: 'channel', at: 'old_tree', name: 'bark gutter', link_to: 9999 }
+      : ids.length < alarm.length && n % 2 === 1 ? alarm[ids.length] : null;
+    const wonder: WakeResponse['wonder'] = ids.length >= 2 && n % 4 === 2
+      ? { question: 'Will the rain cup fill before morning?', guess: 'The leaf funnel will send it rain', watch: `part:${ids[0]}`, expect: 'rise', hours: 2 }
+      : null;
+
     return {
       data: {
         mood,
@@ -206,6 +222,8 @@ export class MockBrain implements Brain {
         atelier,
         research,
         social,
+        make,
+        wonder,
       },
       usage: { inputTokens: 0, outputTokens: 0 },
     };

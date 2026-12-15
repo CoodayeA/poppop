@@ -75,9 +75,10 @@ export function formatRelative(iso: string, now = new Date()): string {
   const hour = 60 * minute;
   const day = 24 * hour;
   if (abs < minute) return 'just now';
-  if (abs < hour) return `${Math.floor(abs / minute)}m ago`;
-  if (abs < day) return `${Math.floor(abs / hour)}h ago`;
-  if (abs < 7 * day) return `${Math.floor(abs / day)}d ago`;
+  const ago = (n: number, unit: string) => (diff < 0 ? `in ${n}${unit}` : `${n}${unit} ago`);
+  if (abs < hour) return ago(Math.floor(abs / minute), 'm');
+  if (abs < day) return ago(Math.floor(abs / hour), 'h');
+  if (abs < 7 * day) return ago(Math.floor(abs / day), 'd');
   return then.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 

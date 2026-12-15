@@ -1407,6 +1407,7 @@ export class Environment {
   }
   setPondSpecies(species: import('../../shared/pond').PondSpecies | null): void { this.livingPond.setSpecies(species); }
   setGentleMotion(gentle: boolean): void { this.livingPond.setGentleMotion(gentle); }
+  setPondPopulation(count: number): void { this.livingPond.setPopulation(count); }
   leapPond(nowMs: number, key: string, species?: import('../../shared/pond').PondSpecies | null): void { this.livingPond.leap(nowMs, key, species); }
 
   update(elapsed: number, night: number, weather: 'clear' | 'rain', dt = 0.016, nowMs = Date.now()): void {
