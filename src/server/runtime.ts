@@ -33,6 +33,7 @@ import {
   OFFERINGS,
   PLACES,
   type BenchPolicy,
+  type BiomeId,
   type ClearingVisibility,
   type NudgeKind,
   type OfferingId,
@@ -81,6 +82,7 @@ export interface RuntimeOptions {
   isFlagship?: boolean;
   deploymentMode?: 'single' | 'multi';
   visibility?: ClearingVisibility;
+  biome?: BiomeId;
   benchPolicy?: BenchPolicy;
   benchCooldownMs?: number;
   paused?: boolean;
@@ -207,6 +209,7 @@ export class Runtime {
   readonly isFlagship: boolean;
   readonly deploymentMode: 'single' | 'multi';
   private visibility: ClearingVisibility;
+  private biome: BiomeId;
   private benchPolicy: BenchPolicy;
   private readonly benchCooldownMs: number;
   private paused: boolean;
@@ -261,6 +264,7 @@ export class Runtime {
     this.isFlagship = opts.isFlagship ?? true;
     this.deploymentMode = opts.deploymentMode ?? config.deploymentMode;
     this.visibility = opts.visibility ?? 'public';
+    this.biome = opts.biome ?? 'meadow';
     this.benchPolicy = opts.benchPolicy ?? 'everyone';
     this.benchCooldownMs = opts.benchCooldownMs ?? 5 * 60 * 1000;
     this.paused = opts.paused ?? false;
@@ -321,6 +325,7 @@ export class Runtime {
     configPatch?: Partial<Config>;
     providerConfig?: ResolvedProviderConfig;
     visibility?: ClearingVisibility;
+    biome?: BiomeId;
     benchPolicy?: BenchPolicy;
     paused?: boolean;
   }): void {
@@ -333,6 +338,9 @@ export class Runtime {
     }
     if (params.visibility) {
       this.visibility = params.visibility;
+    }
+    if (params.biome) {
+      this.biome = params.biome;
     }
     if (params.benchPolicy) {
       this.benchPolicy = params.benchPolicy;
@@ -582,6 +590,7 @@ export class Runtime {
       deploymentMode: this.deploymentMode,
       isOwner: opts.isOwner ?? false,
       visibility: this.visibility,
+      biome: this.biome,
       paused: this.paused,
       creature: null,
       status: this.status,
@@ -747,7 +756,7 @@ export class Runtime {
 
     this.status = 'awake';
     const creature = repo.getCreature(this.db);
-    if (creature) this.sim.setRestingPlace(creature.favoritePlace);
+    if (creature) this.sim.setCenterPosition();
     this.log(`genesis complete: ${identity.name} the ${identity.species}${usedFallback ? ' (fallback)' : ''}`);
     this.onGenesisComplete?.(this.slug);
     this.broadcastSnapshot();

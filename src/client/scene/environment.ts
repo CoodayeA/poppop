@@ -1,7 +1,174 @@
 import * as THREE from 'three';
 import { NAV_EDGES, NAV_NODES, distance } from '../../shared/nav';
-import { PLACES, type NudgeKind, type PlaceId } from '../../shared/catalog';
+import { PLACES, type BiomeId, type NudgeKind, type PlaceId } from '../../shared/catalog';
 import { canvasTexture, disposeObject3D, flatStandard, mulberry32, pick } from './utils';
+
+interface BiomeTheme {
+  turfTop: string;
+  patchA: string;
+  patchB: string;
+  earth: string;
+  earthDark: string;
+  rockTip: string;
+  rock: string;
+  tuft: string;
+  trailStone: string;
+  water: string;
+  waterDeep: string;
+  lilyPad: string;
+  lotusPetal: string;
+  bark: string;
+  leafA: string;
+  leafB: string;
+  leafC: string;
+  hollowMound: string;
+  flowerColors: string[];
+  accentStyle: 'flowers' | 'autumn_leaves' | 'glow_mushrooms' | 'sakura' | 'coastal' | 'alpine';
+}
+
+const BIOME_THEMES: Record<BiomeId, BiomeTheme> = {
+  meadow: {
+    turfTop: '#7da25b',
+    patchA: '#88ab63',
+    patchB: '#6d9150',
+    earth: '#6b513d',
+    earthDark: '#584333',
+    rockTip: '#4e3b2e',
+    rock: '#756f64',
+    tuft: '#6c9350',
+    trailStone: '#c8b085',
+    water: '#4e8c96',
+    waterDeep: '#356c7d',
+    lilyPad: '#4f7d49',
+    lotusPetal: '#f4c6d2',
+    bark: '#6e5138',
+    leafA: '#557d46',
+    leafB: '#6d9756',
+    leafC: '#83a762',
+    hollowMound: '#779b58',
+    flowerColors: ['#f2e3bd', '#efb3c1', '#f2c14e', '#e9d5f2'],
+    accentStyle: 'flowers',
+  },
+  autumn_grove: {
+    turfTop: '#9c8c4f',
+    patchA: '#ad9653',
+    patchB: '#857442',
+    earth: '#684834',
+    earthDark: '#4f3626',
+    rockTip: '#3e2c21',
+    rock: '#7e7162',
+    tuft: '#9d7c42',
+    trailStone: '#bfa37e',
+    water: '#4f7c82',
+    waterDeep: '#365860',
+    lilyPad: '#787e42',
+    lotusPetal: '#f3c17a',
+    bark: '#5f4331',
+    leafA: '#b85335',
+    leafB: '#d1783c',
+    leafC: '#e3a84f',
+    hollowMound: '#927f48',
+    flowerColors: ['#e08941', '#c75234', '#efc05e', '#d99e6c'],
+    accentStyle: 'autumn_leaves',
+  },
+  moonlit_fen: {
+    turfTop: '#4c6c5a',
+    patchA: '#557865',
+    patchB: '#3e594b',
+    earth: '#4b453d',
+    earthDark: '#39342f',
+    rockTip: '#2a2826',
+    rock: '#636869',
+    tuft: '#456a5a',
+    trailStone: '#869492',
+    water: '#356e75',
+    waterDeep: '#214852',
+    lilyPad: '#3a6856',
+    lotusPetal: '#9be7dc',
+    bark: '#4f433c',
+    leafA: '#395a4e',
+    leafB: '#486e5e',
+    leafC: '#5e8875',
+    hollowMound: '#496a57',
+    flowerColors: ['#7cd9c6', '#8ec5e8', '#b7f0df'],
+    accentStyle: 'glow_mushrooms',
+  },
+  cherry_blossom: {
+    turfTop: '#86ab6c',
+    patchA: '#94b879',
+    patchB: '#73985b',
+    earth: '#6f5543',
+    earthDark: '#574234',
+    rockTip: '#47362b',
+    rock: '#858077',
+    tuft: '#739a58',
+    trailStone: '#dcd1be',
+    water: '#51939e',
+    waterDeep: '#39727f',
+    lilyPad: '#5c8a56',
+    lotusPetal: '#ffd6e2',
+    bark: '#5e453b',
+    leafA: '#ef9db5',
+    leafB: '#f7becf',
+    leafC: '#ffe0ea',
+    hollowMound: '#81a566',
+    flowerColors: ['#ffd5e2', '#f7b2c7', '#fff2f6', '#f4d9a6'],
+    accentStyle: 'sakura',
+  },
+  coastal_cove: {
+    turfTop: '#a3b37a',
+    patchA: '#cfc29a',
+    patchB: '#8ca16b',
+    earth: '#8b7659',
+    earthDark: '#6b5a44',
+    rockTip: '#53473a',
+    rock: '#948f83',
+    tuft: '#7f9a65',
+    trailStone: '#e2d7ba',
+    water: '#4ea9b5',
+    waterDeep: '#2e7e8f',
+    lilyPad: '#68936e',
+    lotusPetal: '#f8e6cb',
+    bark: '#846b53',
+    leafA: '#6c915d',
+    leafB: '#83a471',
+    leafC: '#9db786',
+    hollowMound: '#9cad74',
+    flowerColors: ['#f8e8c8', '#a3d5dc', '#f1b99a'],
+    accentStyle: 'coastal',
+  },
+  alpine_glade: {
+    turfTop: '#64816b',
+    patchA: '#708e77',
+    patchB: '#546e5a',
+    earth: '#5d554d',
+    earthDark: '#47423d',
+    rockTip: '#363432',
+    rock: '#7b848a',
+    tuft: '#53735c',
+    trailStone: '#b7c2c7',
+    water: '#4c8ca0',
+    waterDeep: '#326378',
+    lilyPad: '#496e5a',
+    lotusPetal: '#d8e7f2',
+    bark: '#5a4334',
+    leafA: '#325648',
+    leafB: '#3f6a58',
+    leafC: '#dbe6ea',
+    hollowMound: '#5d7c66',
+    flowerColors: ['#b6a4e2', '#dbe9f2', '#e9c8df'],
+    accentStyle: 'alpine',
+  },
+};
+
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h) % 10000;
+}
 
 interface Ripple {
   mesh: THREE.Mesh;
@@ -96,6 +263,9 @@ function ico(
 export class Environment {
   readonly root = new THREE.Group();
   readonly benchGroup = new THREE.Group();
+  readonly hatchPodGroup = new THREE.Group();
+  private readonly theme: BiomeTheme;
+  private readonly seedOffset: number;
   private readonly nightMaterials: NightMaterial[] = [];
   private readonly nightLights: NightLight[] = [];
   private readonly ripples: Ripple[] = [];
@@ -106,9 +276,16 @@ export class Environment {
   private waystoneRingMat: THREE.MeshStandardMaterial | null = null;
   private waystoneLight: THREE.PointLight | null = null;
   private waystoneActive = false;
+  private hatchPodShell: THREE.Mesh | null = null;
+  private hatchPodWobble = 0;
   private readonly textureLoader = new THREE.TextureLoader();
 
-  constructor(private readonly scene: THREE.Scene) {
+  constructor(
+    private readonly scene: THREE.Scene,
+    options: { biome?: BiomeId; seedKey?: string } = {},
+  ) {
+    this.theme = BIOME_THEMES[options.biome ?? 'meadow'] ?? BIOME_THEMES.meadow;
+    this.seedOffset = hashSeed(options.seedKey ?? 'home');
     scene.add(this.root);
     this.buildIsland();
     this.buildPond();
@@ -120,22 +297,21 @@ export class Environment {
     this.buildOfferingStone();
     this.buildBench();
     this.buildWaystone();
+    this.buildHatchPod();
   }
 
   // -------------------------------------------------------------------------
   // ISLAND
 
   private buildIsland(): void {
-    const grass = flatStandard('#7ea35d');
-    const grassDark = flatStandard('#64884a');
-    const earth = flatStandard('#6b513d');
-    const earthDark = flatStandard('#584333');
-    const rock = flatStandard('#756f64');
+    const grass = flatStandard(this.theme.turfTop);
+    const earth = flatStandard(this.theme.earth);
+    const earthDark = flatStandard(this.theme.earthDark);
+    const rock = flatStandard(this.theme.rock);
 
-    const topMat = flatStandard('#7da25b');
     const island = new THREE.Mesh(
       new THREE.CylinderGeometry(14, 10.5, 2.4, 22, 2),
-      [earth, topMat, earthDark],
+      [earth, grass, earthDark],
     );
     island.position.y = -1.2;
     island.receiveShadow = true;
@@ -148,19 +324,19 @@ export class Environment {
     rock1.receiveShadow = true;
     this.root.add(rock1);
 
-    const rockTip = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 0.9, 4.2, 10, 2), flatStandard('#4e3b2e'));
+    const rockTip = new THREE.Mesh(new THREE.CylinderGeometry(5.2, 0.9, 4.2, 10, 2), flatStandard(this.theme.rockTip));
     rockTip.position.y = -9.4;
     rockTip.castShadow = true;
     this.root.add(rockTip);
 
-    // Grass patches for a little tonal variation.
-    const patchRand = mulberry32(11);
+    // Turf patches for tonal variation.
+    const patchRand = mulberry32(11 + this.seedOffset);
     for (let i = 0; i < 9; i += 1) {
       const angle = patchRand() * Math.PI * 2;
       const radius = patchRand() * 9;
       const patch = new THREE.Mesh(
         new THREE.CircleGeometry(1.6 + patchRand() * 1.8, 9),
-        flatStandard(i % 2 ? '#88ab63' : '#6d9150', { transparent: true, opacity: 0.45, depthWrite: false }),
+        flatStandard(i % 2 ? this.theme.patchA : this.theme.patchB, { transparent: true, opacity: 0.45, depthWrite: false }),
       );
       patch.rotation.x = -Math.PI / 2;
       patch.position.set(Math.cos(angle) * radius, 0.012, Math.sin(angle) * radius);
@@ -186,7 +362,7 @@ export class Environment {
       }
     }
     const stepGeo = new THREE.CylinderGeometry(0.34, 0.38, 0.05, 9);
-    const stepMat = flatStandard('#c8b085');
+    const stepMat = flatStandard(this.theme.trailStone);
     const stepInstances = new THREE.InstancedMesh(stepGeo, stepMat, steps.length);
     stepInstances.receiveShadow = true;
     const dummy = new THREE.Object3D();
@@ -201,10 +377,10 @@ export class Environment {
     this.root.add(stepInstances);
 
     // Grass tufts.
-    const tuftRand = mulberry32(51);
+    const tuftRand = mulberry32(51 + this.seedOffset);
     const tuftGeo = new THREE.ConeGeometry(0.1, 0.32, 4);
     tuftGeo.translate(0, 0.16, 0);
-    const tuftMat = flatStandard('#6c9350');
+    const tuftMat = flatStandard(this.theme.tuft);
     const tuftCount = 260;
     const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
     let placed = 0;
@@ -217,6 +393,8 @@ export class Environment {
       { x: PLACES.garden.feature.x, z: PLACES.garden.feature.z, r: 2.6 },
       { x: PLACES.notice_post.feature.x, z: PLACES.notice_post.feature.z, r: 1.8 },
       { x: PLACES.offering_stone.feature.x, z: PLACES.offering_stone.feature.z, r: 2.2 },
+      { x: PLACES.bench.feature.x, z: PLACES.bench.feature.z, r: 1.8 },
+      { x: PLACES.waystone.feature.x, z: PLACES.waystone.feature.z, r: 2.0 },
     ];
     while (placed < tuftCount && guard < 5000) {
       guard += 1;
@@ -238,45 +416,91 @@ export class Environment {
     tufts.receiveShadow = true;
     this.root.add(tufts);
 
-    // Flowers.
-    const flowerColors = ['#f2e3bd', '#efb3c1', '#f2c14e', '#e9d5f2'];
-    const flowerRand = mulberry32(123);
-    let flowerCount = 0;
+    // Biome-distinct ground details (flowers, fallen leaves, glow mushrooms, shells, crystals, petals).
+    const flowerRand = mulberry32(123 + this.seedOffset);
+    let accentCount = 0;
     let fGuard = 0;
-    while (flowerCount < 26 && fGuard < 2000) {
+    const accentTarget = this.theme.accentStyle === 'autumn_leaves' || this.theme.accentStyle === 'sakura' ? 36 : 26;
+    while (accentCount < accentTarget && fGuard < 2000) {
       fGuard += 1;
       const angle = flowerRand() * Math.PI * 2;
-      const radius = 1.5 + Math.sqrt(flowerRand()) * 10.7;
+      const radius = 1.6 + Math.sqrt(flowerRand()) * 10.6;
       const x = Math.cos(angle) * radius;
       const z = Math.sin(angle) * radius;
-      if (avoid.some((a) => Math.hypot(x - a.x, z - a.z) < a.r + 0.2)) continue;
-      const color = pick(flowerRand, flowerColors);
-      const flowerGroup = new THREE.Group();
-      flowerGroup.position.set(x, 0, z);
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.35, 4), flatStandard('#5f8548'));
-      stem.position.y = 0.17;
-      stem.castShadow = false;
-      flowerGroup.add(stem);
-      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 0), flatStandard(color));
-      head.position.y = 0.38;
-      head.castShadow = false;
-      flowerGroup.add(head);
-      this.root.add(flowerGroup);
-      flowerCount += 1;
+      if (avoid.some((a) => Math.hypot(x - a.x, z - a.z) < a.r + 0.25)) continue;
+      const color = pick(flowerRand, this.theme.flowerColors);
+
+      if (this.theme.accentStyle === 'autumn_leaves' || this.theme.accentStyle === 'sakura') {
+        const flake = new THREE.Mesh(
+          new THREE.CircleGeometry(0.14 + flowerRand() * 0.1, 5),
+          flatStandard(color, { side: THREE.DoubleSide }),
+        );
+        flake.rotation.x = -Math.PI / 2;
+        flake.rotation.z = flowerRand() * Math.PI * 2;
+        flake.position.set(x, 0.028, z);
+        this.root.add(flake);
+      } else if (this.theme.accentStyle === 'glow_mushrooms') {
+        const gMat = new THREE.MeshStandardMaterial({
+          color,
+          emissive: color,
+          emissiveIntensity: 0.55,
+          roughness: 0.4,
+        });
+        this.nightMaterials.push({ material: gMat, base: 1.5 });
+        const stem = cylinder(this.root, 0.03, 0.04, 0.18, flatStandard('#d8dcd4'), x, 0.09, z, 5, { cast: false });
+        stem.receiveShadow = false;
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2), gMat);
+        cap.position.set(x, 0.18, z);
+        this.root.add(cap);
+      } else if (this.theme.accentStyle === 'coastal') {
+        const shell = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 6), flatStandard(color));
+        shell.position.set(x, 0.07, z);
+        shell.rotation.set(Math.PI / 2.2, flowerRand() * Math.PI * 2, 0);
+        this.root.add(shell);
+      } else if (this.theme.accentStyle === 'alpine') {
+        const shard = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.34 + flowerRand() * 0.16, 5), flatStandard(color));
+        shard.position.set(x, 0.16, z);
+        shard.rotation.z = (flowerRand() - 0.5) * 0.35;
+        this.root.add(shard);
+      } else {
+        const flowerGroup = new THREE.Group();
+        flowerGroup.position.set(x, 0, z);
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.35, 4), flatStandard('#5f8548'));
+        stem.position.y = 0.17;
+        stem.castShadow = false;
+        flowerGroup.add(stem);
+        const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 0), flatStandard(color));
+        head.position.y = 0.38;
+        head.castShadow = false;
+        flowerGroup.add(head);
+        this.root.add(flowerGroup);
+      }
+      accentCount += 1;
     }
 
-    // Scattered rocks.
-    const rockRand = mulberry32(77);
+    // Scattered rocks (coastal adds driftwood logs).
+    const rockRand = mulberry32(77 + this.seedOffset);
     for (let i = 0; i < 12; i += 1) {
       const angle = rockRand() * Math.PI * 2;
-      const radius = 3 + rockRand() * 9.2;
-      const size = 0.22 + rockRand() * 0.35;
-      ico(this.root, size, rock, Math.cos(angle) * radius, size * 0.5, Math.sin(angle) * radius, 0, {
-        cast: false,
-        sx: 1 + rockRand() * 0.4,
-        sy: 0.6 + rockRand() * 0.4,
-        sz: 1 + rockRand() * 0.3,
-      });
+      const radius = 3.2 + rockRand() * 9.0;
+      const rx = Math.cos(angle) * radius;
+      const rz = Math.sin(angle) * radius;
+      if (avoid.some((a) => Math.hypot(rx - a.x, rz - a.z) < a.r + 0.3)) continue;
+      if (this.theme.accentStyle === 'coastal' && i % 4 === 0) {
+        cylinder(this.root, 0.09, 0.12, 1.35, flatStandard('#a99378'), rx, 0.1, rz, 6, {
+          rx: Math.PI / 2,
+          rz: rockRand() * Math.PI,
+          cast: false,
+        });
+      } else {
+        const size = 0.22 + rockRand() * 0.35;
+        ico(this.root, size, rock, rx, size * 0.5, rz, 0, {
+          cast: false,
+          sx: 1 + rockRand() * 0.4,
+          sy: 0.6 + rockRand() * 0.4,
+          sz: 1 + rockRand() * 0.3,
+        });
+      }
     }
 
     // Tiny drifting rocks below/beside the island for a floating-island feel.
@@ -316,7 +540,7 @@ export class Environment {
     const water = new THREE.Mesh(
       new THREE.CylinderGeometry(3.55, 3.35, 0.12, 36, 1),
       new THREE.MeshStandardMaterial({
-        color: '#4e8c96',
+        color: this.theme.water,
         roughness: 0.12,
         metalness: 0.25,
         transparent: true,
@@ -331,7 +555,7 @@ export class Environment {
     const innerWater = new THREE.Mesh(
       new THREE.CircleGeometry(2.5, 30),
       new THREE.MeshStandardMaterial({
-        color: '#356c7d',
+        color: this.theme.waterDeep,
         roughness: 0.08,
         metalness: 0.35,
         transparent: true,
@@ -343,8 +567,8 @@ export class Environment {
     group.add(innerWater);
 
     // Rim stones.
-    const stoneMat = flatStandard('#8a877d');
-    const rand = mulberry32(13);
+    const stoneMat = flatStandard(this.theme.rock);
+    const rand = mulberry32(13 + this.seedOffset);
     for (let i = 0; i < 14; i += 1) {
       const angle = (i / 14) * Math.PI * 2 + rand() * 0.2;
       const s = 0.35 + rand() * 0.3;
@@ -361,7 +585,7 @@ export class Environment {
     }
 
     // Lily pads and lotus.
-    const padMat = flatStandard('#4f7d49');
+    const padMat = flatStandard(this.theme.lilyPad);
     const pads = [
       { x: -1.5, z: 0.8, s: 0.5 },
       { x: 1.3, z: 1.3, s: 0.42 },
@@ -370,7 +594,7 @@ export class Environment {
       { x: 0.7, z: 0.2, s: 0.34 },
       { x: -2.2, z: -0.8, s: 0.36 },
     ];
-    const lotusMat = flatStandard('#f4c6d2');
+    const lotusMat = flatStandard(this.theme.lotusPetal);
     const lotusCenter = flatStandard('#f2c14e');
     pads.forEach((pad, index) => {
       const mesh = new THREE.Mesh(new THREE.CircleGeometry(pad.s, 12), padMat);
@@ -447,26 +671,42 @@ export class Environment {
     group.rotation.y = FEATURE_TO_CENTER(x, z);
     this.root.add(group);
 
-    const bark = flatStandard('#6e5138');
-    const barkLight = flatStandard('#816044');
-    const leafA = flatStandard('#557d46');
-    const leafB = flatStandard('#6d9756');
-    const leafC = flatStandard('#83a762');
+    const bark = flatStandard(this.theme.bark);
+    const leafA = flatStandard(this.theme.leafA);
+    const leafB = flatStandard(this.theme.leafB);
+    const leafC = flatStandard(this.theme.leafC);
 
-    cylinder(group, 0.8, 1.25, 5.4, bark, 0, 2.7, 0, 7, { cast: true });
-    cylinder(group, 0.55, 0.75, 2.2, bark, -0.3, 5.5, 0.1, 7, { rz: 0.35 });
-    cylinder(group, 0.45, 0.65, 1.8, bark, 0.5, 5.3, -0.2, 7, { rz: -0.4 });
+    if (this.theme.accentStyle === 'alpine') {
+      cylinder(group, 0.55, 0.95, 4.8, bark, 0, 2.4, 0, 7, { cast: true });
+      const tiers: [number, number, number, THREE.Material][] = [
+        [3.6, 3.1, 2.8, leafA],
+        [5.3, 2.45, 2.5, leafB],
+        [6.8, 1.85, 2.2, leafA],
+        [8.1, 1.25, 1.8, leafC],
+      ];
+      for (const [ty, radius, height, mat] of tiers) {
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(radius, height, 8), mat);
+        cone.position.y = ty;
+        cone.castShadow = true;
+        cone.receiveShadow = true;
+        group.add(cone);
+      }
+    } else {
+      cylinder(group, 0.8, 1.25, 5.4, bark, 0, 2.7, 0, 7, { cast: true });
+      cylinder(group, 0.55, 0.75, 2.2, bark, -0.3, 5.5, 0.1, 7, { rz: 0.35 });
+      cylinder(group, 0.45, 0.65, 1.8, bark, 0.5, 5.3, -0.2, 7, { rz: -0.4 });
 
-    const foliage: [number, number, number, number, THREE.Material][] = [
-      [0, 7.2, 0, 2.7, leafA],
-      [-2.1, 6.4, 0.4, 2.0, leafB],
-      [2.0, 6.6, -0.3, 2.2, leafB],
-      [-0.3, 8.7, 0.2, 1.9, leafC],
-      [1.2, 7.8, 1.2, 1.7, leafC],
-      [-1.1, 7.6, -1.1, 1.6, leafA],
-    ];
-    for (const [fx, fy, fz, radius, mat] of foliage) {
-      ico(group, radius, mat, fx, fy, fz, 1, { sy: 0.85 });
+      const foliage: [number, number, number, number, THREE.Material][] = [
+        [0, 7.2, 0, 2.7, leafA],
+        [-2.1, 6.4, 0.4, 2.0, leafB],
+        [2.0, 6.6, -0.3, 2.2, leafB],
+        [-0.3, 8.7, 0.2, 1.9, leafC],
+        [1.2, 7.8, 1.2, 1.7, leafC],
+        [-1.1, 7.6, -1.1, 1.6, leafA],
+      ];
+      for (const [fx, fy, fz, radius, mat] of foliage) {
+        ico(group, radius, mat, fx, fy, fz, 1, { sy: 0.85 });
+      }
     }
 
     // A few roots at the base.
@@ -481,7 +721,7 @@ export class Environment {
     }
 
     // Mushrooms.
-    const capMat = flatStandard('#c9604e');
+    const capMat = flatStandard(this.theme.accentStyle === 'glow_mushrooms' ? '#63d8c6' : '#c9604e');
     const stemMat = flatStandard('#e8dcc4');
     for (const [mx, mz, ms] of [
       [1.4, 0.6, 0.75],
@@ -507,7 +747,7 @@ export class Environment {
     group.rotation.y = FEATURE_TO_CENTER(x, z);
     this.root.add(group);
 
-    const moundMat = flatStandard('#779b58');
+    const moundMat = flatStandard(this.theme.hollowMound);
     const mound = new THREE.Mesh(
       new THREE.SphereGeometry(2.15, 16, 9, 0, Math.PI * 2, 0, Math.PI / 2),
       moundMat,
@@ -518,12 +758,12 @@ export class Environment {
     mound.receiveShadow = true;
     group.add(mound);
 
-    // A few tiny grass tufts on top.
-    const rand = mulberry32(31);
+    // Tiny grass tufts on top.
+    const rand = mulberry32(31 + this.seedOffset);
     for (let i = 0; i < 8; i += 1) {
       const a = rand() * Math.PI * 2;
       const r = rand() * 1.7;
-      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.4, 4), flatStandard('#6c9350'));
+      const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.4, 4), flatStandard(this.theme.tuft));
       tuft.position.set(Math.cos(a) * r * 1.2, 1.45 + rand() * 0.15, Math.sin(a) * r);
       tuft.scale.y = 0.8 + rand() * 0.5;
       tuft.castShadow = false;
@@ -937,23 +1177,81 @@ export class Environment {
     }
   }
 
+  private buildHatchPod(): void {
+    const pod = this.hatchPodGroup;
+    pod.position.set(0, 0.92, 0);
+    pod.userData = { kind: 'hatch_pod', id: 1 };
+    pod.visible = false;
+    this.root.add(pod);
+
+    const base = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.05, 1.25, 0.16, 18),
+      flatStandard(this.theme.patchA),
+    );
+    base.position.y = -0.84;
+    base.receiveShadow = true;
+    pod.add(base);
+
+    const shellMat = new THREE.MeshStandardMaterial({
+      color: '#f5ebd3',
+      emissive: '#f1c46b',
+      emissiveIntensity: 0.42,
+      roughness: 0.32,
+      flatShading: true,
+    });
+    this.nightMaterials.push({ material: shellMat, base: 1.0 });
+    const shell = new THREE.Mesh(new THREE.IcosahedronGeometry(0.66, 1), shellMat);
+    shell.scale.set(0.9, 1.25, 0.9);
+    shell.castShadow = true;
+    this.hatchPodShell = shell;
+    pod.add(shell);
+
+    const haloMat = new THREE.MeshStandardMaterial({
+      color: '#f5cb78',
+      emissive: '#f5cb78',
+      emissiveIntensity: 0.7,
+      roughness: 0.3,
+    });
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.045, 6, 28), haloMat);
+    halo.rotation.x = Math.PI / 2;
+    halo.position.y = -0.2;
+    pod.add(halo);
+
+    const podLight = new THREE.PointLight('#ffdf96', 1.5, 9, 1.6);
+    podLight.position.set(0, 0.25, 0);
+    pod.add(podLight);
+  }
+
+  setHatching(active: boolean): void {
+    this.hatchPodGroup.visible = active;
+  }
+
+  triggerHatchPulse(): void {
+    this.hatchPodWobble = 1;
+    this.triggerPulseAt(0, 0, '#f5cb78');
+  }
+
+  triggerPulseAt(x: number, z: number, colorHex = '#f5df9c'): void {
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.35, 0.52, 24),
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.18, z);
+    this.root.add(ring);
+
+    const light = new THREE.PointLight(colorHex, 3.2, 10, 1.5);
+    light.position.set(x, 1.5, z);
+    this.root.add(light);
+
+    this.nudgePulses.push({ ring, light, life: 1 });
+  }
+
   triggerNudge(kind: NudgeKind): void {
     const place: PlaceId = kind === 'chime' ? 'old_tree' : kind === 'lantern' ? 'bench' : 'pond';
     const target = PLACES[place].feature;
     const color = kind === 'chime' ? '#f5df9c' : kind === 'lantern' ? '#ffb75e' : '#8ed0dc';
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.35, 0.52, 24),
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(target.x, 0.18, target.z);
-    this.root.add(ring);
-
-    const light = new THREE.PointLight(color, 3.2, 10, 1.5);
-    light.position.set(target.x, 1.5, target.z);
-    this.root.add(light);
-
-    this.nudgePulses.push({ ring, light, life: 1 });
+    this.triggerPulseAt(target.x, target.z, color);
   }
 
   // -------------------------------------------------------------------------
@@ -1031,6 +1329,13 @@ export class Environment {
       const pulse = 0.78 + 0.22 * Math.sin(elapsed * 2.8);
       this.waystoneRingMat.emissiveIntensity = 1.45 * pulse;
       this.waystoneLight.intensity = 2.2 * pulse;
+    }
+    if (this.hatchPodGroup.visible && this.hatchPodShell) {
+      this.hatchPodWobble = Math.max(0, this.hatchPodWobble - dt * 2.2);
+      const wobble = Math.sin(elapsed * 22) * 0.18 * this.hatchPodWobble;
+      this.hatchPodShell.position.y = Math.sin(elapsed * 2.2) * 0.12;
+      this.hatchPodShell.rotation.y = elapsed * 0.45;
+      this.hatchPodShell.rotation.z = wobble;
     }
   }
 

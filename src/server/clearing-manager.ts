@@ -2,8 +2,10 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
+  BIOMES,
   PROVIDER_PRESETS,
   RESERVED_SLUGS,
+  type BiomeId,
   type ClearingVisibility,
   type ProviderId,
 } from '../shared/catalog';
@@ -487,6 +489,7 @@ export class ClearingManager {
       isFlagship: record.isFlagship,
       deploymentMode: this.config.deploymentMode,
       visibility: record.visibility,
+      biome: record.biome,
       benchPolicy: record.benchTalkPolicy,
       paused: record.paused,
       lazyTick: !record.isFlagship,
@@ -634,6 +637,7 @@ export class ClearingManager {
       slug: record.slug,
       isFlagship: record.isFlagship,
       visibility: record.visibility,
+      biome: record.biome,
       directoryListed: record.directoryListed,
       paused: record.paused,
       brainMode: record.brainMode,
@@ -720,6 +724,7 @@ export class ClearingManager {
       slug: r.slug,
       isFlagship: r.isFlagship,
       visibility: r.visibility,
+      biome: r.biome,
       directoryListed: r.directoryListed,
       worldTz: r.worldTz,
       brainMode: r.brainMode,
@@ -769,6 +774,7 @@ export class ClearingManager {
     validateTimezone(worldTz);
 
     const visibility: ClearingVisibility = input.visibility ?? 'public';
+    const biome: BiomeId = input.biome && input.biome in BIOMES ? input.biome : 'meadow';
     const directoryListed = input.directoryListed ?? visibility === 'public';
     const provider: ProviderId = input.provider ?? 'deepseek';
     const preset = PROVIDER_PRESETS[provider] ?? PROVIDER_PRESETS.deepseek;
@@ -809,6 +815,7 @@ export class ClearingManager {
       dbPath,
       isFlagship: asFlagship,
       visibility: asFlagship ? (input.visibility ?? 'public') : visibility,
+      biome,
       directoryListed: asFlagship ? (input.directoryListed ?? true) : directoryListed,
       worldTz,
       brainMode: input.brainMode,
@@ -893,6 +900,7 @@ export class ClearingManager {
 
     const updated = updateClearingRecord(this.hubDb, current.slug, {
       visibility: patch.visibility,
+      biome: patch.biome,
       directoryListed: patch.directoryListed,
       worldTz: nextTz,
       brainMode: nextMode,
@@ -916,6 +924,7 @@ export class ClearingManager {
       configPatch: runtimeConfig,
       providerConfig,
       visibility: updated.visibility,
+      biome: updated.biome,
       benchPolicy: updated.benchTalkPolicy,
       paused: updated.paused,
     });

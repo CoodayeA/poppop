@@ -28,7 +28,7 @@ export const PLACES: Record<PlaceId, PlaceDef> = {
     id: 'hollow',
     name: 'The Hollow',
     description: 'a warm mound of earth and grass with a round doorway; home',
-    nav: { x: -7.5, z: -6.5 },
+    nav: { x: -6.1, z: -5.0 },
     feature: { x: -9.0, z: -7.4 },
   },
   pond: {
@@ -464,3 +464,77 @@ export const MAX_SKETCH_POINTS = 64;
 export const BENCH_MAX_TURNS = 6;
 export const BENCH_TIMEOUT_MS = 5 * 60 * 1000;
 export const VISIT_MAX_TURNS = 6;
+
+// ---------------------------------------------------------------------------
+// Biomes & clearing address presets
+
+export const BIOME_IDS = [
+  'meadow',
+  'autumn_grove',
+  'moonlit_fen',
+  'cherry_blossom',
+  'coastal_cove',
+  'alpine_glade',
+] as const;
+export type BiomeId = (typeof BIOME_IDS)[number];
+
+export interface BiomeDef {
+  id: BiomeId;
+  label: string;
+  tagline: string;
+  swatches: [string, string, string];
+}
+
+export const BIOMES: Record<BiomeId, BiomeDef> = {
+  meadow: {
+    id: 'meadow',
+    label: 'Sunlit Meadow',
+    tagline: 'Clover grass, wildflowers, warm stone, and an emerald pond.',
+    swatches: ['#7ea35d', '#f1c46b', '#3a7b79'],
+  },
+  autumn_grove: {
+    id: 'autumn_grove',
+    label: 'Autumn Grove',
+    tagline: 'Amber turf, copper-leafed canopies, and scattered maple leaves.',
+    swatches: ['#b68a4d', '#c96238', '#4f7a73'],
+  },
+  moonlit_fen: {
+    id: 'moonlit_fen',
+    label: 'Glowshroom Fen',
+    tagline: 'Deep moss, cool slate stone, and softly glowing mushrooms.',
+    swatches: ['#4a6c58', '#7cd9c6', '#33626b'],
+  },
+  cherry_blossom: {
+    id: 'cherry_blossom',
+    label: 'Blossom Glade',
+    tagline: 'Soft spring greens, sakura canopies, and drifting pale petals.',
+    swatches: ['#88ab6c', '#f3b7c6', '#4c8686'],
+  },
+  coastal_cove: {
+    id: 'coastal_cove',
+    label: 'Salt-Mist Cove',
+    tagline: 'Pale sand paths, sea-glass shallows, driftwood, and seashells.',
+    swatches: ['#d2c299', '#88a96c', '#4b8f99'],
+  },
+  alpine_glade: {
+    id: 'alpine_glade',
+    label: 'Alpine Glade',
+    tagline: 'Crag granite, blue spruce trees, mountain heather, and frost tips.',
+    swatches: ['#638068', '#d9e3e6', '#3c6b78'],
+  },
+};
+
+export const CLEARING_ADDRESS_PRESETS: { slug: string; label: string }[] = [
+  { slug: 'moss-hollow', label: 'Moss Hollow' },
+  { slug: 'lantern-glade', label: 'Lantern Glade' },
+  { slug: 'willow-brook', label: 'Willow Brook' },
+  { slug: 'cedar-knoll', label: 'Cedar Knoll' },
+  { slug: 'amber-pond', label: 'Amber Pond' },
+  { slug: 'fern-basin', label: 'Fern Basin' },
+  { slug: 'thistle-cove', label: 'Thistle Cove' },
+  { slug: 'starlight-fen', label: 'Starlight Fen' },
+  { slug: 'pebble-bend', label: 'Pebble Bend' },
+  { slug: 'clover-ridge', label: 'Clover Ridge' },
+  { slug: 'misty-orchard', label: 'Misty Orchard' },
+  { slug: 'copper-pine', label: 'Copper Pine' },
+];

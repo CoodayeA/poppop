@@ -1,5 +1,6 @@
 import type {
   BenchPolicy,
+  BiomeId,
   BodyType,
   ClearingVisibility,
   CreationAnimation,
@@ -513,6 +514,7 @@ export interface WorldSnapshot {
   deploymentMode?: 'single' | 'multi';
   isOwner?: boolean;
   visibility?: ClearingVisibility;
+  biome?: BiomeId;
   paused?: boolean;
   creature: CreatureRecord | null;
   status: WorldStatus;
@@ -595,6 +597,7 @@ export interface ClearingSummary {
   slug: string;
   isFlagship: boolean;
   visibility: ClearingVisibility;
+  biome?: BiomeId;
   directoryListed: boolean;
   paused: boolean;
   brainMode: 'live' | 'mock';
@@ -623,6 +626,7 @@ export interface ClearingSettingsPublic {
   slug: string;
   isFlagship: boolean;
   visibility: ClearingVisibility;
+  biome?: BiomeId;
   directoryListed: boolean;
   worldTz: string;
   brainMode: 'live' | 'mock';
@@ -643,6 +647,7 @@ export interface ClearingSettingsPublic {
 
 export interface HatchInput {
   slug: string;
+  biome?: BiomeId;
   worldTz?: string;
   visibility?: ClearingVisibility;
   directoryListed?: boolean;
@@ -660,6 +665,7 @@ export interface HatchInput {
 
 export interface ClearingSettingsPatch {
   visibility?: ClearingVisibility;
+  biome?: BiomeId;
   directoryListed?: boolean;
   worldTz?: string;
   brainMode?: 'live' | 'mock';

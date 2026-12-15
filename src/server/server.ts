@@ -6,6 +6,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import {
   BENCH_POLICIES,
+  BIOME_IDS,
   CLEARING_VISIBILITIES,
   NUDGE_KINDS,
   OFFERING_IDS,
@@ -75,6 +76,7 @@ const socialVisitSchema = z.object({
 
 const hatchSchema = z.object({
   slug: z.string().trim().min(3).max(30),
+  biome: z.enum(BIOME_IDS).optional(),
   worldTz: z.string().trim().min(1).max(60).optional(),
   visibility: z.enum(CLEARING_VISIBILITIES).optional(),
   directoryListed: z.boolean().optional(),
@@ -92,6 +94,7 @@ const hatchSchema = z.object({
 
 const settingsPatchSchema = z.object({
   visibility: z.enum(CLEARING_VISIBILITIES).optional(),
+  biome: z.enum(BIOME_IDS).optional(),
   directoryListed: z.boolean().optional(),
   worldTz: z.string().trim().min(1).max(60).optional(),
   brainMode: z.enum(['live', 'mock']).optional(),

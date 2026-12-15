@@ -8,17 +8,50 @@ interface WorldCanvasProps {
   live: LiveState;
   follow: boolean;
   gaze?: GazeMode | null;
+  hatchPulseCounter?: number;
   onSelectNote: (id: number) => void;
   onSelectOffering: (id: number) => void;
   onSelectCreation: (id: number) => void;
   onSelectBench?: () => void;
+  onSelectCreature?: () => void;
+  onSelectGuest?: () => void;
+  onTapHatchPod?: () => void;
 }
 
-export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote, onSelectOffering, onSelectCreation, onSelectBench }: WorldCanvasProps) {
+export function WorldCanvas({
+  snapshot,
+  live,
+  follow,
+  gaze = null,
+  hatchPulseCounter = 0,
+  onSelectNote,
+  onSelectOffering,
+  onSelectCreation,
+  onSelectBench,
+  onSelectCreature,
+  onSelectGuest,
+  onTapHatchPod,
+}: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
-  const callbacksRef = useRef({ onSelectNote, onSelectOffering, onSelectCreation, onSelectBench });
-  callbacksRef.current = { onSelectNote, onSelectOffering, onSelectCreation, onSelectBench };
+  const callbacksRef = useRef({
+    onSelectNote,
+    onSelectOffering,
+    onSelectCreation,
+    onSelectBench,
+    onSelectCreature,
+    onSelectGuest,
+    onTapHatchPod,
+  });
+  callbacksRef.current = {
+    onSelectNote,
+    onSelectOffering,
+    onSelectCreation,
+    onSelectBench,
+    onSelectCreature,
+    onSelectGuest,
+    onTapHatchPod,
+  };
   const [failed, setFailed] = useState(false);
   const gazeRef = useRef<GazeMode | null>(gaze);
   gazeRef.current = gaze;
@@ -35,6 +68,9 @@ export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote,
         onSelectOffering: (id) => callbacksRef.current.onSelectOffering(id),
         onSelectCreation: (id) => callbacksRef.current.onSelectCreation(id),
         onSelectBench: () => callbacksRef.current.onSelectBench?.(),
+        onSelectCreature: () => callbacksRef.current.onSelectCreature?.(),
+        onSelectGuest: () => callbacksRef.current.onSelectGuest?.(),
+        onTapHatchPod: () => callbacksRef.current.onTapHatchPod?.(),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -68,6 +104,10 @@ export function WorldCanvas({ snapshot, live, follow, gaze = null, onSelectNote,
   useEffect(() => {
     sceneRef.current?.setGazeMode(gaze);
   }, [gaze]);
+
+  useEffect(() => {
+    if (hatchPulseCounter > 0) sceneRef.current?.triggerHatchPulse();
+  }, [hatchPulseCounter]);
 
   if (failed) {
     return (

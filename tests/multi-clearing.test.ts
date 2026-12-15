@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { PLACES } from '../src/shared/catalog';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
 import { ClearingManager } from '../src/server/clearing-manager';
 import { openDb } from '../src/server/db';
@@ -180,6 +181,7 @@ describe('multi-clearing engine, legacy migration & BYOK isolation', () => {
         headers: { cookie: adminCookie },
         payload: {
           slug: 'hearth',
+          biome: 'moonlit_fen',
           brainMode: 'mock',
           visibility: 'public',
           whisper: 'warm rain and cedar',
@@ -187,6 +189,7 @@ describe('multi-clearing engine, legacy migration & BYOK isolation', () => {
       });
       expect(hatchFlagship.statusCode).toBe(201);
       expect(hatchFlagship.json().isFlagship).toBe(true);
+      expect(hatchFlagship.json().biome).toBe('moonlit_fen');
       expect(manager.needsFlagshipOnboarding()).toBe(false);
 
       await new Promise((r) => setTimeout(r, 40));
@@ -199,6 +202,14 @@ describe('multi-clearing engine, legacy migration & BYOK isolation', () => {
       expect(worldRes.statusCode).toBe(200);
       expect(worldRes.json().isOwner).toBe(true);
       expect(worldRes.json().slug).toBe('hearth');
+      expect(worldRes.json().biome).toBe('moonlit_fen');
+
+      // Hollow nav doorstep stays outside the mound radius so creatures never clip inside.
+      const hollowDist = Math.hypot(
+        PLACES.hollow.nav.x - PLACES.hollow.feature.x,
+        PLACES.hollow.nav.z - PLACES.hollow.feature.z,
+      );
+      expect(hollowDist).toBeGreaterThan(3.0);
     } finally {
       await app.close();
       manager.stop();

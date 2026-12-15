@@ -1,8 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import {
+  BIOME_IDS,
+  BIOMES,
+  CLEARING_ADDRESS_PRESETS,
   CLEARING_VISIBILITIES,
   PROVIDER_IDS,
   PROVIDER_PRESETS,
+  type BiomeId,
   type ClearingVisibility,
   type ProviderId,
 } from '../../shared/catalog';
@@ -10,6 +14,16 @@ import type { ProviderTestResult, PublicUser } from '../../shared/types';
 import { hatchClearing, testProvider } from '../lib/api';
 import { navigate } from '../lib/router';
 import { LeafMark } from '../components/Icons';
+import { TimezoneSelect } from '../components/TimezoneSelect';
+
+function toSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 30);
+}
 
 export function HatchPage({
   user,
@@ -25,7 +39,9 @@ export function HatchPage({
   onHatched: () => void;
 }) {
   const defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
-  const [slug, setSlug] = useState('');
+  const [addressChoice, setAddressChoice] = useState<string>(CLEARING_ADDRESS_PRESETS[0].slug);
+  const [customDescription, setCustomDescription] = useState('');
+  const [biome, setBiome] = useState<BiomeId>('meadow');
   const [worldTz, setWorldTz] = useState(defaultTz);
   const [visibility, setVisibility] = useState<ClearingVisibility>('public');
   const [whisper, setWhisper] = useState('');
@@ -71,17 +87,24 @@ export function HatchPage({
     }
   };
 
+  const resolvedSlug = addressChoice === 'custom' ? toSlug(customDescription) : addressChoice;
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (!user) {
       onRequireAuth('register');
       return;
     }
+    if (!/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(resolvedSlug)) {
+      setError('Choose a clearing address preset or describe one using at least 3 letters or numbers.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
       const created = await hatchClearing({
-        slug: slug.trim().toLowerCase(),
+        slug: resolvedSlug,
+        biome,
         worldTz: worldTz.trim(),
         visibility,
         directoryListed: visibility === 'public',
@@ -103,7 +126,7 @@ export function HatchPage({
     }
   };
 
-  const cleanSlugPreview = slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-') || 'your-clearing';
+  const cleanSlugPreview = resolvedSlug || 'your-clearing';
 
   return (
     <main className="page-shell">
@@ -152,25 +175,77 @@ export function HatchPage({
             <section className="form-section">
               <h2>1. Prepare the clearing</h2>
               <div className="field-grid">
-                <label className="field">
+                <div className="field">
                   <span className="field-label">Clearing address</span>
-                  <input
-                    type="text"
-                    value={slug}
-                    onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30))}
-                    placeholder="moss-hollow"
-                    pattern={'[a-z0-9][a-z0-9\\-]{1,28}[a-z0-9]'}
-                    required
-                  />
+                  <div className="address-picker">
+                    <select
+                      aria-label="Clearing address preset"
+                      value={addressChoice}
+                      onChange={(e) => setAddressChoice(e.target.value)}
+                    >
+                      {CLEARING_ADDRESS_PRESETS.map((p) => (
+                        <option key={p.slug} value={p.slug}>
+                          {p.label} (/c/{p.slug})
+                        </option>
+                      ))}
+                      <option value="custom">Describe your own clearing…</option>
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => {
+                        const pool = CLEARING_ADDRESS_PRESETS;
+                        const next = pool[Math.floor(Math.random() * pool.length)];
+                        setAddressChoice(next.slug);
+                      }}
+                    >
+                      Shuffle
+                    </button>
+                  </div>
+                  {addressChoice === 'custom' && (
+                    <input
+                      type="text"
+                      value={customDescription}
+                      onChange={(e) => setCustomDescription(e.target.value.slice(0, 48))}
+                      placeholder="Describe a place, e.g. Quiet Lantern Creek"
+                      autoFocus
+                      required
+                    />
+                  )}
                   <span className="field-hint">
-                    Lives at <code>/c/{cleanSlugPreview}</code>
+                    Lives at <code>{isFlagshipOnboarding ? `/ (and /c/${cleanSlugPreview})` : `/c/${cleanSlugPreview}`}</code>
                   </span>
-                </label>
+                </div>
 
                 <label className="field">
                   <span className="field-label">Timezone (day &amp; night cycle)</span>
-                  <input type="text" value={worldTz} onChange={(e) => setWorldTz(e.target.value)} required />
+                  <TimezoneSelect value={worldTz} onChange={setWorldTz} required />
                 </label>
+              </div>
+
+              <div className="field">
+                <span className="field-label">Environment biome</span>
+                <div className="biome-grid" role="radiogroup" aria-label="Clearing biome">
+                  {BIOME_IDS.map((id) => {
+                    const b = BIOMES[id];
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`biome-card${biome === id ? ' active' : ''}`}
+                        onClick={() => setBiome(id)}
+                      >
+                        <div className="biome-swatches" aria-hidden="true">
+                          {b.swatches.map((hex, i) => (
+                            <span key={i} className="swatch" style={{ backgroundColor: hex }} />
+                          ))}
+                        </div>
+                        <strong>{b.label}</strong>
+                        <span>{b.tagline}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="field-grid">
@@ -299,6 +374,47 @@ export function HatchPage({
                     </p>
                   )}
 
+                  <div className="budget-explainer">
+                    <strong>How pacing &amp; call limits work</strong>
+                    <p>
+                      Each call is one AI moment: waking up to plan (~3–4× per hour while awake), reflecting, building an
+                      atelier piece, or talking at the bench/Waystone. If either cap is reached, your PopPop rests
+                      quietly until the next hour or day so your API bill never surprises you.
+                    </p>
+                    <div className="budget-presets">
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        onClick={() => {
+                          setMaxCallsPerHour(6);
+                          setMaxCallsPerDay(40);
+                        }}
+                      >
+                        Gentle (6/hr · 40/day)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        onClick={() => {
+                          setMaxCallsPerHour(18);
+                          setMaxCallsPerDay(120);
+                        }}
+                      >
+                        Balanced (18/hr · 120/day)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        onClick={() => {
+                          setMaxCallsPerHour(30);
+                          setMaxCallsPerDay(240);
+                        }}
+                      >
+                        Lively (30/hr · 240/day)
+                      </button>
+                    </div>
+                  </div>
+
                   <div className="field-grid">
                     <label className="field">
                       <span className="field-label">Max calls / hour</span>
@@ -309,6 +425,7 @@ export function HatchPage({
                         value={maxCallsPerHour}
                         onChange={(e) => setMaxCallsPerHour(Number(e.target.value) || 18)}
                       />
+                      <span className="field-hint">Burst cap per rolling 60 minutes (normal waking uses 3–5).</span>
                     </label>
                     <label className="field">
                       <span className="field-label">Max calls / day</span>
@@ -319,6 +436,7 @@ export function HatchPage({
                         value={maxCallsPerDay}
                         onChange={(e) => setMaxCallsPerDay(Number(e.target.value) || 120)}
                       />
+                      <span className="field-hint">Daily ceiling before sleeping until midnight in your timezone.</span>
                     </label>
                   </div>
                 </div>
@@ -335,7 +453,7 @@ export function HatchPage({
               <button type="button" className="btn btn-ghost" onClick={() => navigate('/meadow')}>
                 Browse Meadow
               </button>
-              <button type="submit" className="btn btn-primary" disabled={submitting || !slug.trim()}>
+              <button type="submit" className="btn btn-primary" disabled={submitting || !resolvedSlug}>
                 {submitting ? 'Preparing clearing…' : 'Hatch PopPop'}
               </button>
             </div>

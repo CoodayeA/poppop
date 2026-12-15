@@ -8,6 +8,7 @@ import {
   ArtifactModal,
   BenchTalkModal,
   CreationModal,
+  CreatureProfileModal,
   IntroOverlay,
   NoteComposerModal,
   OfferingComposerModal,
@@ -92,6 +93,9 @@ function ClearingScreen({
   const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(null);
   const [selectedCreationId, setSelectedCreationId] = useState<number | null>(null);
   const [benchModalSession, setBenchModalSession] = useState<BenchSession | null>(null);
+  const [creatureProfileOpen, setCreatureProfileOpen] = useState(false);
+  const [hatchPulseCounter, setHatchPulseCounter] = useState(0);
+  const [hatchTapCount, setHatchTapCount] = useState(0);
   const [showIntro, setShowIntro] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => new Date());
@@ -462,10 +466,17 @@ function ClearingScreen({
         live={live}
         follow={follow}
         gaze={gazeMode}
+        hatchPulseCounter={hatchPulseCounter}
         onSelectNote={openNote}
         onSelectOffering={openOffering}
         onSelectCreation={openCreation}
         onSelectBench={handleOpenBench}
+        onSelectCreature={() => setCreatureProfileOpen(true)}
+        onSelectGuest={() => {
+          setActiveTab('neighbors');
+          setPanelOpen(true);
+        }}
+        onTapHatchPod={() => setHatchTapCount((c) => c + 1)}
       />
       <div className="scene-vignette" aria-hidden="true" />
 
@@ -681,10 +692,30 @@ function ClearingScreen({
       )}
 
       {snapshot && !hasCreature && (
-        <div className="becoming-card" role="status">
+        <div className="becoming-card hatch-ritual-card" role="status">
           <span className="pulse" aria-hidden="true" />
-          <p className="becoming-title">Something is deciding what to be.</p>
-          <p className="becoming-copy">Give it a moment. It has never existed before.</p>
+          <p className="becoming-title">
+            {hatchTapCount === 0
+              ? 'Something warm is stirring inside the shell.'
+              : hatchTapCount === 1
+                ? 'A faint tap answers from inside…'
+                : hatchTapCount === 2
+                  ? 'Golden light ripples through the moss.'
+                  : 'Almost awake — listening for its own name.'}
+          </p>
+          <p className="becoming-copy">
+            Click the glowing shell in the clearing or warm it gently while your PopPop chooses its body and mind.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary hatch-warm-btn"
+            onClick={() => {
+              setHatchPulseCounter((c) => c + 1);
+              setHatchTapCount((c) => c + 1);
+            }}
+          >
+            Warm the shell ✨
+          </button>
         </div>
       )}
 
@@ -719,6 +750,17 @@ function ClearingScreen({
             }
           }}
           onClose={() => setBenchModalSession(null)}
+        />
+      )}
+      {creatureProfileOpen && snapshot && hasCreature && (
+        <CreatureProfileModal
+          snapshot={snapshot}
+          follow={follow}
+          onToggleFollow={() => setFollow((v) => !v)}
+          onSitAtBench={handleOpenBench}
+          onLeaveNote={() => setNoteOpen(true)}
+          onRingChime={() => handleNudge('chime')}
+          onClose={() => setCreatureProfileOpen(false)}
         />
       )}
       {showIntro && snapshot && hasCreature && <IntroOverlay snapshot={snapshot} onDismiss={dismissIntro} />}

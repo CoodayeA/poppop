@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BIOMES } from '../../shared/catalog';
 import type { ClearingExportBundle, ClearingSummary, PublicUser } from '../../shared/types';
 import { getMeadow, importClearingBundle } from '../lib/api';
 import { navigate } from '../lib/router';
@@ -70,6 +71,7 @@ export function MeadowPage({
         <p className="meadow-species">
           {c.creatureSpecies ? `the ${c.creatureSpecies}` : 'deciding what to be'}
           {c.growthLabel ? ` · ${c.growthLabel}` : ''}
+          {c.biome && BIOMES[c.biome] ? ` · ${BIOMES[c.biome].label}` : ''}
         </p>
         <p className="meadow-activity">
           {c.actLabel ? c.actLabel : c.mood ? `feeling ${c.mood}` : 'quiet in the clearing'}

@@ -262,6 +262,12 @@ export class Simulation {
     }
   }
 
+  setCenterPosition(): void {
+    this.place = null;
+    this.position = { ...NAV_NODES.center };
+    this.emitPosition(true);
+  }
+
   moveToPlace(place: PlaceId): void {
     this.place = place;
     this.position = { ...NAV_NODES[place] };

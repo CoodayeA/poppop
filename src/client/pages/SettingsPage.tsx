@@ -1,8 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  BIOME_IDS,
+  BIOMES,
   CLEARING_VISIBILITIES,
   PROVIDER_IDS,
   PROVIDER_PRESETS,
+  type BiomeId,
   type ClearingVisibility,
   type ProviderId,
 } from '../../shared/catalog';
@@ -16,6 +19,7 @@ import {
 } from '../lib/api';
 import { navigate } from '../lib/router';
 import { LeafMark } from '../components/Icons';
+import { TimezoneSelect } from '../components/TimezoneSelect';
 
 export function SettingsPage({
   slug,
@@ -30,6 +34,7 @@ export function SettingsPage({
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   const [visibility, setVisibility] = useState<ClearingVisibility>('public');
+  const [biome, setBiome] = useState<BiomeId>('meadow');
   const [directoryListed, setDirectoryListed] = useState(true);
   const [worldTz, setWorldTz] = useState('America/Chicago');
   const [paused, setPaused] = useState(false);
@@ -55,6 +60,7 @@ export function SettingsPage({
         if (cancelled) return;
         setSettings(data);
         setVisibility(data.visibility);
+        setBiome(data.biome ?? 'meadow');
         setDirectoryListed(data.directoryListed);
         setWorldTz(data.worldTz);
         setPaused(data.paused);
@@ -115,6 +121,7 @@ export function SettingsPage({
     try {
       const updated = await updateClearingSettings(slug, {
         visibility,
+        biome,
         directoryListed,
         worldTz: worldTz.trim(),
         paused,
@@ -204,8 +211,32 @@ export function SettingsPage({
                 </label>
                 <label className="field">
                   <span className="field-label">Timezone</span>
-                  <input type="text" value={worldTz} onChange={(e) => setWorldTz(e.target.value)} required />
+                  <TimezoneSelect value={worldTz} onChange={setWorldTz} required />
                 </label>
+              </div>
+              <div className="field">
+                <span className="field-label">Environment biome</span>
+                <div className="biome-grid" role="radiogroup" aria-label="Clearing biome">
+                  {BIOME_IDS.map((id) => {
+                    const b = BIOMES[id];
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        className={`biome-card${biome === id ? ' active' : ''}`}
+                        onClick={() => setBiome(id)}
+                      >
+                        <div className="biome-swatches" aria-hidden="true">
+                          {b.swatches.map((hex, i) => (
+                            <span key={i} className="swatch" style={{ backgroundColor: hex }} />
+                          ))}
+                        </div>
+                        <strong>{b.label}</strong>
+                        <span>{b.tagline}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <label className="checkbox-row">
                 <input
@@ -306,6 +337,15 @@ export function SettingsPage({
                   </p>
                 )}
 
+                <div className="budget-explainer">
+                  <strong>How pacing &amp; call limits work</strong>
+                  <p>
+                    Each call covers one AI moment (waking ~3–4×/hr, reflections, atelier builds, or Tea Bench/Waystone
+                    conversations). When either limit is reached, your PopPop enters resting sleep until the next window
+                    so token spend stays predictable.
+                  </p>
+                </div>
+
                 <div className="field-grid">
                   <label className="field">
                     <span className="field-label">Max calls / hour</span>
@@ -316,6 +356,7 @@ export function SettingsPage({
                       value={maxCallsPerHour}
                       onChange={(e) => setMaxCallsPerHour(Number(e.target.value) || 18)}
                     />
+                    <span className="field-hint">Rolling 60-minute cap (typical awake pace: 3–5).</span>
                   </label>
                   <label className="field">
                     <span className="field-label">Max calls / day</span>
@@ -326,6 +367,7 @@ export function SettingsPage({
                       value={maxCallsPerDay}
                       onChange={(e) => setMaxCallsPerDay(Number(e.target.value) || 120)}
                     />
+                    <span className="field-hint">Total calls allowed per local day before resting.</span>
                   </label>
                   <label className="field">
                     <span className="field-label">Max tokens / day</span>

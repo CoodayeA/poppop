@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { BenchPolicy, ClearingVisibility, ProviderId } from '../shared/catalog';
+import type { BenchPolicy, BiomeId, ClearingVisibility, ProviderId } from '../shared/catalog';
 import type { PublicUser } from '../shared/types';
 import type { ThinkingEffort } from './config';
 
@@ -82,6 +82,9 @@ const HUB_MIGRATIONS: string[] = [
     last_seen_at TEXT NOT NULL
   );
   CREATE INDEX idx_directory_online ON directory_entries(online, last_seen_at);
+  `,
+  `
+  ALTER TABLE clearings ADD COLUMN biome TEXT NOT NULL DEFAULT 'meadow';
   `,
 ];
 
@@ -262,6 +265,7 @@ export interface ClearingRecord {
   dbPath: string;
   isFlagship: boolean;
   visibility: ClearingVisibility;
+  biome: BiomeId;
   directoryListed: boolean;
   worldTz: string;
   brainMode: 'live' | 'mock';
@@ -289,6 +293,7 @@ type ClearingDbRow = {
   db_path: string;
   is_flagship: number;
   visibility: string;
+  biome?: string;
   directory_listed: number;
   world_tz: string;
   brain_mode: string;
@@ -322,6 +327,8 @@ function mapClearing(row: ClearingDbRow): ClearingRecord {
     row.bench_talk_policy === 'caretaker_only' || row.bench_talk_policy === 'off'
       ? row.bench_talk_policy
       : 'everyone';
+  const validBiomes: BiomeId[] = ['meadow', 'autumn_grove', 'moonlit_fen', 'cherry_blossom', 'coastal_cove', 'alpine_glade'];
+  const biome: BiomeId = validBiomes.includes(row.biome as BiomeId) ? (row.biome as BiomeId) : 'meadow';
   return {
     id: row.id,
     slug: row.slug,
@@ -329,6 +336,7 @@ function mapClearing(row: ClearingDbRow): ClearingRecord {
     dbPath: row.db_path,
     isFlagship: row.is_flagship === 1,
     visibility,
+    biome,
     directoryListed: row.directory_listed === 1,
     worldTz: row.world_tz,
     brainMode: row.brain_mode === 'live' ? 'live' : 'mock',
@@ -358,6 +366,7 @@ export function createClearingRecord(
     dbPath: string;
     isFlagship?: boolean;
     visibility?: ClearingVisibility;
+    biome?: BiomeId;
     directoryListed?: boolean;
     worldTz: string;
     brainMode: 'live' | 'mock';
@@ -381,12 +390,12 @@ export function createClearingRecord(
   const result = db
     .prepare(
       `INSERT INTO clearings (
-        slug, owner_user_id, db_path, is_flagship, visibility, directory_listed, world_tz,
+        slug, owner_user_id, db_path, is_flagship, visibility, biome, directory_listed, world_tz,
         brain_mode, provider, provider_base_url, provider_model, api_key_enc, api_key_last4,
         thinking_effort, max_calls_per_hour, max_calls_per_day, max_tokens_per_day,
         bench_talk_policy, paused, ed25519_public_key, ed25519_private_key_enc,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.slug.toLowerCase(),
@@ -394,6 +403,7 @@ export function createClearingRecord(
       input.dbPath,
       input.isFlagship ? 1 : 0,
       input.visibility ?? 'public',
+      input.biome ?? 'meadow',
       input.directoryListed === false ? 0 : 1,
       input.worldTz,
       input.brainMode,
@@ -462,6 +472,7 @@ export function updateClearingRecord(
   slug: string,
   patch: Partial<{
     visibility: ClearingVisibility;
+    biome: BiomeId;
     directoryListed: boolean;
     worldTz: string;
     brainMode: 'live' | 'mock';
@@ -484,6 +495,7 @@ export function updateClearingRecord(
   if (!existing) return null;
   const next = {
     visibility: patch.visibility ?? existing.visibility,
+    biome: patch.biome ?? existing.biome,
     directoryListed: patch.directoryListed ?? existing.directoryListed,
     worldTz: patch.worldTz ?? existing.worldTz,
     brainMode: patch.brainMode ?? existing.brainMode,
@@ -502,7 +514,7 @@ export function updateClearingRecord(
   };
   db.prepare(
     `UPDATE clearings SET
-      visibility = ?, directory_listed = ?, world_tz = ?, brain_mode = ?,
+      visibility = ?, biome = ?, directory_listed = ?, world_tz = ?, brain_mode = ?,
       provider = ?, provider_base_url = ?, provider_model = ?,
       api_key_enc = ?, api_key_last4 = ?, thinking_effort = ?,
       max_calls_per_hour = ?, max_calls_per_day = ?, max_tokens_per_day = ?,
@@ -510,6 +522,7 @@ export function updateClearingRecord(
      WHERE id = ?`,
   ).run(
     next.visibility,
+    next.biome,
     next.directoryListed ? 1 : 0,
     next.worldTz,
     next.brainMode,

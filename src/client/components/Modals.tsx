@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { Artifact, BenchSession, Creation, Note, Offering, SketchSpec, SketchStroke, WorldSnapshot } from '../../shared/types';
-import { MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS, PLACES, SKETCH_COLORS, type OfferingId } from '../../shared/catalog';
+import { BIOMES, MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS, PLACES, SKETCH_COLORS, type OfferingId } from '../../shared/catalog';
 import { endBenchSession, postNote, postOffering, sendBenchMessage } from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
 import { CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
@@ -14,14 +14,19 @@ interface ModalProps {
 
 export function Modal({ children, onClose, labelledBy, wide }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     const dialog = dialogRef.current;
     const previous = document.activeElement as HTMLElement | null;
-    dialog?.focus();
+    if (dialog && !dialog.contains(document.activeElement)) {
+      dialog.focus();
+    }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -29,13 +34,13 @@ export function Modal({ children, onClose, labelledBy, wide }: ModalProps) {
       window.removeEventListener('keydown', onKey);
       previous?.focus?.();
     };
-  }, [onClose]);
+  }, []);
 
   return (
     <div
       className="modal-backdrop"
       onPointerDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+        if (event.target === event.currentTarget) onCloseRef.current();
       }}
     >
       <div
@@ -46,7 +51,7 @@ export function Modal({ children, onClose, labelledBy, wide }: ModalProps) {
         aria-labelledby={labelledBy}
         tabIndex={-1}
       >
-        <button type="button" className="modal-close" onClick={onClose} aria-label="Close">
+        <button type="button" className="modal-close" onClick={() => onCloseRef.current()} aria-label="Close">
           <CloseIcon width={18} height={18} />
         </button>
         {children}
@@ -527,47 +532,71 @@ export function IntroOverlay({
   onDismiss: () => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const onDismissRef = useRef(onDismiss);
+  onDismissRef.current = onDismiss;
   useEffect(() => {
     buttonRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onDismiss();
+      if (event.key === 'Escape') onDismissRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onDismiss]);
+  }, []);
 
   const creature = snapshot.creature;
+  const biome = snapshot.biome ? BIOMES[snapshot.biome] : null;
   return (
     <div className="intro-backdrop" role="dialog" aria-modal="true" aria-labelledby="intro-title">
       <div className="intro-card">
         <div className="intro-mark" aria-hidden="true">
           <LeafMark width={30} height={30} />
         </div>
-        <p className="kicker">a small world with a life of its own</p>
+        {creature && (
+          <div className="creature-swatches centered" aria-hidden="true">
+            {creature.palette.slice(0, 3).map((hex, i) => (
+              <span key={i} className="swatch lg" style={{ backgroundColor: hex }} />
+            ))}
+          </div>
+        )}
+        <p className="kicker">{creature ? 'just hatched in the clearing' : 'a small world with a life of its own'}</p>
         <h2 id="intro-title" className="intro-title">
-          PopPop
+          {creature ? `Meet ${creature.name}` : 'PopPop'}
         </h2>
         <p className="intro-copy">
           {creature
-            ? `In this clearing lives ${creature.name}, a ${creature.species}, with its own thoughts, routines, and slowly growing opinions.`
+            ? `A ${creature.species}${biome ? ` waking inside ${biome.label}` : ''}.`
             : 'In this clearing lives a small creature with a life of its own.'}
         </p>
+        {creature && (
+          <>
+            <div className="trait-row centered">
+              {creature.traits.map((t) => (
+                <span key={t} className="trait-chip">
+                  {t}
+                </span>
+              ))}
+            </div>
+            <blockquote className="intro-birth-quote">{creature.birthNote}</blockquote>
+            {snapshot.lastThought && (
+              <p className="intro-first-thought">
+                First thought: “{snapshot.lastThought.body}”
+              </p>
+            )}
+          </>
+        )}
         <div className="intro-points">
           <span>
-            <EyeIcon width={18} height={18} /> watch it think
+            <EyeIcon width={18} height={18} /> watch it live
           </span>
           <span>
             <NoteIcon width={18} height={18} /> leave a note
           </span>
           <span>
-            <GiftIcon width={18} height={18} /> set something on the stone
+            <GiftIcon width={18} height={18} /> sit at the tea bench
           </span>
         </div>
-        <p className="intro-copy soft">
-          It lives on its own time; there is no hurry. Notes and offerings are public, so be gentle.
-        </p>
         <button ref={buttonRef} type="button" className="btn btn-primary intro-btn" onClick={onDismiss}>
-          Step into the clearing
+          {creature ? `Say hello to ${creature.name}` : 'Step into the clearing'}
         </button>
       </div>
     </div>
@@ -601,15 +630,27 @@ export function BenchTalkModal({
   const [body, setBody] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
   const turnsUsed = Math.floor(session.turns.length / 2);
 
-  const send = async (event: FormEvent) => {
-    event.preventDefault();
-    if (sending || !body.trim() || session.status === 'ended') return;
+  useEffect(() => {
+    threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: 'smooth' });
+  }, [session.turns.length]);
+
+  useEffect(() => {
+    if (!sending && session.status === 'active') {
+      inputRef.current?.focus();
+    }
+  }, [sending, session.status]);
+
+  const submitMessage = async () => {
+    const trimmed = body.trim();
+    if (sending || !trimmed || session.status === 'ended') return;
     setSending(true);
     setError(null);
     try {
-      const res = await sendBenchMessage(session.id, body.trim(), slug);
+      const res = await sendBenchMessage(session.id, trimmed, slug);
       setBody('');
       onUpdate(res.session);
     } catch (caught) {
@@ -617,6 +658,11 @@ export function BenchTalkModal({
     } finally {
       setSending(false);
     }
+  };
+
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    void submitMessage();
   };
 
   const handleClose = async () => {
@@ -640,7 +686,7 @@ export function BenchTalkModal({
           : `A quiet exchange — ${turnsUsed}/${session.maxTurns} turns. ${creatureName} may wander off whenever it feels like it.`}
       </p>
 
-      <div className="bench-thread">
+      <div className="bench-thread" ref={threadRef}>
         {session.turns.length === 0 ? (
           <p className="empty-note">{creatureName} hopped onto the warm wooden bench and is listening.</p>
         ) : (
@@ -660,9 +706,16 @@ export function BenchTalkModal({
           <label className="field">
             <span className="field-label">Say something quiet</span>
             <input
+              ref={inputRef}
               type="text"
               value={body}
               onChange={(e) => setBody(e.target.value.slice(0, 240))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void submitMessage();
+                }
+              }}
               placeholder={`Share a thought with ${creatureName}…`}
               maxLength={240}
               autoFocus
@@ -686,6 +739,129 @@ export function BenchTalkModal({
           </button>
         </div>
       )}
+    </Modal>
+  );
+}
+
+export function CreatureProfileModal({
+  snapshot,
+  follow,
+  onToggleFollow,
+  onSitAtBench,
+  onLeaveNote,
+  onRingChime,
+  onClose,
+}: {
+  snapshot: WorldSnapshot;
+  follow: boolean;
+  onToggleFollow: () => void;
+  onSitAtBench: () => void;
+  onLeaveNote: () => void;
+  onRingChime: () => void;
+  onClose: () => void;
+}) {
+  const titleId = useId();
+  const creature = snapshot.creature;
+  if (!creature) return null;
+  const biome = snapshot.biome ? BIOMES[snapshot.biome] : null;
+  const favPlace = PLACES[creature.favoritePlace]?.name ?? creature.favoritePlace;
+  const growth = snapshot.growth;
+
+  return (
+    <Modal onClose={onClose} labelledBy={titleId}>
+      <div className="creature-modal-head">
+        <div className="creature-swatches" aria-hidden="true">
+          {creature.palette.slice(0, 3).map((hex, i) => (
+            <span key={i} className="swatch lg" style={{ backgroundColor: hex }} />
+          ))}
+        </div>
+        <div>
+          <p className="kicker">
+            the {creature.species}
+            {biome ? ` · ${biome.label}` : ''}
+          </p>
+          <h2 id={titleId} className="modal-title">
+            {creature.name}
+          </h2>
+        </div>
+      </div>
+
+      <p className="creature-modal-state">
+        <strong>{snapshot.mood ? `Feeling ${snapshot.mood}` : 'Settling in'}</strong>
+        {snapshot.act ? ` · ${snapshot.act.label}` : ''}
+        {growth ? ` · ${growth.stageLabel}` : ''}
+      </p>
+
+      <div className="trait-row">
+        {creature.traits.map((trait) => (
+          <span key={trait} className="trait-chip">
+            {trait}
+          </span>
+        ))}
+      </div>
+
+      <dl className="creature-facts">
+        <div>
+          <dt>Favorite spot</dt>
+          <dd>{favPlace}</dd>
+        </div>
+        <div>
+          <dt>Longing</dt>
+          <dd>{creature.longing}</dd>
+        </div>
+        <div>
+          <dt>Quiet fear</dt>
+          <dd>{creature.fear}</dd>
+        </div>
+      </dl>
+
+      {snapshot.selfStory && (
+        <div className="creature-story-box">
+          <span className="kicker">Who it is becoming</span>
+          <p>{snapshot.selfStory}</p>
+        </div>
+      )}
+
+      {growth && (
+        <div className="creature-skills-mini">
+          {growth.skills.map((s) => (
+            <span key={s.id} className="skill-pill">
+              {s.label} Lv{s.level}
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div className="creature-modal-actions">
+        {snapshot.benchPolicy !== 'off' && (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              onClose();
+              onSitAtBench();
+            }}
+          >
+            Sit at bench
+          </button>
+        )}
+        <button
+          type="button"
+          className="btn btn-ghost"
+          onClick={() => {
+            onClose();
+            onLeaveNote();
+          }}
+        >
+          Leave a note
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onRingChime}>
+          Ring chime
+        </button>
+        <button type="button" className="btn btn-ghost" onClick={onToggleFollow}>
+          {follow ? 'Stop following' : 'Follow camera'}
+        </button>
+      </div>
     </Modal>
   );
 }

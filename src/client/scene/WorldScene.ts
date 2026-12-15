@@ -15,6 +15,9 @@ export interface WorldSceneCallbacks {
   onSelectOffering: (id: number) => void;
   onSelectCreation: (id: number) => void;
   onSelectBench?: () => void;
+  onSelectCreature?: () => void;
+  onSelectGuest?: () => void;
+  onTapHatchPod?: () => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -37,7 +40,8 @@ export class WorldScene {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
   private readonly sky: Sky;
-  private readonly env: Environment;
+  private env: Environment;
+  private envSig = 'meadow:home';
   private readonly hemi: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.DirectionalLight;
@@ -164,9 +168,23 @@ export class WorldScene {
   // public API
 
   applySnapshot(snapshot: WorldSnapshot): void {
-    this.timezone = snapshot.timezone;
+    this.timezone = snapshot.timezone || 'America/Chicago';
     this.weather = snapshot.weather;
     this.actType = snapshot.act?.type ?? null;
+
+    const nextEnvSig = `${snapshot.biome ?? 'meadow'}:${snapshot.slug ?? 'home'}`;
+    if (nextEnvSig !== this.envSig) {
+      this.envSig = nextEnvSig;
+      this.env.dispose();
+      this.env = new Environment(this.scene, {
+        biome: snapshot.biome ?? 'meadow',
+        seedKey: snapshot.slug ?? 'home',
+      });
+      this.lastArtifactId = undefined;
+      this.rebuildClickables();
+    }
+
+    const hadCreature = Boolean(this.creature);
 
     // Creature + nest.
     const sig = creatureSignature(snapshot);
@@ -184,13 +202,19 @@ export class WorldScene {
       }
       if (snapshot.creature) {
         this.creature = new Creature(snapshot.creature);
+        this.creature.root.userData = { kind: 'creature', id: 1 };
         this.scene.add(this.creature.root);
         this.creature.root.position.set(this.current.x, 0, this.current.z);
         this.creature.setAct(this.actType);
         this.nest = buildNest(snapshot.creature.favoritePlace, snapshot.creature.palette);
         this.scene.add(this.nest);
+        if (!hadCreature) {
+          this.env.triggerPulseAt(this.current.x, this.current.z, snapshot.creature.palette[1] ?? '#f1c46b');
+        }
       }
+      this.rebuildClickables();
     }
+    this.env.setHatching(!snapshot.creature);
     if (this.creature) {
       this.creature.setAct(this.actType);
       this.creature.setGrowthStage(snapshot.growth?.stage ?? null);
@@ -224,6 +248,7 @@ export class WorldScene {
         });
         this.guestCreature.setGrowthStage(visit.peerStage);
         this.guestCreature.setAct('idle');
+        this.guestCreature.root.userData = { kind: 'guest', id: 1 };
         const hostNav = PLACES.waystone.nav;
         const guestX = hostNav.x + 1.05;
         const guestZ = hostNav.z - 0.9;
@@ -234,6 +259,7 @@ export class WorldScene {
       } else {
         this.env.setWaystoneActive(null);
       }
+      this.rebuildClickables();
     }
 
     // Live position frames own the target once streaming has started. Only use the snapshot
@@ -331,6 +357,10 @@ export class WorldScene {
 
   triggerNudge(kind: NudgeKind): void {
     this.env.triggerNudge(kind);
+  }
+
+  triggerHatchPulse(): void {
+    this.env.triggerHatchPulse();
   }
 
   /** Used by the headless screenshot pipeline. In gaze mode the camera is fixed and the UI is hidden. */
@@ -442,7 +472,9 @@ export class WorldScene {
   // picking
 
   private rebuildClickables(): void {
-    const list: THREE.Object3D[] = [this.env.benchGroup];
+    const list: THREE.Object3D[] = [this.env.benchGroup, this.env.hatchPodGroup];
+    if (this.creature) list.push(this.creature.root);
+    if (this.guestCreature) list.push(this.guestCreature.root);
     if (this.notesGroup) list.push(this.notesGroup);
     if (this.offeringsGroup) list.push(this.offeringsGroup);
     if (this.creationsGroup) list.push(this.creationsGroup);
@@ -454,7 +486,13 @@ export class WorldScene {
     while (cursor) {
       const data = cursor.userData as { kind?: unknown; id?: unknown };
       if (
-        (data.kind === 'note' || data.kind === 'offering' || data.kind === 'creation' || data.kind === 'bench') &&
+        (data.kind === 'note' ||
+          data.kind === 'offering' ||
+          data.kind === 'creation' ||
+          data.kind === 'bench' ||
+          data.kind === 'creature' ||
+          data.kind === 'guest' ||
+          data.kind === 'hatch_pod') &&
         typeof data.id === 'number'
       ) {
         return { kind: data.kind, id: data.id };
@@ -480,6 +518,16 @@ export class WorldScene {
       else if (interactive.kind === 'offering') this.callbacks.onSelectOffering(interactive.id);
       else if (interactive.kind === 'creation') this.callbacks.onSelectCreation(interactive.id);
       else if (interactive.kind === 'bench') this.callbacks.onSelectBench?.();
+      else if (interactive.kind === 'creature') {
+        this.env.triggerPulseAt(this.current.x, this.current.z, '#f1c46b');
+        this.callbacks.onSelectCreature?.();
+      } else if (interactive.kind === 'guest') this.callbacks.onSelectGuest?.();
+      else if (interactive.kind === 'hatch_pod') {
+        if (this.env.hatchPodGroup.visible) {
+          this.env.triggerHatchPulse();
+          this.callbacks.onTapHatchPod?.();
+        }
+      }
       return;
     }
   }

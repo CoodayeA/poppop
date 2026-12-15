@@ -3136,3 +3136,284 @@ textarea:focus-visible {
   margin: 2px 0 0;
   font-size: 0.82rem;
 }
+
+.tz-select {
+  position: relative;
+}
+
+.tz-select input {
+  width: 100%;
+}
+
+.tz-dropdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 40;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  max-height: 220px;
+  overflow-y: auto;
+  border-radius: 12px;
+  background: #fbf6ec;
+  border: 1px solid rgba(38, 35, 28, 0.16);
+  box-shadow: 0 14px 30px rgba(24, 21, 16, 0.18);
+}
+
+.tz-option {
+  padding: 7px 10px;
+  border-radius: 8px;
+  font-size: 0.84rem;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.tz-option.highlighted,
+.tz-option:hover {
+  background: rgba(95, 125, 87, 0.12);
+}
+
+.tz-option.selected {
+  font-weight: 600;
+  color: var(--moss-deep);
+}
+
+.tz-empty {
+  padding: 8px 10px;
+  font-size: 0.82rem;
+  color: var(--ink-faint);
+}
+
+.address-picker {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.address-picker select {
+  flex: 1;
+  min-width: 0;
+}
+
+.biome-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.biome-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 14px;
+  border: 1px solid rgba(38, 35, 28, 0.14);
+  background: rgba(255, 255, 255, 0.56);
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+
+.biome-card:hover {
+  transform: translateY(-1px);
+  background: rgba(255, 255, 255, 0.82);
+}
+
+.biome-card.active {
+  border-color: var(--moss);
+  background: rgba(95, 125, 87, 0.12);
+  box-shadow: 0 0 0 2px rgba(95, 125, 87, 0.14);
+}
+
+.biome-swatches,
+.creature-swatches {
+  display: flex;
+  gap: 6px;
+}
+
+.biome-swatches .swatch,
+.creature-swatches .swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid rgba(38, 35, 28, 0.2);
+}
+
+.creature-swatches .swatch.lg {
+  width: 18px;
+  height: 18px;
+}
+
+.creature-swatches.centered,
+.trait-row.centered {
+  justify-content: center;
+  margin-bottom: 10px;
+}
+
+.biome-card strong {
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.biome-card span {
+  font-size: 0.74rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
+}
+
+.budget-explainer {
+  margin: 10px 0 12px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: rgba(95, 125, 87, 0.08);
+  border: 1px solid rgba(95, 125, 87, 0.2);
+}
+
+.budget-explainer strong {
+  display: block;
+  font-size: 0.82rem;
+  color: var(--moss-deep);
+  margin-bottom: 4px;
+}
+
+.budget-explainer p {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.budget-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.hatch-ritual-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.hatch-warm-btn {
+  margin-top: 2px;
+}
+
+.creature-modal-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.creature-modal-state {
+  margin: 0 0 12px;
+  font-size: 0.9rem;
+  color: var(--ink-soft);
+}
+
+.trait-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.trait-chip {
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(95, 125, 87, 0.14);
+  color: var(--moss-deep);
+}
+
+.creature-facts {
+  margin: 0 0 14px;
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(38, 35, 28, 0.1);
+}
+
+.creature-facts div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.creature-facts dt {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-faint);
+  font-weight: 700;
+}
+
+.creature-facts dd {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--ink);
+}
+
+.creature-story-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.45);
+  border: 1px solid rgba(38, 35, 28, 0.1);
+  margin-bottom: 12px;
+}
+
+.creature-story-box p {
+  margin: 6px 0 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.creature-skills-mini {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.skill-pill {
+  font-size: 0.72rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(201, 138, 60, 0.14);
+  color: #6f491a;
+  font-weight: 600;
+}
+
+.creature-modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.intro-birth-quote {
+  margin: 8px 0 6px;
+  padding: 10px 14px;
+  border-left: 3px solid rgba(95, 125, 87, 0.45);
+  background: rgba(255, 255, 255, 0.5);
+  border-radius: 0 10px 10px 0;
+  font-style: italic;
+  font-size: 0.9rem;
+  color: var(--ink);
+  text-align: left;
+}
+
+.intro-first-thought {
+  margin: 4px 0 10px;
+  font-size: 0.82rem;
+  color: var(--ink-soft);
+}
