@@ -485,7 +485,7 @@ export type GrowthStage = (typeof GROWTH_STAGES)[number]['id'];
 // ---------------------------------------------------------------------------
 // Multi-clearing, BYOK providers & policies
 
-export const PROVIDER_IDS = ['deepseek', 'openai', 'openrouter', 'custom'] as const;
+export const PROVIDER_IDS = ['deepseek', 'openai', 'anthropic', 'openrouter', 'custom'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
 export interface ProviderPreset {
@@ -519,6 +519,16 @@ export const PROVIDER_PRESETS: Record<ProviderId, ProviderPreset> = {
     supportsVision: true,
     supportsDeepSeekTools: false,
     description: 'OpenAI Chat Completions with vision support.',
+  },
+  anthropic: {
+    id: 'anthropic',
+    label: 'Anthropic (Claude)',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-haiku-5-5',
+    supportsThinking: false,
+    supportsVision: true,
+    supportsDeepSeekTools: false,
+    description: 'Claude through Anthropic’s OpenAI-compatible endpoint, with vision. Uses an API key from console.anthropic.com.',
   },
   openrouter: {
     id: 'openrouter',

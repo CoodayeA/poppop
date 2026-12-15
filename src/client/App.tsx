@@ -16,7 +16,7 @@ import {
   VisitorDetailModal,
 } from './components/Modals';
 import { AuthModal } from './components/AuthModal';
-import { EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, SunIcon } from './components/Icons';
+import { BenchIcon, BookIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, SunIcon } from './components/Icons';
 import { LiveState } from './lib/live';
 import {
   getFriends,
@@ -94,6 +94,8 @@ function ClearingScreen({
   const [follow, setFollow] = useState(false);
   const [activeTab, setActiveTab] = useState<PanelTab>('mind');
   const [panelOpen, setPanelOpen] = useState(false);
+  const [insideHome, setInsideHome] = useState(false);
+  const [leaveHomeSeq, setLeaveHomeSeq] = useState(0);
   const [noteOpen, setNoteOpen] = useState(false);
   const [offeringOpen, setOfferingOpen] = useState(false);
   const [selectedVisitor, setSelectedVisitor] = useState<SelectedVisitor>(null);
@@ -464,6 +466,17 @@ function ClearingScreen({
   const watchers = snapshot?.watchers ?? 0;
   const hasCreature = Boolean(creature);
   const canInteract = Boolean(snapshot && creature);
+  // Only offer camera views that have something to see.
+  const features = snapshot?.worldFeatures ?? [];
+  const viewPresets = (['clearing', 'underground', 'cosmos', 'wide'] as const).filter((preset) =>
+    preset === 'underground'
+      ? features.some((f) => f.kind === 'cavern')
+      : preset === 'cosmos'
+        ? (snapshot?.evolution?.epoch ?? 0) >= 4 || features.some((f) => f.kind === 'cosmos')
+        : preset === 'wide'
+          ? (snapshot?.worldState?.landRadius ?? 14) > 14 || features.length > 0
+          : true,
+  );
   const visitorDetail = snapshot && selectedVisitor ? selectedVisitor : null;
   const effectiveDeploymentMode = snapshot?.deploymentMode ?? deploymentMode;
   const clearingSlug = snapshot?.slug ?? slug;
@@ -494,6 +507,8 @@ function ClearingScreen({
           }
         }}
         onTapHatchPod={() => setHatchTapCount((c) => c + 1)}
+        onHomeChange={setInsideHome}
+        leaveHomeSeq={leaveHomeSeq}
       />
       <div className="scene-vignette" aria-hidden="true" />
 
@@ -573,6 +588,10 @@ function ClearingScreen({
                     </span>
                   </>
                 )}
+                <span className="meta-watchers">
+                  <span className="dot-sep">·</span>
+                  {watchers === 0 ? 'no one watching' : `${watchers} watching`}
+                </span>
               </p>
               {!connected && snapshot.status !== 'genesis' && <p className="offline-line">reconnecting to the clearing…</p>}
             </>
@@ -585,7 +604,20 @@ function ClearingScreen({
         </header>
       )}
 
-      {snapshot && hasCreature && (
+      {snapshot && hasCreature && insideHome && (
+        <div className="home-banner" role="status">
+          <span>
+            Inside {creature?.name}'s Hollow
+            <small>Drag to look around</small>
+          </span>
+          <button type="button" className="btn btn-paper" onClick={() => setLeaveHomeSeq((n) => n + 1)}>
+            <DoorIcon width={16} height={16} />
+            Step outside
+          </button>
+        </div>
+      )}
+
+      {snapshot && hasCreature && !insideHome && (
         <div className="view-tools">
           <button
             type="button"
@@ -597,8 +629,9 @@ function ClearingScreen({
             <FollowIcon width={15} height={15} />
             {follow ? 'Following' : 'Follow'}
           </button>
+          {viewPresets.length > 1 && (
           <div className="view-preset-group" role="group" aria-label="Camera views">
-            {(['clearing', 'underground', 'cosmos', 'wide'] as const).map((preset) => (
+            {viewPresets.map((preset) => (
               <button
                 key={preset}
                 type="button"
@@ -618,6 +651,7 @@ function ClearingScreen({
               </button>
             ))}
           </div>
+          )}
         </div>
       )}
 
@@ -672,16 +706,16 @@ function ClearingScreen({
         </div>
       )}
 
-      {snapshot && hasCreature && !panelOpen && (
-        <button type="button" className="panel-toggle" onClick={() => setPanelOpen(true)} aria-label="Open field notes">
-          <NoteIcon width={16} height={16} />
-          Field notes
-        </button>
-      )}
 
       {snapshot && (
         <div className="bottom-bar">
-          <div className="action-buttons">
+          <div className="action-buttons" role="toolbar" aria-label="Visit">
+            {hasCreature && (
+              <button type="button" className="btn btn-paper dock-notes" onClick={() => setPanelOpen(true)}>
+                <BookIcon width={17} height={17} />
+                <span className="label-short">Notebook</span>
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-paper"
@@ -709,6 +743,7 @@ function ClearingScreen({
               disabled={!canInteract || snapshot.benchPolicy === 'off'}
               title="Sit at The Tea Bench for a brief quiet talk"
             >
+              <BenchIcon width={17} height={17} />
               <span className="label-full">Sit at bench</span>
               <span className="label-short">Bench</span>
             </button>
@@ -719,6 +754,7 @@ function ClearingScreen({
               disabled={!canInteract}
               title="Ring the wind chime gently"
             >
+              <ChimeIcon width={17} height={17} />
               <span className="label-full">Ring chime</span>
               <span className="label-short">Chime</span>
             </button>

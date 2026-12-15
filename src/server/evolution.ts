@@ -31,11 +31,16 @@ export function canUseAction(epoch: EvolutionEpoch, capability: EvolutionCapabil
   }
 }
 
+/**
+ * Works out the creature's epoch: the stored epoch, raised by anything it has since earned.
+ * Read-only, so a page load never silently uses up the moment the creature notices it has grown;
+ * `recordEvolution` saves the rise during a wake.
+ */
 export function computeEvolutionInfo(
   db: Db,
   now = new Date(),
   minEpochFloor?: EvolutionEpoch,
-): EvolutionInfo {
+): EvolutionInfo & { storedEpoch: EvolutionEpoch } {
   const creature = repo.getCreature(db);
   const storedRaw = Number(repo.getMeta(db, 'evolution_epoch') ?? '0');
   const storedEpoch = Math.max(0, Math.min(4, Number.isFinite(storedRaw) ? Math.floor(storedRaw) : 0)) as EvolutionEpoch;
@@ -46,10 +51,10 @@ export function computeEvolutionInfo(
     const xp = growth?.xp ?? 0;
     const ageHours = growth?.ageHours ?? 0;
     const wakeCount = repo.countRealWakes(db);
-    const libraryCount = repo.listLibraryRecords(db, 100).length;
-    const creationsCount = repo.listCreationRecords(db, { limit: 100 }).length;
+    const libraryCount = repo.countRows(db, 'library_entries');
+    const creationsCount = repo.countRows(db, 'creations', "status = 'active'");
     const worldFeaturesCount = repo.listWorldFeatures(db, 64).length;
-    const expeditionsCount = repo.listExpeditions(db, 30).length;
+    const expeditionsCount = repo.countRows(db, 'expeditions');
 
     if (xp >= 25 || (wakeCount >= 3 && libraryCount >= 1)) {
       unlocked = Math.max(unlocked, 1) as EvolutionEpoch;
@@ -74,14 +79,7 @@ export function computeEvolutionInfo(
     unlocked = Math.max(unlocked, minEpochFloor) as EvolutionEpoch;
   }
 
-  if (unlocked > storedEpoch) {
-    repo.setMeta(db, 'evolution_epoch', String(unlocked));
-  }
-  let awakenedAt = repo.getMeta(db, 'evolution_awakened_at');
-  if (unlocked >= 4 && !awakenedAt) {
-    awakenedAt = now.toISOString();
-    repo.setMeta(db, 'evolution_awakened_at', awakenedAt);
-  }
+  const awakenedAt = repo.getMeta(db, 'evolution_awakened_at');
 
   const def = EVOLUTION_EPOCHS[unlocked] ?? EVOLUTION_EPOCHS[0];
   let nextHint: string | null = null;
@@ -92,10 +90,21 @@ export function computeEvolutionInfo(
 
   return {
     epoch: def.epoch,
+    storedEpoch,
     id: def.id,
     label: def.label,
     summary: def.summary,
     awakenedAt,
     nextHint,
   };
+}
+
+/** Saves a newly reached epoch. Returns the epoch it rose from, or null when nothing changed. */
+export function recordEvolution(db: Db, info: EvolutionInfo & { storedEpoch: EvolutionEpoch }, now: Date): EvolutionEpoch | null {
+  if (info.epoch <= info.storedEpoch) return null;
+  repo.setMeta(db, 'evolution_epoch', String(info.epoch));
+  if (info.epoch >= 4 && !repo.getMeta(db, 'evolution_awakened_at')) {
+    repo.setMeta(db, 'evolution_awakened_at', now.toISOString());
+  }
+  return info.storedEpoch;
 }

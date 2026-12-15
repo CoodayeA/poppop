@@ -518,17 +518,13 @@ export class ClearingManager {
       eyesPathPrefix: record.isFlagship ? '' : `/c/${record.slug}`,
       onSocialAction: (fromSlug, social) => this.social.handleCreatureSocialAction(fromSlug, social),
       onGiftOutfit: async (fromSlug, toHandle, outfit, note) => {
-        const clean = toHandle.trim().replace(/^@+/, '').toLowerCase().split('@')[0];
-        const target = this.getClearing(clean);
-        const senderCard = this.getLocalActorCard(fromSlug);
-        if (target && senderCard) {
-          target.runtime.receiveGiftedOutfit({
-            fromHandle: senderCard.handle,
-            fromName: senderCard.name,
-            outfit,
-            note,
-          });
-        }
+        const clean = toHandle.trim().replace(/^@+/, '').toLowerCase();
+        const at = clean.indexOf('@');
+        const targetSlug = at === -1 ? clean : clean.slice(0, at);
+        const targetHost = at === -1 ? null : clean.slice(at + 1);
+        const localHost = this.getClearingHandle(fromSlug).split('@')[1]?.toLowerCase() ?? null;
+        if (!targetSlug || targetSlug === fromSlug) return;
+        // Send the postcard first: it applies the blocklist and fails for unknown neighbors.
         try {
           await this.social.sendPostcard(
             fromSlug,
@@ -540,7 +536,19 @@ export class ClearingManager {
             'creature',
           );
         } catch {
-          // Ignore postcard errors if neighbor is unreachable.
+          return;
+        }
+        // The outfit itself only travels between clearings on this server.
+        if (targetHost !== null && targetHost !== localHost) return;
+        const target = this.getClearing(targetSlug);
+        const senderCard = this.getLocalActorCard(fromSlug);
+        if (target && senderCard && !repo.getNeighbor(target.runtime.db, senderCard.handle)?.blocked) {
+          target.runtime.receiveGiftedOutfit({
+            fromHandle: senderCard.handle,
+            fromName: senderCard.name,
+            outfit,
+            note,
+          });
         }
       },
       onGenesisComplete: () => {

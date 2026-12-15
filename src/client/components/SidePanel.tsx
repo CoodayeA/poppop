@@ -177,10 +177,10 @@ function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
               ))}
             </div>
           )}
-          {snapshot.wardrobe && snapshot.wardrobe.filter((w) => w.fromName).length > 0 && (
+          {snapshot.wardrobe && snapshot.wardrobe.filter((w) => w.fromHandle).length > 0 && (
             <ul className="wardrobe-gift-list">
               {snapshot.wardrobe
-                .filter((w) => w.fromName)
+                .filter((w) => w.fromHandle)
                 .slice(0, 6)
                 .map((w) => (
                   <li key={w.id} className="creation-meta">

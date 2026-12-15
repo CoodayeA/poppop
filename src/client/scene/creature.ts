@@ -89,6 +89,14 @@ export class Creature {
     this.actType = actType;
   }
 
+  /** A point just above the top of the head, for floating bubbles. */
+  headWorldPosition(target: THREE.Vector3): THREE.Vector3 {
+    this.head.updateWorldMatrix(true, false);
+    this.head.getWorldPosition(target);
+    target.y += 0.95 * this.root.scale.y;
+    return target;
+  }
+
   setGrowthStage(stage: GrowthStage | null): void {
     const next = stage ? GROWTH_SCALE[stage] ?? 1 : 1;
     if (next === this.growthScale) return;

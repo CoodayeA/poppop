@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type { BenchPolicy, BiomeId, ClearingVisibility, ProviderId } from '../shared/catalog';
+import { PROVIDER_IDS, type BenchPolicy, type BiomeId, type ClearingVisibility, type ProviderId } from '../shared/catalog';
 import type { PublicUser } from '../shared/types';
 import type { ThinkingEffort } from './config';
 
@@ -344,10 +344,9 @@ type ClearingDbRow = {
 function mapClearing(row: ClearingDbRow): ClearingRecord {
   const visibility: ClearingVisibility =
     row.visibility === 'private' || row.visibility === 'unlisted' ? row.visibility : 'public';
-  const provider: ProviderId =
-    row.provider === 'openai' || row.provider === 'openrouter' || row.provider === 'custom'
-      ? row.provider
-      : 'deepseek';
+  const provider: ProviderId = (PROVIDER_IDS as readonly string[]).includes(row.provider)
+    ? (row.provider as ProviderId)
+    : 'deepseek';
   const thinkingEffort: ThinkingEffort =
     row.thinking_effort === 'low' || row.thinking_effort === 'max' ? row.thinking_effort : 'high';
   const benchTalkPolicy: BenchPolicy =

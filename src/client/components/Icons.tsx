@@ -82,3 +82,37 @@ export function ArrowUpIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function BenchIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M4 11.5h16M5 8h14M6.5 11.5V18M17.5 11.5V18M4.5 14.8h15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function ChimeIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M5 5h14M8 5v8.5M12 5v11M16 5v7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <circle cx="12" cy="19" r="1.4" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+export function BookIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M12 6.5c-2-1.4-4.6-1.8-7.5-1.5v12.5c2.9-.3 5.5.1 7.5 1.5m0-12.5c2-1.4 4.6-1.8 7.5-1.5v12.5c-2.9-.3-5.5.1-7.5 1.5m0-12.5V19" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function DoorIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M6 20V11a6 6 0 0 1 12 0v9M4 20h16" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="14.6" cy="14" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}

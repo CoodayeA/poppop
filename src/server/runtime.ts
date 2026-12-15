@@ -19,7 +19,7 @@ import { normalizePalette } from './brain/schema';
 import { renderPainting } from './painting';
 import { HttpError } from './errors';
 import { awardSkills, getGrowthInfo, normalizeSkills, totalSkillXp } from './growth';
-import { canUseAction, computeEvolutionInfo } from './evolution';
+import { canUseAction, computeEvolutionInfo, recordEvolution } from './evolution';
 import { AtelierRunner } from './runners/atelier-runner';
 import { ProposalRunner } from './runners/proposal-runner';
 import { ResearchRunner } from './runners/research-runner';
@@ -1209,19 +1209,6 @@ export class Runtime {
         this.applyWorldEdit(beforeEvo.epoch, response.world_edit, ts, events, skillAwards, creature);
       }
       awardSkills(this.db, creature, skillAwards, ts, events);
-      const afterEvo = computeEvolutionInfo(this.db, now, this.testEpochFloor);
-      if (afterEvo.epoch > beforeEvo.epoch) {
-        const msg =
-          afterEvo.epoch >= 4
-            ? `${creature.name} had an awakening epiphany: it realized an entire universe of earth, stars, and life answers to its imagination.`
-            : `${creature.name} entered a new phase of understanding: ${afterEvo.label} — ${afterEvo.summary}`;
-        events.push({
-          kind: 'epiphany',
-          summary: msg,
-          data: { fromEpoch: beforeEvo.epoch, toEpoch: afterEvo.epoch, label: afterEvo.label },
-        });
-        repo.addMemories(this.db, [{ text: msg, importance: 0.95 }], ts);
-      }
 
       const plan = repo.createPlan(this.db, {
         trigger: input.trigger,
@@ -1237,6 +1224,23 @@ export class Runtime {
       });
 
       repo.addThought(this.db, { body: response.thought, planId: plan.id, ts });
+
+      // Announce a new epoch once, here, after this wake counts toward the thresholds. Comparing
+      // with the stored epoch also catches growth that happened between wakes.
+      const afterEvo = computeEvolutionInfo(this.db, now, this.testEpochFloor);
+      const fromEpoch = recordEvolution(this.db, afterEvo, now);
+      if (fromEpoch !== null) {
+        const msg =
+          afterEvo.epoch >= 4
+            ? `${creature.name} had an awakening epiphany: it realized an entire universe of earth, stars, and life answers to its imagination.`
+            : `${creature.name} entered a new phase of understanding: ${afterEvo.label} — ${afterEvo.summary}`;
+        events.push({
+          kind: 'epiphany',
+          summary: msg,
+          data: { fromEpoch, toEpoch: afterEvo.epoch, label: afterEvo.label },
+        });
+        repo.addMemories(this.db, [{ text: msg, importance: 0.95 }], ts);
+      }
 
       const wakeEventKind = kind === 'wake' ? 'wake' : 'fallback';
       const wakeSummary =
@@ -1652,8 +1656,12 @@ export class Runtime {
   }): void {
     const creature = repo.getCreature(this.db);
     if (!creature) return;
-    const ts = new Date().toISOString();
+    const now = new Date();
+    const ts = now.toISOString();
     const outfitWithCredit: OutfitSpec = { ...input.outfit, designedBy: input.fromName };
+    // The gift always waits in the wardrobe. Only a creature that already knows about outfits
+    // hears about it, and the sender's own words (the outfit's name) stay out of its memory.
+    const knowsOutfits = canUseAction(computeEvolutionInfo(this.db, now, this.testEpochFloor).epoch, 'self_evolve');
     transactional(this.db, () => {
       repo.addWardrobeOutfit(this.db, {
         outfit: outfitWithCredit,
@@ -1662,21 +1670,15 @@ export class Runtime {
         note: input.note ?? null,
         ts,
       });
-      if (!creature.outfit) {
-        repo.setCreatureOutfit(this.db, outfitWithCredit);
-      }
+      if (!knowsOutfits) return;
       repo.addEvent(this.db, {
         kind: 'social',
-        summary: `Received a custom outfit ("${outfitWithCredit.name}") tailored by ${input.fromName} (@${input.fromHandle}).`,
-        data: { fromHandle: input.fromHandle, outfitName: outfitWithCredit.name },
+        summary: `Received an outfit tailored by a neighbor (@${input.fromHandle}).`,
+        data: { fromHandle: input.fromHandle },
         source: 'visitor',
         ts,
       });
-      repo.addMemories(
-        this.db,
-        [{ text: `${input.fromName} tailored me an outfit called "${outfitWithCredit.name}".`, importance: 0.72 }],
-        ts,
-      );
+      repo.addMemories(this.db, [{ text: `A neighbor (@${input.fromHandle}) tailored an outfit for me.`, importance: 0.72 }], ts);
     });
     this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
   }

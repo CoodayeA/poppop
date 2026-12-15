@@ -19,6 +19,9 @@ interface WorldCanvasProps {
   onSelectGuest?: () => void;
   onSelectCompanion?: (id: number) => void;
   onTapHatchPod?: () => void;
+  onHomeChange?: (inside: boolean) => void;
+  /** Bump to step back out of the Hollow. */
+  leaveHomeSeq?: number;
 }
 
 export function WorldCanvas({
@@ -37,6 +40,8 @@ export function WorldCanvas({
   onSelectGuest,
   onSelectCompanion,
   onTapHatchPod,
+  onHomeChange,
+  leaveHomeSeq = 0,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
@@ -49,6 +54,7 @@ export function WorldCanvas({
     onSelectGuest,
     onSelectCompanion,
     onTapHatchPod,
+    onHomeChange,
   });
   callbacksRef.current = {
     onSelectNote,
@@ -59,6 +65,7 @@ export function WorldCanvas({
     onSelectGuest,
     onSelectCompanion,
     onTapHatchPod,
+    onHomeChange,
   };
   const [failed, setFailed] = useState(false);
   const gazeRef = useRef<GazeMode | null>(gaze);
@@ -80,6 +87,7 @@ export function WorldCanvas({
         onSelectGuest: () => callbacksRef.current.onSelectGuest?.(),
         onSelectCompanion: (id) => callbacksRef.current.onSelectCompanion?.(id),
         onTapHatchPod: () => callbacksRef.current.onTapHatchPod?.(),
+        onHomeChange: (inside) => callbacksRef.current.onHomeChange?.(inside),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -121,6 +129,10 @@ export function WorldCanvas({
   useEffect(() => {
     if (viewPreset) sceneRef.current?.setViewPreset(viewPreset.id);
   }, [viewPreset]);
+
+  useEffect(() => {
+    if (leaveHomeSeq > 0) sceneRef.current?.leaveHome();
+  }, [leaveHomeSeq]);
 
   useEffect(() => {
     if (focusTarget) sceneRef.current?.focusPoint(focusTarget.x, focusTarget.y, focusTarget.z);

@@ -1,15 +1,18 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { NudgeKind } from '../../shared/catalog';
-import { PLACES } from '../../shared/catalog';
-import type { Vec2, Weather, WorldSnapshot } from '../../shared/types';
+import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
+import type { Creation, Vec2, Weather, WorldFeature, WorldSnapshot } from '../../shared/types';
 import { Sky, computeTimeStyle, type TimeStyle } from './sky';
 import { Environment } from './environment';
 import { Creature } from './creature';
 import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
 import { buildWorldFeaturesGroup } from './world-features';
 import { disposeObject3D } from './utils';
+import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } from './overhead';
+import { HOME_CAMERA, HOME_ORIGIN, HOME_TARGET, HomeInterior } from './home';
 import { localHourFloat } from '../lib/format';
+import { feelingEmoji } from '../lib/feelings';
 
 export interface WorldSceneCallbacks {
   onSelectNote: (id: number) => void;
@@ -20,6 +23,8 @@ export interface WorldSceneCallbacks {
   onSelectGuest?: () => void;
   onSelectCompanion?: (id: number) => void;
   onTapHatchPod?: () => void;
+  /** Called when a visitor steps into or out of the Hollow. */
+  onHomeChange?: (inside: boolean) => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -28,6 +33,24 @@ interface PointerDown {
   x: number;
   y: number;
   button: number;
+}
+
+const FEATURE_VERBS: Record<WorldFeature['kind'], string> = {
+  island: 'raised an island',
+  cavern: 'dug a cavern',
+  sculpt: 'shaped the land',
+  cosmos: 'set something in the sky',
+  settlement: 'founded a settlement',
+};
+
+function creationPosition(creation: Creation): THREE.Vector3 {
+  const place = PLACES[creation.anchor.place];
+  const free = creation.anchor.freeCoords;
+  return new THREE.Vector3(
+    free ? creation.anchor.offsetX : (place?.feature.x ?? 0) + creation.anchor.offsetX,
+    creation.anchor.offsetY ?? 0,
+    free ? creation.anchor.offsetZ : (place?.feature.z ?? 0) + creation.anchor.offsetZ,
+  );
 }
 
 function creatureSignature(snapshot: WorldSnapshot): string {
@@ -73,6 +96,26 @@ export class WorldScene {
   private clickables: THREE.Object3D[] = [];
   private lastArtifactId: number | null | undefined = undefined;
   private cameraFly: { camPos: THREE.Vector3; target: THREE.Vector3; t: number } | null = null;
+
+  private readonly overheadLayer: OverheadLayer;
+  private readonly creatureOverhead: CreatureOverhead;
+  private readonly companionOverheads = new Map<number, CompanionOverhead>();
+  private highlights: MadeHighlight[] = [];
+  private readonly fadeEl = document.createElement('div');
+  private readonly headPoint = new THREE.Vector3();
+  private viewWidth = 1;
+  private viewHeight = 1;
+
+  // What already existed, so only new things get a "made" highlight.
+  private madeReady = false;
+  private readonly seenCreations = new Map<number, number>();
+  private readonly seenFeatures = new Set<number>();
+  private readonly seenProjects = new Map<number, { stage: number; status: string }>();
+  private seenArtifactId = 0;
+
+  private readonly home: HomeInterior;
+  private inside = false;
+  private outsideView: { camera: THREE.Vector3; target: THREE.Vector3 } | null = null;
 
   private actType: string | null = null;
   private target: Vec2 | null = null;
@@ -157,7 +200,13 @@ export class WorldScene {
 
     this.sky = new Sky(this.scene);
     this.env = new Environment(this.scene);
+    this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
+
+    this.overheadLayer = new OverheadLayer(this.container);
+    this.creatureOverhead = new CreatureOverhead(this.overheadLayer);
+    this.fadeEl.className = 'world-fade';
+    this.container.appendChild(this.fadeEl);
 
     this.timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/Chicago';
     this.hour = localHourFloat(new Date(), this.timezone);
@@ -432,8 +481,156 @@ export class WorldScene {
       this.env.setEaselPainting(artifact ? artifact.imageUrl : null);
     }
 
+    // The floating bubble: the latest thought, how it feels, and Zzz while it sleeps.
+    // A thought older than a few minutes is not news, so it is not shown on page load.
+    if (snapshot.lastThought) {
+      const age = Date.now() - Date.parse(snapshot.lastThought.createdAt);
+      this.creatureOverhead.showThought(
+        snapshot.lastThought.id,
+        snapshot.lastThought.body,
+        this.elapsed,
+        age < 5 * 60_000 ? 9 : 0,
+      );
+    }
+    this.creatureOverhead.setFeeling(feelingEmoji(snapshot.mood, this.actType), this.actType === 'sleep');
+    this.syncCompanionOverheads(companions.map((c) => c.id));
+    if (snapshot.creature) this.detectMade(snapshot);
+
+    // Inside the Hollow: shelves and walls that reflect the world, and the creature when it is home.
+    if (snapshot.creature) this.home.setPalette(snapshot.creature.palette);
+    this.home.setJournalCount(snapshot.journal.length);
+    this.home.setKeepsakes(snapshot.offerings);
+    this.home.setPainting(snapshot.artifacts[0]?.imageUrl ?? null);
+    const homePlace = snapshot.act?.place ?? snapshot.place;
+    const atHome = this.actType !== 'walk' && homePlace === 'hollow';
+    this.home.setResident(atHome ? snapshot.creature : null, {
+      abilities: snapshot.abilities,
+      stage: snapshot.growth?.stage ?? null,
+      act: this.actType,
+    });
+
     // Force a time recompute on the next frame if the timezone changed.
     this.hourAccumulator = 1;
+  }
+
+  /** Lights up whatever the creature just made, started, or finished. Existing things on first load are left alone. */
+  private detectMade(snapshot: WorldSnapshot): void {
+    const name = snapshot.creature?.name ?? 'It';
+    const announce = this.madeReady;
+    const accent = snapshot.creature?.palette[1] ?? '#f1c46b';
+
+    for (const creation of snapshot.creations) {
+      const previous = this.seenCreations.get(creation.id);
+      if (announce && previous === undefined) {
+        this.highlight(creationPosition(creation), `${name} made “${creation.title}”`, creation.accent || accent);
+      } else if (announce && previous !== undefined && creation.version > previous) {
+        this.highlight(creationPosition(creation), `${name} reworked “${creation.title}”`, creation.accent || accent);
+      }
+      this.seenCreations.set(creation.id, creation.version);
+    }
+
+    for (const feature of snapshot.worldFeatures ?? []) {
+      if (announce && !this.seenFeatures.has(feature.id)) {
+        const verb = FEATURE_VERBS[feature.kind] ?? 'changed the world';
+        this.highlight(new THREE.Vector3(feature.x, feature.y, feature.z), `${name} ${verb}: ${feature.name}`, accent);
+      }
+      this.seenFeatures.add(feature.id);
+    }
+
+    for (const project of snapshot.projects) {
+      const previous = this.seenProjects.get(project.id);
+      const spot = PLACES[PROJECT_KINDS[project.kind]?.place ?? 'garden'].feature;
+      const where = new THREE.Vector3(spot.x, 0, spot.z);
+      if (announce && !previous && project.status === 'active') {
+        this.highlight(where, `${name} started “${project.title}”`, accent);
+      } else if (announce && previous && project.status === 'completed' && previous.status !== 'completed') {
+        this.highlight(where, `${name} finished “${project.title}”`, accent);
+      } else if (announce && previous && project.currentStage > previous.stage) {
+        this.highlight(where, `${name} worked on “${project.title}”`, accent);
+      }
+      this.seenProjects.set(project.id, { stage: project.currentStage, status: project.status });
+    }
+
+    const newest = snapshot.artifacts[0];
+    if (newest && newest.id > this.seenArtifactId) {
+      if (announce) {
+        const easel = PLACES.workshop.feature;
+        this.highlight(new THREE.Vector3(easel.x, 0, easel.z), `${name} painted “${newest.title}”`, accent);
+      }
+      this.seenArtifactId = newest.id;
+    }
+
+    this.madeReady = true;
+  }
+
+  private highlight(position: THREE.Vector3, text: string, color: string): void {
+    if (this.gazeMode !== null) return;
+    if (Math.abs(position.y) < 4) this.env.triggerPulseAt(position.x, position.z, color);
+    this.highlights.push(new MadeHighlight(this.overheadLayer, this.scene, position, text, color));
+    // Keep a burst of edits from stacking up a wall of labels.
+    while (this.highlights.length > 4) this.highlights.shift()?.dispose();
+  }
+
+  private syncCompanionOverheads(ids: number[]): void {
+    const keep = new Set(ids);
+    for (const [id, overhead] of this.companionOverheads) {
+      if (!keep.has(id)) {
+        overhead.dispose();
+        this.companionOverheads.delete(id);
+      }
+    }
+    for (const id of ids) {
+      if (!this.companionOverheads.has(id)) {
+        this.companionOverheads.set(id, new CompanionOverhead(this.overheadLayer, id, this.elapsed));
+      }
+    }
+  }
+
+  /** Steps through the Hollow's door into the room inside. */
+  enterHome(): void {
+    if (this.inside || this.gazeMode !== null) return;
+    this.inside = true;
+    this.cameraFly = null;
+    this.outsideView = { camera: this.camera.position.clone(), target: this.controls.target.clone() };
+    this.home.setVisible(true);
+    this.camera.position.copy(HOME_ORIGIN).add(HOME_CAMERA);
+    this.controls.target.copy(HOME_ORIGIN).add(HOME_TARGET);
+    this.setControlLimits(true);
+    this.blink();
+    this.callbacks.onHomeChange?.(true);
+  }
+
+  /** Steps back out into the clearing, where the visitor was standing before. */
+  leaveHome(): void {
+    if (!this.inside) return;
+    this.inside = false;
+    this.home.setVisible(false);
+    const hollow = PLACES.hollow.feature;
+    this.camera.position.copy(this.outsideView?.camera ?? new THREE.Vector3(hollow.x + 6, 6, hollow.z + 9));
+    this.controls.target.copy(this.outsideView?.target ?? new THREE.Vector3(hollow.x, 1, hollow.z));
+    this.outsideView = null;
+    this.setControlLimits(false);
+    this.blink();
+    this.callbacks.onHomeChange?.(false);
+  }
+
+  private setControlLimits(inside: boolean): void {
+    this.controls.minDistance = inside ? 1.2 : 8;
+    this.controls.maxDistance = inside ? 4.2 : 120;
+    this.controls.minPolarAngle = inside ? 0.9 : 0.12;
+    this.controls.maxPolarAngle = inside ? 1.65 : Math.PI * 0.88;
+    this.controls.enablePan = !inside;
+    // A wider lens indoors so the whole little room fits, as a real room photo would.
+    this.camera.fov = inside ? 72 : 42;
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+  }
+
+  /** A quick fade from dark, so stepping through the door reads as a cut rather than a glitch. */
+  private blink(): void {
+    this.fadeEl.classList.remove('blink');
+    void this.fadeEl.offsetWidth;
+    this.fadeEl.classList.add('blink');
   }
 
   setFollow(follow: boolean): void {
@@ -442,6 +639,7 @@ export class WorldScene {
 
   setViewPreset(preset: 'clearing' | 'underground' | 'cosmos' | 'wide'): void {
     if (this.gazeMode !== null) return;
+    this.leaveHome();
     if (preset === 'clearing') {
       this.cameraFly = {
         camPos: new THREE.Vector3(2.2, 14.2, 25.4),
@@ -471,6 +669,7 @@ export class WorldScene {
 
   focusPoint(x: number, y: number, z: number): void {
     if (this.gazeMode !== null) return;
+    this.leaveHome();
     const target = new THREE.Vector3(x, y, z);
     const camPos =
       y > 12
@@ -489,7 +688,9 @@ export class WorldScene {
 
   /** Used by the headless screenshot pipeline. In gaze mode the camera is fixed and the UI is hidden. */
   setGazeMode(mode: GazeMode | null): void {
+    if (mode !== null) this.leaveHome();
     this.gazeMode = mode;
+    this.overheadLayer.setHidden(mode !== null);
     this.controls.enabled = mode === null;
     if (mode === 'wide') {
       this.camera.position.set(2.2, 14.2, 25.4);
@@ -545,6 +746,7 @@ export class WorldScene {
     this.env.update(this.elapsed, style.night, this.weather, dt);
     this.creationAnimate?.(this.elapsed, dt);
     this.worldFeaturesAnimate?.(this.elapsed, dt);
+    this.home.update(this.elapsed, dt, style.night);
 
     if (this.target && this.creature) {
       const dx = this.target.x - this.current.x;
@@ -598,7 +800,7 @@ export class WorldScene {
       ) {
         this.cameraFly = null;
       }
-    } else if (this.gazeMode === null && this.follow && this.creature) {
+    } else if (this.gazeMode === null && this.follow && this.creature && !this.inside) {
       this.tmpVecA.set(this.current.x, 1.0, this.current.z);
       this.tmpVecB.copy(this.tmpVecA).sub(this.controls.target).multiplyScalar(Math.min(1, dt * 2.4));
       this.controls.target.add(this.tmpVecB);
@@ -606,12 +808,49 @@ export class WorldScene {
     }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.updateOverheads(dt);
   };
+
+  private updateOverheads(dt: number): void {
+    for (let i = this.highlights.length - 1; i >= 0; i -= 1) {
+      const highlight = this.highlights[i];
+      if (!highlight.update(dt)) {
+        highlight.dispose();
+        this.highlights.splice(i, 1);
+        continue;
+      }
+      highlight.label.style.display = this.inside ? 'none' : '';
+      if (!this.inside) this.overheadLayer.place(highlight.label, highlight.position, this.camera, this.viewWidth, this.viewHeight);
+    }
+    if (this.gazeMode !== null) return;
+
+    // Outside, the bubble follows the creature; inside, it follows the creature only when it is home.
+    const anchored = this.inside
+      ? this.home.residentHead(this.headPoint)
+      : Boolean(this.creature?.headWorldPosition(this.headPoint));
+    this.creatureOverhead.setVisible(anchored);
+    if (anchored) {
+      this.creatureOverhead.update(this.elapsed, this.actType === 'think');
+      this.overheadLayer.place(this.creatureOverhead.element, this.headPoint, this.camera, this.viewWidth, this.viewHeight);
+    }
+
+    this.companionCreatures.forEach((entry) => {
+      const overhead = this.companionOverheads.get(entry.creature.record.id);
+      if (!overhead) return;
+      overhead.element.style.display = this.inside ? 'none' : '';
+      if (this.inside) return;
+      overhead.update(this.elapsed);
+      entry.creature.headWorldPosition(this.headPoint);
+      this.overheadLayer.place(overhead.element, this.headPoint, this.camera, this.viewWidth, this.viewHeight);
+    });
+  }
 
   private resize(): void {
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
     this.renderer.setSize(width, height, false);
+    this.viewWidth = width;
+    this.viewHeight = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
   }
@@ -620,7 +859,7 @@ export class WorldScene {
   // picking
 
   private rebuildClickables(): void {
-    const list: THREE.Object3D[] = [this.env.benchGroup, this.env.hatchPodGroup];
+    const list: THREE.Object3D[] = [this.env.benchGroup, this.env.hatchPodGroup, this.env.hollowGroup];
     if (this.creature) list.push(this.creature.root);
     if (this.guestCreature) list.push(this.guestCreature.root);
     for (const entry of this.companionCreatures) list.push(entry.creature.root);
@@ -642,7 +881,8 @@ export class WorldScene {
           data.kind === 'creature' ||
           data.kind === 'guest' ||
           data.kind === 'companion' ||
-          data.kind === 'hatch_pod') &&
+          data.kind === 'hatch_pod' ||
+          data.kind === 'home') &&
         typeof data.id === 'number'
       ) {
         return { kind: data.kind, id: data.id };
@@ -652,15 +892,21 @@ export class WorldScene {
     return null;
   }
 
+  /** Inside the Hollow only the room counts; rays would otherwise reach the clearing far above. */
+  private currentClickables(): THREE.Object3D[] {
+    return this.inside ? [this.home.group] : this.clickables;
+  }
+
   private pickAt(clientX: number, clientY: number): void {
-    if (this.clickables.length === 0) return;
+    const clickables = this.currentClickables();
+    if (clickables.length === 0) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.clickables, true);
+    const hits = this.raycaster.intersectObjects(clickables, true);
     for (const hit of hits) {
       const interactive = this.findInteractive(hit.object);
       if (!interactive) continue;
@@ -668,8 +914,9 @@ export class WorldScene {
       else if (interactive.kind === 'offering') this.callbacks.onSelectOffering(interactive.id);
       else if (interactive.kind === 'creation') this.callbacks.onSelectCreation(interactive.id);
       else if (interactive.kind === 'bench') this.callbacks.onSelectBench?.();
+      else if (interactive.kind === 'home') this.enterHome();
       else if (interactive.kind === 'creature') {
-        this.env.triggerPulseAt(this.current.x, this.current.z, '#f1c46b');
+        if (!this.inside) this.env.triggerPulseAt(this.current.x, this.current.z, '#f1c46b');
         this.callbacks.onSelectCreature?.();
       } else if (interactive.kind === 'guest') this.callbacks.onSelectGuest?.();
       else if (interactive.kind === 'companion') this.callbacks.onSelectCompanion?.(interactive.id);
@@ -684,14 +931,15 @@ export class WorldScene {
   }
 
   private isPointerOverInteractive(clientX: number, clientY: number): boolean {
-    if (this.clickables.length === 0) return false;
+    const clickables = this.currentClickables();
+    if (clickables.length === 0) return false;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
       -((clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(ndc, this.camera);
-    const hits = this.raycaster.intersectObjects(this.clickables, true);
+    const hits = this.raycaster.intersectObjects(clickables, true);
     return hits.some((hit) => this.findInteractive(hit.object) !== null);
   }
 
@@ -741,6 +989,11 @@ export class WorldScene {
     this.controls.dispose();
     this.sky.dispose();
     this.env.dispose();
+    this.home.dispose();
+    for (const highlight of this.highlights) highlight.dispose();
+    this.highlights = [];
+    this.overheadLayer.dispose();
+    this.fadeEl.remove();
     this.scene.traverse((object) => {
       const mesh = object as THREE.Mesh;
       if (mesh.geometry) mesh.geometry.dispose();

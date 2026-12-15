@@ -346,3 +346,12 @@ export function countRealWakes(db: Db): number {
     .get() as { count: number };
   return Number(row.count);
 }
+
+const COUNTABLE_TABLES = new Set(['library_entries', 'creations', 'expeditions']);
+
+/** Counts rows without loading them; for tables whose rows carry large content. */
+export function countRows(db: Db, table: 'library_entries' | 'creations' | 'expeditions', where?: string): number {
+  if (!COUNTABLE_TABLES.has(table)) throw new Error(`countRows: unknown table ${table}`);
+  const row = db.prepare(`SELECT COUNT(*) AS count FROM ${table}${where ? ` WHERE ${where}` : ''}`).get() as { count: number };
+  return Number(row.count);
+}

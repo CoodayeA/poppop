@@ -265,6 +265,8 @@ export class Environment {
   readonly root = new THREE.Group();
   readonly benchGroup = new THREE.Group();
   readonly hatchPodGroup = new THREE.Group();
+  /** The Hollow's mound and door; clicking it steps inside. */
+  readonly hollowGroup = new THREE.Group();
   private readonly theme: BiomeTheme;
   private readonly landRadius: number;
   private readonly turfOverride: string | null;
@@ -768,9 +770,10 @@ export class Environment {
 
   private buildHollow(): void {
     const { x, z } = PLACES.hollow.feature;
-    const group = new THREE.Group();
+    const group = this.hollowGroup;
     group.position.set(x, 0, z);
     group.rotation.y = FEATURE_TO_CENTER(x, z);
+    group.userData = { kind: 'home', id: 1 };
     this.root.add(group);
 
     const moundMat = flatStandard(this.theme.hollowMound);

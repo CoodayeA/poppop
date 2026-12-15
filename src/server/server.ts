@@ -22,6 +22,7 @@ import { FEDERATION_PROTOCOL } from './federation/protocol';
 import type { UserRecord } from './hub-db';
 import * as repo from './repo';
 import type { Runtime } from './runtime';
+import type { CreatureRecord } from '../shared/types';
 
 const noteSchema = z.object({
   name: z.string().trim().max(24).optional().nullable(),
@@ -423,10 +424,35 @@ export async function buildApp(target: Runtime | ClearingManager) {
     app.get('/api/meadow', async () => ({ deploymentMode: config.deploymentMode, clearings: [] }));
   }
 
+  const clientRoot = path.resolve(process.cwd(), config.clientDist);
+  const indexHtmlPath = path.join(clientRoot, 'index.html');
+
   // Shared clearing-scoped world routes (mounted at /api/* for flagship and /api/clearings/:slug/* for hosted clearings).
   const registerWorldRoutes = (prefix: string) => {
     const slugOf = (request: FastifyRequest): string | undefined =>
       (request.params as { slug?: string } | undefined)?.slug;
+
+    // The picture shown when someone shares this clearing's link (iMessage, Slack, etc.):
+    // the newest wide screenshot from the creature's eyes, or a stock view of the clearing.
+    app.get(`${prefix}/preview.jpg`, async (request, reply) => {
+      let image: Buffer | null = null;
+      try {
+        const { runtime } = resolveClearing(slugOf(request), null);
+        const frame = repo.listGazeRecords(runtime.db, 12).find((record) => record.angle === 'wide');
+        if (frame) {
+          const root = path.resolve(runtime.config.dataDir);
+          const absolute = path.resolve(root, frame.filePath);
+          if (absolute.startsWith(root + path.sep) && existsSync(absolute)) image = readFileSync(absolute);
+        }
+      } catch {
+        // Private or unknown clearings share the stock picture.
+      }
+      const fallback = path.join(clientRoot, 'og-default.jpg');
+      if (!image && existsSync(fallback)) image = readFileSync(fallback);
+      if (!image) return reply.code(404).send({ error: { code: 'not_found', message: 'No preview yet.' } });
+      reply.header('cache-control', 'public, max-age=600');
+      return reply.type('image/jpeg').send(image);
+    });
 
     app.get(`${prefix}/world`, async (request, reply) => {
       try {
@@ -1010,14 +1036,63 @@ export async function buildApp(target: Runtime | ClearingManager) {
     handleWs(socket, request, request.params.slug),
   );
 
-  const clientRoot = path.resolve(process.cwd(), config.clientDist);
-  const indexHtmlPath = path.join(clientRoot, 'index.html');
   if (existsSync(indexHtmlPath)) {
     await app.register(fastifyStatic, {
       root: clientRoot,
       prefix: '/',
-      index: ['index.html'],
+      // Pages go through the not-found handler so they get link-preview tags.
+      index: false,
       cacheControl: false,
+    });
+  }
+
+  /** The app's HTML with title and Open Graph tags for the clearing in the URL, so shared links show a card. */
+  const pageHtml = (request: FastifyRequest): string => {
+    const html = readFileSync(indexHtmlPath, 'utf8');
+    const slug = /^\/c\/([a-z0-9-]+)/i.exec(request.url)?.[1]?.toLowerCase();
+    const origin = (config.publicUrl || `${request.protocol}://${request.host}`).replace(/\/$/, '');
+    let creature: CreatureRecord | null = null;
+    let thought: string | null = null;
+    try {
+      const { runtime } = resolveClearing(slug, null);
+      creature = repo.getCreature(runtime.db);
+      const snapshotThought = creature ? repo.listThoughts(runtime.db, 1)[0] : undefined;
+      thought = snapshotThought?.body ?? null;
+    } catch {
+      // Private, unknown, or not yet hatched: share the generic card.
+    }
+    const siteName = config.siteName;
+    const title = creature ? `${creature.name} the ${creature.species} · ${siteName}` : siteName;
+    const description = creature
+      ? `${thought ? `“${thought.slice(0, 140)}” ` : ''}${creature.name} lives in a tiny world of its own. Come watch it think, leave a note, or set a gift on the stone.`
+      : 'A small, always-on world where an AI creature lives a life of its own. Watch it think, leave a note, set an offering on the stone.';
+    const pageUrl = `${origin}${slug ? `/c/${slug}` : '/'}`;
+    const imageUrl = `${origin}${slug && creature ? `/api/clearings/${slug}` : '/api'}/preview.jpg`;
+    const esc = (value: string) =>
+      value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const tags = [
+      `<meta property="og:type" content="website" />`,
+      `<meta property="og:site_name" content="${esc(siteName)}" />`,
+      `<meta property="og:title" content="${esc(title)}" />`,
+      `<meta property="og:description" content="${esc(description)}" />`,
+      `<meta property="og:url" content="${esc(pageUrl)}" />`,
+      `<meta property="og:image" content="${esc(imageUrl)}" />`,
+      `<meta property="og:image:alt" content="${esc(creature ? `${creature.name}'s clearing` : 'A small low-poly clearing')}" />`,
+      `<meta name="twitter:card" content="summary_large_image" />`,
+      `<meta name="twitter:image" content="${esc(imageUrl)}" />`,
+      `<link rel="apple-touch-icon" href="/apple-touch-icon.png" />`,
+    ].join('\n    ');
+    return html
+      .replace(/<title>[^<]*<\/title>/, `<title>${esc(title)}</title>`)
+      .replace(/(<meta\s+name="description"\s+content=")[^"]*(")/, `$1${esc(description)}$2`)
+      .replace('</head>', `    ${tags}\n  </head>`);
+  };
+
+  if (existsSync(indexHtmlPath)) {
+    // The static plugin answers directory requests itself, so the home page needs its own route.
+    app.get('/', async (request, reply) => {
+      reply.header('cache-control', 'no-cache');
+      return reply.type('text/html; charset=utf-8').send(pageHtml(request));
     });
   }
 
@@ -1026,7 +1101,8 @@ export async function buildApp(target: Runtime | ClearingManager) {
       return reply.code(404).send({ error: { code: 'not_found', message: 'No such thing here.' } });
     }
     if (request.method === 'GET' && existsSync(indexHtmlPath)) {
-      return reply.type('text/html; charset=utf-8').send(readFileSync(indexHtmlPath, 'utf8'));
+      reply.header('cache-control', 'no-cache');
+      return reply.type('text/html; charset=utf-8').send(pageHtml(request));
     }
     return reply.code(404).type('text/plain').send('Not found');
   });

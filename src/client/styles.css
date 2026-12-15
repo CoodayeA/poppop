@@ -322,8 +322,35 @@ textarea:focus-visible {
 .action-buttons {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 2px;
+  padding: 5px;
+  border-radius: 999px;
+  background: rgba(249, 244, 233, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  box-shadow: 0 12px 32px rgba(8, 14, 11, 0.22);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
   pointer-events: auto;
+}
+
+.action-buttons .btn-paper {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  padding: 9px 14px;
+}
+
+.action-buttons .btn-paper:hover:not(:disabled) {
+  background: rgba(39, 58, 44, 0.08);
+  transform: none;
+  box-shadow: none;
+}
+
+.dock-notes,
+.meta-watchers {
+  display: none !important;
 }
 
 .presence {
@@ -1632,11 +1659,16 @@ textarea:focus-visible {
 
 @media (max-width: 900px) {
   .masthead {
-    top: 12px;
-    left: 12px;
-    padding: 12px 14px 11px;
+    top: max(10px, env(safe-area-inset-top));
+    left: 10px;
+    right: 10px;
+    padding: 10px 14px 10px;
     border-radius: 18px;
-    max-width: calc(100vw - 24px);
+    max-width: none;
+  }
+
+  .brand-row {
+    margin-bottom: 3px;
   }
 
   .brand-tag {
@@ -1644,12 +1676,35 @@ textarea:focus-visible {
   }
 
   .creature-title {
-    font-size: 1.5rem;
+    font-size: 1.35rem;
+  }
+
+  .activity-line {
+    margin-top: 5px;
+    font-size: 0.82rem;
+  }
+
+  .meta-watchers {
+    display: inline-flex !important;
+    gap: 6px;
   }
 
   .view-tools {
-    left: 12px;
-    bottom: 72px;
+    left: 10px;
+    right: 10px;
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    flex-direction: row;
+    align-items: center;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .view-tools .view-preset-group {
+    flex-wrap: nowrap;
+  }
+
+  .tool-button {
+    white-space: nowrap;
   }
 
   .panel {
@@ -1681,41 +1736,36 @@ textarea:focus-visible {
     padding-top: 14px;
   }
 
-  .panel-toggle {
-    position: fixed;
-    top: 58px;
-    right: 12px;
-    z-index: 20;
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    padding: 9px 12px;
-    border-radius: 999px;
-    border: 1px solid rgba(255, 255, 255, 0.5);
-    background: rgba(249, 244, 233, 0.9);
-    color: #333129;
-    font-size: 0.74rem;
-    font-weight: 600;
-    cursor: pointer;
-    box-shadow: 0 10px 24px rgba(8, 14, 11, 0.2);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
-  }
-
   .bottom-bar {
-    left: 12px;
-    right: 12px;
-    bottom: 12px;
+    left: 10px;
+    right: 10px;
+    bottom: max(10px, env(safe-area-inset-bottom));
     gap: 10px;
   }
 
   .action-buttons {
-    gap: 8px;
+    flex: 1;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 0;
+    padding: 4px;
+    border-radius: 22px;
   }
 
-  .btn-paper {
-    padding: 10px 13px;
-    font-size: 0.78rem;
+  .action-buttons .btn-paper {
+    flex-direction: column;
+    gap: 3px;
+    min-height: 56px;
+    padding: 7px 2px 6px;
+    border-radius: 18px;
+    font-size: 0.7rem;
+    font-weight: 600;
+  }
+
+  .dock-notes {
+    display: inline-flex !important;
+    color: var(--moss-deep);
   }
 
   .label-full {
@@ -1727,16 +1777,11 @@ textarea:focus-visible {
   }
 
   .presence {
-    position: static;
-    margin-left: auto;
-    transform: none;
-    font-size: 0.68rem;
-    padding: 8px 11px;
-    white-space: nowrap;
+    display: none;
   }
 
   .toast {
-    bottom: 76px;
+    bottom: calc(136px + env(safe-area-inset-bottom));
   }
 
   .modal {
@@ -3760,13 +3805,6 @@ textarea:focus-visible {
 
 /* World-shaping & Cosmos UI ---------------------------------------------- */
 
-.view-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
 .view-preset-group {
   display: flex;
   flex-wrap: wrap;
@@ -3887,4 +3925,272 @@ textarea:focus-visible {
   padding: 0;
   display: grid;
   gap: 3px;
+}
+
+
+/* ------------------------------------------------------------------------- */
+/* Bubbles over the world: thoughts, feelings, Zzz, and "just made" callouts */
+
+.overhead-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.overhead {
+  position: absolute;
+  left: 0;
+  top: 0;
+  will-change: transform;
+}
+
+.creature-overhead {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.oh-thought {
+  position: relative;
+  max-width: min(240px, 62vw);
+  padding: 8px 12px 9px;
+  border-radius: 16px;
+  background: rgba(251, 247, 238, 0.96);
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: 0.86rem;
+  line-height: 1.3;
+  text-align: center;
+  box-shadow: 0 8px 22px rgba(8, 14, 11, 0.22);
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+
+/* The two small puffs that make it a thought bubble rather than speech. */
+.oh-thought::before,
+.oh-thought::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  border-radius: 50%;
+  background: rgba(251, 247, 238, 0.96);
+}
+
+.oh-thought::before {
+  bottom: -7px;
+  width: 9px;
+  height: 9px;
+  margin-left: -9px;
+}
+
+.oh-thought::after {
+  bottom: -13px;
+  width: 5px;
+  height: 5px;
+  margin-left: -4px;
+}
+
+.oh-thought.show {
+  opacity: 1;
+  transform: none;
+}
+
+.oh-badge {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: rgba(251, 247, 238, 0.92);
+  box-shadow: 0 4px 12px rgba(8, 14, 11, 0.22);
+  font-size: 1rem;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.oh-badge.show {
+  opacity: 1;
+}
+
+.oh-badge.pop {
+  animation: oh-pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1);
+}
+
+@keyframes oh-pop {
+  from {
+    transform: scale(0.4);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+.oh-zzz {
+  position: relative;
+  width: 56px;
+  height: 52px;
+  display: none;
+}
+
+.oh-zzz.show {
+  display: block;
+}
+
+.oh-zzz span {
+  position: absolute;
+  left: 8px;
+  bottom: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  color: #fbf7ee;
+  -webkit-text-stroke: 0.6px rgba(30, 36, 58, 0.55);
+  text-shadow: 0 2px 8px rgba(20, 26, 48, 0.6);
+  opacity: 0;
+  animation: oh-zzz 3s ease-in infinite;
+}
+
+.oh-zzz span:nth-child(1) {
+  font-size: 1.05rem;
+}
+
+.oh-zzz span:nth-child(2) {
+  font-size: 1.35rem;
+  animation-delay: 1s;
+}
+
+.oh-zzz span:nth-child(3) {
+  font-size: 1.75rem;
+  animation-delay: 2s;
+}
+
+@keyframes oh-zzz {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) rotate(-8deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(22px, -34px) rotate(12deg);
+  }
+}
+
+.companion-overhead {
+  font-size: 0.95rem;
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.companion-overhead.show {
+  opacity: 1;
+}
+
+.made-highlight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(280px, 70vw);
+  padding: 7px 12px 7px 9px;
+  border-radius: 999px;
+  background: rgba(30, 44, 34, 0.9);
+  color: #f8f2e6;
+  border: 1px solid var(--made-color, var(--gold));
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--made-color, #c98a3c) 22%, transparent), 0 10px 24px rgba(8, 14, 11, 0.3);
+  font-size: 0.78rem;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: made-in 0.6s ease-out;
+}
+
+.made-spark {
+  flex: none;
+}
+
+@keyframes made-in {
+  from {
+    margin-top: 12px;
+  }
+  to {
+    margin-top: 0;
+  }
+}
+
+.world-fade {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: #0e1513;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.world-fade.blink {
+  animation: world-blink 0.55s ease-out;
+}
+
+@keyframes world-blink {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+/* Inside the Hollow */
+
+.home-banner {
+  position: fixed;
+  left: 50%;
+  bottom: calc(92px + env(safe-area-inset-bottom));
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 8px 8px 18px;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  background: rgba(249, 244, 233, 0.92);
+  box-shadow: 0 12px 30px rgba(8, 14, 11, 0.25);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  white-space: nowrap;
+}
+
+.home-banner > span {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-size: 0.95rem;
+  color: var(--ink);
+}
+
+.home-banner small {
+  font-family: var(--font-body);
+  font-weight: 500;
+  font-size: 0.7rem;
+  color: var(--ink-faint);
+}
+
+.home-banner .btn-paper {
+  background: var(--moss-deep);
+  color: #f8f2e6;
+  box-shadow: none;
+}
+
+@media (max-width: 900px) {
+  .oh-thought {
+    font-size: 0.8rem;
+  }
 }
