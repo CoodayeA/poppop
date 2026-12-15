@@ -1,0 +1,152 @@
+# PopPop Universe: audit and implementation record
+
+## Resume here: latest handoff
+
+**Work stopped at the user's interruption, then the user requested this documentation-only handoff because usage is low. Do not treat milestones 0–6 as delivered.** Continuity and the sleeping pond are implemented but still need final server review and acceptance checks. Milestones 2–6 have not been implemented in this work.
+
+- Branch **wip/universe-handoff**, rebased onto `origin/main` **e8bb2ca** (Friends/Invite/Auth iOS rebuild). The original WIP sat on `aa7d1b0` (`evolution-epochs`). The 197 MB pond recordings under `docs/screenshots/pond-recordings/` were dropped from the commit because GitHub rejects files over 100 MB; they exist only on the original Mac checkout.
+- Rebase conflicts in `App.tsx`, `WorldCanvas.tsx`, `WorldScene.ts`, `creature.ts`, `environment.ts` and `styles.css` were resolved by keeping both sides: the enterable Hollow (`onHomeChange`, `leaveHomeSeq`, `hollowGroup`, `headWorldPosition`, `feelingEmoji`) and the pond work (`onSelectPond`, `onPondSighting`, `pondGroup`, `setPaused`, world clock). Both the Hollow and the pond are clickable. The phone dock keeps main's layout (`.presence` hidden, Notebook button); the desktop "Field notes" reopen button returns while the panel is closed and is hidden on phones.
+- `clearingState` in `components/Avatar.tsx` now accepts the new `sleeping` `WorldStatus` and labels it "Asleep", which main's Friends and Invite pages needed after the merge.
+- **Verified on the rebased tree:** `pnpm typecheck`, `pnpm test` (**156 tests / 33 files**) and `pnpm build` pass. Build keeps the existing >500 kB chunk warning (JS 1.11 MB, 300 kB gzip).
+- **Server fixes reviewed by reading the code:** `requestId` is validated in the route schema and again in `Runtime.sendNudge`, attached only to the response and broadcast, and never stored or put in wake context. `generateVisitTurn` rejects when paused before the paid call and discards a result that finishes after a pause, after recording its usage. `handleIncomingVisitTurn` rejects before saving the guest turn. `Simulation.onActComplete` passes the catch-up instant from both `activatePlan` and `tick`; startup replay sorts by `endMs` and uses the same 24-hour floor. Not yet exercised: a pause that lands while an outbound visit turn is awaiting the peer.
+- **Next action:** browser acceptance of the sleeping pond (checklist below). Not done in this pass: the four one-minute recordings, two-viewer/timeout/reconnect checks on the final tree, mid-nap restart repeat and populated-world frame timing.
+- Then restart only isolated mock QA servers, renew their controlled fixtures if necessary, complete browser/restart/multiple-viewer checks, and update this record with observed results. Do not start milestone 2 until the sleeping-pond gate passes.
+- User authorized implementation in milestone order without stopping for routine design questions. Stop for genuine blockers, destructive migrations or spending changes. Keep the game playable at each increment; do not claim visual prototypes are finished systems.
+
+## Direction and constraints
+
+Implement the supplied blueprint in playable increments, starting with continuity and the sleeping pond. Stories are examples of emergence, never quests. Residents retain agency. Discovery comes from evidence, not an unlock announcement. Preserve the Atelier's open-ended creation model.
+
+The server owns persistent consequences and stable IDs. Clients animate and observe. No in-world ability grants host access, bypasses budgets, or edits another clearing. Keep existing saves, mock mode, portability, and caller-visible contracts.
+
+## Initial audit against milestones (before this implementation)
+
+| Milestone | Existing foundation | Gaps and next implementation |
+| --- | --- | --- |
+| 0 Continuity | SQLite migrations, saved plans/memories, bounded simulation catch-up, full database export | Separate landscape randomness from brain randomness; stable event IDs; verify restart and export with new state |
+| 1 Sleeping Pond | Day/night palette, rain, reeds/lilies/ripples, nudges | Moving celestial light, seasonal clock, seeded fronts, persistent storm traces, waterfall/fish movement, pond observation, expressive activities |
+| 2 Curious Maker | Atelier streaming, versioned creations, skills, research | Physical materials and discoveries; completion-time outcomes rather than granting resources at planning time |
+| 3 Independent Lives | Companion bodies and identities, autonomous plans, social visits | Persistent independent resident schedules/needs, refusal, relationships and bounded offline progression |
+| 4 Village Remembers | Notes, memories, visitor ties, projects | Shared village history and lasting resident consequences, not scripted festivals |
+| 5 Other Skies | Waystone federation, expeditions, sky objects | Evidence-led discovery, persistent explorable destinations; replace instant narrative expedition rewards |
+| 6 Generations & Creation | Growth stages, appearance evolution, open Atelier | Generations, inheritance, succession, durable creation ecosystems |
+
+Existing evolution epochs are a capability scaffold, not completion of these milestones. Companions currently orbit home rather than live independently. World-edit expedition discoveries and project outputs are often committed at wake time. Neither counts as a completed resource or resident simulation.
+
+## Continuity and sleeping-pond plan (implemented, final gate pending)
+
+1. Add a pure shared landscape clock with versioned rules, saved clearing seed, local calendar, a 28-day landscape year with seven-day seasons, eight-day moon, and two-hour weather slots. Keep the old two-state weather field.
+2. Settle storm traces transactionally under unique front IDs. Catch up at most 24 hours; never replay an unbounded absence or award on every viewer join. Export includes new tables and seed automatically.
+3. Drive sun/moon positions, shadows, cloud cover and precipitation from the same clock. Add seasonal ground treatment and a living pond independent of AI calls.
+4. Add pond observation and fishing/foraging/dancing through existing schema, simulation and animation entry points. Keep nudges gentle and avoid sender double animation.
+5. Run typecheck, tests, build, browser desktop/mobile checks, restart/two-viewer checks, and record measured cost and limitations here.
+
+## Baseline
+
+At HEAD aa7d1b0: typecheck passed, 88 tests in 26 files passed, build passed with the existing large-chunk warning. Baseline screenshots were taken in the prior session at `/tmp/pp-before-desktop.png`, `/tmp/pp-before-mobile.png`, `/tmp/pp-before-gaze.png`; intro overlays obscure the first two. No production changes or live paid brain calls are authorized or needed.
+
+## Handoff
+
+| Milestone | Current status |
+| --- | --- |
+| 0. Continuity | Implemented foundations; prior real restart/export checks passed. Latest restart catch-up fix needs parent review and final combined validation. |
+| 1. Sleeping pond | Implemented, including review fixes; four accepted minute recordings and final browser checks remain outstanding. |
+| 2. Curious maker | Not implemented. Existing Atelier/research are foundations only. |
+| 3. Independent lives | Not implemented. Existing companions still orbit, not independently simulate. |
+| 4. Village remembers | Not implemented. Existing memories/projects are not a village Chronicle or institutions. |
+| 5. Other skies | Not implemented beyond existing federation/Waystone and expedition scaffolds. |
+| 6. Generations and creation | Not implemented beyond existing growth/epoch/world-edit scaffolds. |
+
+## Source of truth
+
+The original attached design is preserved in `docs/universe-blueprint.md`. Its milestone table specifies delivery order; the chapters describe possible emergent stories, not live scripts. Quantitative fixtures in the blueprint are acceptance cases, not coefficients to hard-code into ordinary play.
+
+## Continuity and sleeping pond, implementation record
+
+- Implemented: separate seeded landscape clock, moving celestial light, blended seasons, common fronts, local pond species and repeated fish movement, waterfall, irregular terrain treatment, gentle surface response, browser-local sighting notebook, and world-edit scenery variants.
+- Implemented: `fish`, `forage`, and `dance` through schema, mock, navigation, timed plans, skill outcomes and animation. Fishing has authoritative act timing, a stable outcome key, a shared deterministic catch rule and a visible release only on a catch. Frozen attempts keep the line dry. Visits clear the gear.
+- Implemented: storm evidence with stable front IDs, later discovery through a completed outing, and post-commit snapshots. The resident remembers finding glass, not witnessing lightning while asleep.
+- Implemented: administrative pause deadlines and persisted pause intervals. Due pre-pause consequences settle before freezing. Deferred thinking is accounted for but cannot commit after a pause. Sleeping and budget/administrative resting have distinct status.
+- Implemented: immediate local ripple feedback, bounded HTTP delivery, accepted-ID reconciliation in both delivery orders, independent peer feedback, and distinct shared/local-only messages. Ripple observations are coalesced through the next normal wake's commit cutoff.
+- Implemented in the latest client fix pass: each local pond tap generates `crypto.randomUUID()` and sends it as `requestId`. `LiveState` keeps a bounded set of local request IDs so its socket echo cannot replay the leap even after HTTP timeout. Identified peer nudges appear immediately; legacy events without request IDs retain accepted-ID reconciliation. Switching worlds clears deduplication state.
+- Implemented in the latest client fix pass: `Creature.setPaused` holds the fishing pose during administrative pause and resumes against the server-shifted act timing. Ambient pond/weather motion intentionally keeps running while the brain is paused. Physical ice (`LivingPond.setFrozen`) is different from administrative pause; do not freeze all scenery to fix a resident animation.
+- Implemented in the latest UI pass: desktop Field Notes now obeys open/closed state, has a visible close/reopen control, and makes the closed panel inert. It starts collapsed, preserving the view of the pond. This is a compact reopen button, not a completed slim thought-preview card.
+- Implemented: the final-epoch prompt now presents sky/weather/creation evidence instead of announcing cosmic awareness or a prescribed destiny. Existing epoch ceilings remain intact.
+- Additive migrations: `landscape_traces`, `activity_outcomes`, `landscape_finds`, then `landscape_pause_intervals` and an unseen-ripple index. Existing identities, plans, art and visits are retained. Export includes the new database state and biome.
+
+### Latest server fixes: delivered, parent review still pending
+
+- A server worker finished all three fixes below. Its completion report says ten scoped test files / 71 tests and `pnpm typecheck` passed, with regression tests failing first. **These are worker-reported results, not a parent-run final integration gate.** The parent's review command was interrupted before it ran. A later documentation-only inspection confirmed the relevant runtime hooks and test blocks exist, but did not review correctness or run tests.
+- `requestId`: `NUDGE_REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/` in `src/shared/catalog.ts`; the shared `/nudges` route in `src/server/server.ts` validates and forwards it, silently dropping invalid values. `Runtime.sendNudge` validates again and adds it only to the response/broadcast after persistence. It is not stored or included in wake context. Tests cover valid, invalid, oversized and non-string input.
+- Waystone pause gates: `Runtime.generateVisitTurn` rejects before a paid call when paused, captures `pauseVersion`, records usage after an in-flight live result, then rejects if pause changed. It cannot apply mood or return that result after pause. `VisitCoordinator.handleIncomingVisitTurn` rejects before storing an incoming guest turn if the host is paused. Outbound error cleanup uses the existing session-finalization path. Genesis already used the paused `queueWake` guard; a new test verifies no follow-on wake until resume, then exactly one wake.
+- Restart catch-up: `settleLandscape` accepts an `earliestMs` floor. `Simulation.onActComplete` now passes the catch-up instant as a fourth argument. `Runtime.completeActivity` anchors the 24-hour floor to that instant rather than the old act's end; startup replay sorts eligible acts by `endMs`. The regression covers both finished and active plans, with an act ending 23 hours before restart. Review all completion-hook callers and pause-time anchoring.
+- Files owned by that worker: `src/shared/catalog.ts`, `src/server/{server,runtime,sim,landscape}.ts`, `src/server/social/visit-coordinator.ts`, and `tests/{runtime,interactions,social,landscape}.test.ts`. It made no client edits or commits. It reported temporarily damaging a redacted encryption-key line in `tests/social.test.ts`, restoring it from HEAD, and verifying that line was no longer changed. No secret is copied here.
+
+### Validation performed and its limits
+
+- Baseline: 88 tests / 26 files, typecheck and build passed at aa7d1b0. An intermediate integration passed 54 scoped tests.
+- Parent-run full integration immediately before the latest server delivery: `pnpm typecheck && pnpm test && pnpm build` passed, **139 tests / 32 files**. Build retained the existing >500 kB chunk warning; the generated JS bundle was about 1.08 MB (290.5 kB gzip). This run predates the final desktop-collapse change and server-worker delivery.
+- Parent-run client regressions: `pnpm test tests/pond.test.ts tests/activity-view.test.ts && pnpm typecheck` passed, **10 tests / 2 files**. New tests first failed for late-echo/peer delivery and paused fishing, then passed after the fixes. They cover timed-out HTTP with a late socket echo, immediate identified peer delivery, world-reset handling, held float/release pose, and shifted-timing resume.
+- After the desktop-collapse edit: `pnpm typecheck && pnpm build` passed. Browser validation opened and closed Field Notes on desktop and reported `collapsed: true`, `hiddenNotes: true`. Before the fix, the same desktop check failed because the reopen control was hidden. The full suite was not rerun after this edit.
+- Actual mid-nap mock-server restart preserved seed `3536372366`, front `rain:249624`, both act deadlines and trace state; the restarted API reported `sleeping`.
+- Two independent browser contexts (1440×900 and 390×844): accepted ripple returned 201; both received exactly the same event once; immediate repeat returned 429; the active nap stayed unchanged.
+- A held HTTP request with the WebSocket deliberately disconnected still showed local feedback in 421 ms. Acceptance and rejection produced different visible messages.
+- Earlier 20-second pilots: desktop frame p50 8.3 ms, p95 9.4 ms, maximum 73.6 ms; mobile p50 8.3 ms, p95 10.1 ms, maximum 118.4 ms. These are short pilots, not the required uninterrupted minute or a populated-world performance gate.
+- Desktop-pane screenshot capture previously timed out. Existing Playwright browser tools captured the rendered scene. `docs/screenshots/pond-recordings/desktop-ready.png` was inspected visually, but it predates the desktop-collapse fix and is not a final after screenshot.
+- Latest API inspection of local ports 3100/3101/3102 returned sleeping/sleeping/awake respectively, with sleep/sleep/fish acts. The previously suspected `/api/world` sleep-act versus awake-status mismatch was not reproduced in that inspection. Recheck during transitions and after restart; do not call it fixed solely from this snapshot.
+- **Not completed:** a final combined test run; review of the latest server fixes; four uninterrupted accepted minute recordings (sleeping and awake at desktop and narrow widths); populated-world frame comparison against the same baseline camera; a repeat restart and two-viewer/timeout/reconnect check on the final tree. Existing recording files are attempts/pilots, not acceptance evidence.
+
+### Files to orient the next agent
+
+- Landscape/time/outcomes: `src/shared/{world-clock,pond,activity-result}.ts`, `src/server/{landscape,activities,continuity}.ts`, plus runtime/sim/db hooks. Stable landscape front keys and activity completion keys prevent duplicate consequences. Do not merge the landscape random stream into the brain stream.
+- Live client/state: `src/client/lib/{live,api,sightings,world-snapshot,world-sky}.ts`; `App.tsx` sends local taps and merges socket state. Keep authenticated owner controls when merging shared snapshots; snapshot receipt time must not reset on Field Notes remount.
+- Visuals: `src/client/scene/{WorldScene,environment,sky,creature,living-pond,visibility,world-features}.ts`, `components/{WorldCanvas,SidePanel}.tsx`, and `styles.css`. Sightings require the actual fish to be visible, not merely its pond; occluded/offscreen fish must not earn a stamp.
+- Brain/contracts: `src/server/brain/{types,schema,prompts,mock,context}.ts`, `src/shared/{types,catalog}.ts`. Preserve existing create/revise/remove Atelier flows, social visits, budgets and host controls.
+- Focused tests: `tests/{world-clock,landscape,pond,activity-view,world-view,continuity}.test.ts`; extended `runtime`, `sim`, `interactions`, `social` and `portability` tests. Existing Atelier, budget, federation, world-shaping and schema tests remain relevant integration coverage.
+
+### Local QA environment and artifacts
+
+- Use only mock brains and isolated data. No live paid calls or production spending changes were made. The common launch command is `BRAIN_MODE=mock DATA_DIR=<isolated-directory> PORT=<port> EYES_ENABLED=false FEDERATION_ENABLED=false PUBLIC_URL=http://localhost:<port> pnpm start`, from the repository directory. Run `pnpm build` before checking changed production client assets.
+- Existing local saves: `/tmp/pp-base1` (preserved mock world, previously port 3100), `/tmp/pp-qa-sleep` (controlled sleep fixture, previously port 3101), `/tmp/pp-qa-fish` (controlled fishing fixture, previously port 3102). These are scratch worlds, not user production data. Temporary paths may disappear on another machine/session.
+- **The isolated sleep and fish servers were intentionally stopped and both reported clean SIGTERM shutdowns.** Their original process groups were 71904 and 71906; do not reuse those PIDs. The preserved-world command was last reported running (PID 71457) before interruption; its present state is not verified. Do not blindly kill/restart a reused PID or run two servers against the same SQLite data directory.
+- Immediately before interruption, `node_modules/.pp/renew-qa.mjs` was created and run against the stopped sleep/fish scratch saves. It renews each latest plan to a single existing sleep/fish act, started 1.5 seconds ago and ending 15 minutes later. Those deadlines may already be stale on handoff. Rerun it **only while those QA servers are stopped** and only for those controlled fixtures. This fixture setup is not proof of the game's autonomous outcomes.
+- Screenshot helper: `node node_modules/.pp-shot.mjs <url> <out.png> <width> <height> <waitMs> [clickSelector]`. Scratch helpers under `node_modules` are ignored and may not travel with the branch. The helper does not dismiss the intro itself; initialize browser-local `poppop.intro.seen.v1` if needed. Prefer actual UI controls over forcibly removing overlays.
+- Final recording attempts failed because the old desktop close control was hidden. The UI fix now exposes it. Re-record by opening/closing Field Notes through visible controls, then use `button[title="Watch the pond without waking the resident"]`. Do not count a timed-out attempt as an uninterrupted minute or its frame pilot as a population/performance gate.
+- Existing before/after images: `docs/screenshots/universe-before-gaze.png`, `universe-after-{desktop,gaze,mobile,mobile-320}.png`; prior baseline files `/tmp/pp-before-{desktop,mobile,gaze}.png`. Some images predate review fixes; desktop/mobile baseline intro overlays limit direct comparison.
+- Existing unverified recordings under `docs/screenshots/pond-recordings/`: `desktop/`, `mobile/`, `pilot/`, `sleep-desktop/`, `sleep-desktop-final/` and two root `page@*.webm` files. Their presence does not establish duration, scenario, timing or correctness. Capture final desktop/mobile screenshots after the final checks.
+- The existing Playwright MCP browser worked for interactions/screenshots. The Factory desktop pane previously timed out during screenshot capture. Respect browser ownership and tab-closure instructions; do not repeatedly launch fallback browsers or overwrite other agents' tabs.
+
+### Ordered acceptance checklist before milestone 2
+
+1. Review the latest server fixes for spec compliance, then quality. Check every `onActComplete` caller, chronological replay, the single restart-anchored cutoff, pause/resume while an async visit is pending, accounting without mutation, and valid/invalid correlation IDs on every nudge route prefix.
+2. Run `pnpm typecheck && pnpm test && pnpm build` from the repository and record the actual final counts/warnings. Keep existing Atelier creation/revision/removal, portability, interactions, budgets, federation and world-shaping coverage intact.
+3. Restart isolated mock QA worlds with fresh controlled deadlines. Record one continuous minute sleeping and one awake/fishing at 1440×900 and a narrow/mobile width (390×844; also inspect 320 px). Measure each separately with the same camera; do not run competing heavy jobs during frame measurements. Confirm an arrival disturbance within 10 seconds, identifiable fishing, visible local tap response within a second, repeated taps, and no extra wake/model call.
+4. Use two independent browser contexts: one shared accepted event per viewer, one local sender leap, peer ripple while sender request is pending, HTTP timeout with a late broadcast, disconnected local feedback, rapid-tap rejection, reconnect and browser-local stamps surviving reload. Compare server act IDs/deadlines, rewards and model-call counts before/after.
+5. Restart mid-nap and compare seed, active front key, act type/deadlines and trace state. Include no-viewer downtime and the final >24-hour regression; compare persisted outcomes, not particle positions. Recheck API/status transitions and administrative pause/reload/shifted-timing resume.
+6. Update this document with accepted artifacts, costs and remaining limitations. Only then proceed to milestone 2, earliest incomplete first.
+
+### Known limitations
+
+The first pond species are time/weather representations, not a population model. Fishing releases fish and creates no harvest inventory. The old `landscape_resume_after` metadata cannot reveal a missing historical pause start, so legacy saves retain that old cutoff; new pauses record exact intervals. Advanced companion bodies, settlements and cosmic edits remain existing prototypes rather than completed independent residents or generations. A four-patch watershed, conservative material inventory, functional machines, food web, Wonder Book, independent companion routines, markets, institutions, succession and earned local-law changes are not implemented. No completed civilization, generation or performance/spending gate is claimed.
+
+## Next playable increments
+
+### 2. Curious maker
+
+Add a four-patch watershed and a minute-step conservative water/material ledger. Add supported physical parts (collector, channel, vessel, float, hinge, bell) with stable IDs, location, capacity, links and condition. Keep decorative Atelier work independent: an imagined machine remains art unless its supported parts are installed. Resolve installation and trials at act completion. Record predictions before measurements, qualify interruptions/law changes, and reject duplicate observations. Render contents, actual flow and moving floats. Add one lagged food web and a resident-authored Wonder Book. Gate on the blueprint's 24-drop fixture, full/empty/cyclic/reversed controls, removal of the invention, and a dry-season comparison.
+
+### 3. Independent lives
+
+Migrate companions without changing identity or home. Persist independent preferences, needs, knowledge and timed errands; run routine choices without paid calls. Add object custody, gifts and a local market with atomic reservation/transfer/cancellation. Keep dreams labeled imagination and pets separate from anonymous wildlife. Gate on refusal costing nothing, two residents solving a shortage while the founder sleeps, and matching no-viewer/restart/two-viewer outcomes.
+
+### 4. Village remembers
+
+Persist causal Chronicle facts before raw-history pruning. Derive learned habits, customs and institutions from witnessed voluntary repetitions, never a scheduled festival. Add seasonal succession, a floodable bank, refuge, repair work and apprentices. Gate on a second equal-seed flood producing different exposure because residents actually rebuilt or moved, and a custom continuing without its founder.
+
+### 5. Other skies
+
+Reuse the existing Waystone protocol. Add opt-in, same-host ambient signals and per-world evidence-led knowledge. Require mutual policy and actual replies; isolated clearings exchange nothing. Carry a clue, not private memories or automatic global research. Gate on autonomous peer contact without caretaker input, privacy controls, and a local discovery tested in another world's conditions.
+
+### 6. Generations and creation
+
+Begin with voluntary care, adoption and retirement, then wishseeds and small fictional inheritance. Keep personality and learned knowledge separate from inherited body traits. Mortality remains optional and hazards never randomly remove named lives. Add succession, explicitly speculative echoes and earned, bounded local-law revisions affecting the same dependent physical processes. Gate on a tradition surviving its founder and law reversal changing future conditions without erasing history, budgets or other worlds.

@@ -7,6 +7,8 @@ import * as repo from '../src/server/repo';
 import { buildApp } from '../src/server/server';
 import type { ClearingExportBundle } from '../src/shared/types';
 import { testConfig } from './helpers';
+import { landscapeContext, listLandscapeTraces, settleLandscape } from '../src/server/landscape';
+import { FRONT_MS, weatherForSlot } from '../src/shared/world-clock';
 
 describe('Phase 5 clearing export & import portability', () => {
   it('exports a clearing without API keys and imports its SQLite memory & Ed25519 key on a second server', async () => {
@@ -45,7 +47,7 @@ describe('Phase 5 clearing export & import portability', () => {
         method: 'POST',
         url: '/api/clearings',
         headers: { cookie: cookieA },
-        payload: { slug: 'willow', brainMode: 'mock', visibility: 'public' },
+        payload: { slug: 'willow', brainMode: 'mock', visibility: 'public', biome: 'alpine_glade' },
       });
 
       for (let i = 0; i < 30; i += 1) {
@@ -62,6 +64,13 @@ describe('Phase 5 clearing export & import portability', () => {
       repo.addMemories(managerA.getClearing('willow')!.db, [{ text: 'Remember the willow lantern.', importance: 0.9 }]);
       const origPubKey = managerA.getClearing('willow')!.record.ed25519PublicKey;
       const origCreatureName = repo.getCreature(managerA.getClearing('willow')!.db)!.name;
+      const clearingDb = managerA.getClearing('willow')!.db;
+      const landscape = landscapeContext(clearingDb, 'willow', 'alpine_glade', 'UTC');
+      let stormSlot = 248000;
+      while (stormSlot < 249000 && weatherForSlot(landscape, stormSlot).condition !== 'storm') stormSlot++;
+      expect(stormSlot).toBeLessThan(249000);
+      settleLandscape(clearingDb, landscape, stormSlot * FRONT_MS);
+      const originalTraces = listLandscapeTraces(clearingDb);
 
       const exportRes = await appA.inject({
         method: 'GET',
@@ -94,9 +103,12 @@ describe('Phase 5 clearing export & import portability', () => {
 
       const importedManaged = managerB.getClearing('willow')!;
       expect(importedManaged.record.ed25519PublicKey).toBe(origPubKey);
+      expect(importedManaged.record.biome).toBe('alpine_glade');
       expect(repo.getCreature(importedManaged.db)!.name).toBe(origCreatureName);
       expect(repo.listNotes(importedManaged.db, 10)).toHaveLength(1);
       expect(repo.listMemories(importedManaged.db).some((m) => m.text.includes('willow lantern'))).toBe(true);
+      expect(landscapeContext(importedManaged.db, 'renamed', 'meadow', 'UTC').seed).toBe(landscape.seed);
+      expect(listLandscapeTraces(importedManaged.db)).toEqual(originalTraces);
     } finally {
       await appA.close();
       await appB.close();

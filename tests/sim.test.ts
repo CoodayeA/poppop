@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { resolvePlan, Simulation, toPublicAct } from '../src/server/sim';
 import { PLACES } from '../src/shared/catalog';
-import type { Project } from '../src/shared/types';
+import type { Project, ResolvedAct } from '../src/shared/types';
 
 const baseProject: Project = {
   id: 1,
@@ -94,6 +94,13 @@ describe('plan resolution', () => {
 });
 
 describe('simulation', () => {
+  it.each(['fish', 'forage', 'dance'] as const)('publishes a %s activity key only with a plan and index', (type) => {
+    const act: ResolvedAct = { type, place: 'pond', startMs: 0, endMs: 1000 };
+    expect(toPublicAct(act)).not.toHaveProperty('activityKey');
+    expect(toPublicAct(act, 9)).not.toHaveProperty('activityKey');
+    expect(toPublicAct(act, 9, 0)).toHaveProperty('activityKey', 'activity:9:0');
+  });
+
   it('advances acts, emits thoughts, interpolates positions and finishes', () => {
     const now = new Date('2026-12-14T12:00:00.000Z');
     const resolved = resolvePlan(

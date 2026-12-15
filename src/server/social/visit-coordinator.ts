@@ -474,6 +474,10 @@ export class SocialCoordinator {
       throw new HttpError(404, 'visit_closed', 'That Waystone visit has already ended.');
     }
 
+    if (rt.isPaused()) {
+      throw new HttpError(409, 'clearing_resting', 'This clearing is resting right now.');
+    }
+
     const neighbor = repo.getNeighbor(rt.db, session.peerHandle);
     const withGuest = [...session.turns, input.guestTurn];
     repo.saveVisitTurns(rt.db, session.sessionId, withGuest);

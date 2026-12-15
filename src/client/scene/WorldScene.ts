@@ -2,9 +2,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
-import type { Creation, Vec2, Weather, WorldFeature, WorldSnapshot } from '../../shared/types';
+import type { Creation, NudgeEvent, Vec2, Weather, WorldFeature, WorldSnapshot } from '../../shared/types';
+import { pondSpeciesForSky } from '../../shared/pond';
+import { fishingResult } from '../../shared/activity-result';
 import { Sky, computeTimeStyle, type TimeStyle } from './sky';
 import { Environment } from './environment';
+import { lineOfSightClear, objectInView } from './visibility';
 import { Creature } from './creature';
 import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
 import { buildWorldFeaturesGroup } from './world-features';
@@ -13,6 +16,7 @@ import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } fro
 import { HOME_CAMERA, HOME_ORIGIN, HOME_TARGET, HomeInterior } from './home';
 import { localHourFloat } from '../lib/format';
 import { feelingEmoji } from '../lib/feelings';
+import { computeSky, lightningAt, legacyWeather, type SkyState, type WeatherContext } from '../../shared/world-clock';
 
 export interface WorldSceneCallbacks {
   onSelectNote: (id: number) => void;
@@ -25,6 +29,8 @@ export interface WorldSceneCallbacks {
   onTapHatchPod?: () => void;
   /** Called when a visitor steps into or out of the Hollow. */
   onHomeChange?: (inside: boolean) => void;
+  onSelectPond?: () => void;
+  onPondSighting?: (key: string) => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -72,6 +78,7 @@ export class WorldScene {
   private readonly fillLight: THREE.DirectionalLight;
   private readonly clock = new THREE.Clock();
   private readonly raycaster = new THREE.Raycaster();
+  private readonly sightingRaycaster = new THREE.Raycaster();
   private readonly resizeObserver: ResizeObserver;
 
   private creature: Creature | null = null;
@@ -126,6 +133,12 @@ export class WorldScene {
 
   private timezone = 'America/Chicago';
   private weather: Weather = 'clear';
+  private landscapeContext: WeatherContext | null = null;
+  private landscape: SkyState | null = null;
+  private serverClockOffset = 0;
+  private lastWorldTime = '';
+  private gentleMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private flashes = false;
   private hour = 12;
   private hourAccumulator = 1;
   private timeStyle: TimeStyle = computeTimeStyle(12, 'clear');
@@ -138,6 +151,7 @@ export class WorldScene {
   private raf = 0;
   private disposed = false;
   private pointerDown: PointerDown | null = null;
+  private lastPondSighting = '';
   private hoverQueued = false;
 
   constructor(
@@ -147,7 +161,7 @@ export class WorldScene {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.domElement.style.touchAction = 'none';
@@ -229,9 +243,19 @@ export class WorldScene {
   // public API
 
   applySnapshot(snapshot: WorldSnapshot): void {
+    this.landscapeContext = snapshot.landscape?.context ?? null;
+    if (snapshot.worldTime !== this.lastWorldTime) {
+      this.serverClockOffset = Date.parse(snapshot.worldTime) - Date.now();
+      this.lastWorldTime = snapshot.worldTime;
+    }
+    this.landscape = snapshot.landscape?.sky ?? null;
     this.timezone = snapshot.timezone || 'America/Chicago';
     this.weather = snapshot.weather;
-    this.actType = snapshot.act?.type ?? null;
+    const visiting = snapshot.activeVisit?.status === 'active';
+    this.actType = visiting ? 'idle' : snapshot.act?.type ?? null;
+    const fishing = snapshot.act?.type === 'fish' && snapshot.act.activityKey && this.landscapeContext
+      ? fishingResult(this.landscapeContext, Date.parse(snapshot.act.endsAt), snapshot.act.activityKey)
+      : { caught: false, frozen: this.landscape?.pondFrozen ?? false };
 
     const ws = snapshot.worldState;
     const nextEnvSig = `${snapshot.biome ?? 'meadow'}:${snapshot.slug ?? 'home'}:${ws?.landRadius ?? 14}:${ws?.turfColor ?? ''}:${ws?.earthColor ?? ''}`;
@@ -248,6 +272,7 @@ export class WorldScene {
       this.sunLight.shadow.camera.right = shadowHalf;
       this.sunLight.shadow.camera.top = shadowHalf;
       this.sunLight.shadow.camera.bottom = -shadowHalf;
+      this.sunLight.shadow.camera.far = Math.max(65, 32 + shadowHalf * 1.5);
       this.sunLight.shadow.camera.updateProjectionMatrix();
       this.lastArtifactId = undefined;
       this.rebuildClickables();
@@ -279,7 +304,7 @@ export class WorldScene {
         this.creature.root.userData = { kind: 'creature', id: 1 };
         this.scene.add(this.creature.root);
         this.creature.root.position.set(this.current.x, 0, this.current.z);
-        this.creature.setAct(this.actType);
+        this.creature.setAct(this.actType, snapshot.act, fishing);
         this.nest = buildNest(snapshot.creature.favoritePlace, snapshot.creature.palette);
         this.scene.add(this.nest);
         if (!hadCreature) {
@@ -289,8 +314,12 @@ export class WorldScene {
       this.rebuildClickables();
     }
     this.env.setHatching(!snapshot.creature);
+    const finds = snapshot.landscapeFinds ?? [];
+    this.env.setStormGlass(finds.length > 0, !finds.some(find => find.ownerId === null));
+    if (this.landscape) this.env.setPondSpecies(pondSpeciesForSky(this.landscape));
     if (this.creature) {
-      this.creature.setAct(this.actType);
+      this.creature.setAct(this.actType, snapshot.act, fishing);
+      this.creature.setPaused(snapshot.paused ?? false);
       this.creature.setGrowthStage(snapshot.growth?.stage ?? null);
     }
 
@@ -636,6 +665,12 @@ export class WorldScene {
   setFollow(follow: boolean): void {
     this.follow = follow;
   }
+  setVisualOptions(gentleMotion: boolean, flashes: boolean): void {
+    this.gentleMotion = gentleMotion;
+    this.flashes = flashes;
+    this.controls.enableDamping = !gentleMotion;
+    this.env.setGentleMotion(gentleMotion);
+  }
 
   setViewPreset(preset: 'clearing' | 'underground' | 'cosmos' | 'wide'): void {
     if (this.gazeMode !== null) return;
@@ -678,8 +713,10 @@ export class WorldScene {
     this.cameraFly = { camPos, target, t: 0 };
   }
 
-  triggerNudge(kind: NudgeKind): void {
+  triggerNudge(kind: NudgeKind, event?: NudgeEvent): void {
     this.env.triggerNudge(kind);
+    if (kind === 'ripple') this.env.leapPond(event ? Date.parse(event.createdAt) : Date.now() + this.serverClockOffset,
+      event ? `nudge:${event.id}` : `local:${Date.now()}`, event?.pondSpecies);
   }
 
   triggerHatchPulse(): void {
@@ -716,8 +753,19 @@ export class WorldScene {
   // frame loop
 
   private applyTimeStyle(): void {
-    this.timeStyle = computeTimeStyle(this.hour, this.weather);
+    this.timeStyle = computeTimeStyle(this.landscape?.bodies.solarHour ?? this.hour, this.weather);
     const style = this.timeStyle;
+    const sky = this.landscape;
+    if (sky) {
+      const cloud = sky.weather.cloudCover;
+      style.top.lerp(new THREE.Color('#697987'), cloud * 0.3);
+      style.bottom.lerp(new THREE.Color('#9babb1'), cloud * 0.2);
+      const body = sky.bodies.sun.altitude > 0 ? sky.bodies.sun : sky.bodies.moon;
+      this.sunLight.position.set(body.dir.x * 32, Math.max(1, body.dir.y * 32), body.dir.z * 32);
+      if (sky.bodies.sun.altitude <= 0) style.lightIntensity = sky.bodies.moon.altitude > 0 ? 0.2 + sky.bodies.moonIllumination * 0.55 : 0;
+      style.lightIntensity *= 1 - cloud * 0.32;
+      this.env.applyLandscape(sky);
+    }
     this.hemi.color.copy(style.top).lerp(this.tmpWhite, 0.5);
     this.hemi.groundColor.copy(style.bottom).lerp(this.tmpGround, 0.55);
     this.hemi.intensity = 0.24 + style.ambient * 1.12;
@@ -726,6 +774,8 @@ export class WorldScene {
     this.fillLight.intensity = 0.14 + style.ambient * 0.35;
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(style.bottom).lerp(this.tmpFog, 0.35);
+      this.scene.fog.near = 38 - (sky?.mist ?? 0) * 20;
+      this.scene.fog.far = 120 - (sky?.mist ?? 0) * 35;
     }
   }
 
@@ -738,12 +788,28 @@ export class WorldScene {
     this.hourAccumulator += dt;
     if (this.hourAccumulator >= 1) {
       this.hourAccumulator = 0;
-      this.hour = localHourFloat(new Date(), this.timezone);
+      const now = Date.now() + this.serverClockOffset;
+      this.landscape = this.landscapeContext ? computeSky(this.landscapeContext, now) : null;
+      this.hour = this.landscape?.localHour ?? localHourFloat(new Date(now), this.timezone);
+      if (this.landscape) this.weather = legacyWeather(this.landscape.weather.condition);
+      if (this.landscape) this.env.setPondSpecies(pondSpeciesForSky(this.landscape));
       this.applyTimeStyle();
     }
     const style = this.timeStyle;
-    this.sky.update(style, this.hour, this.weather, this.elapsed, dt);
-    this.env.update(this.elapsed, style.night, this.weather, dt);
+    const worldNow = Date.now() + this.serverClockOffset;
+    const flash = this.flashes && !this.gentleMotion && this.landscape?.weather.condition === 'storm' ? lightningAt(this.landscapeContext?.seed ?? 0, worldNow, this.landscape.weather.intensity) : 0;
+    this.fillLight.intensity = 0.14 + style.ambient * 0.35 + flash * 0.7;
+    this.sky.update(style, this.hour, this.weather, this.elapsed, dt, this.landscape);
+    this.env.update(this.elapsed, style.night, this.weather, dt, worldNow);
+    const sighting = this.env.pondSighting(worldNow);
+    if (sighting && sighting.key !== this.lastPondSighting && document.visibilityState === 'visible') {
+      const point = objectInView(sighting.fish, this.camera);
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      if (point && lineOfSightClear(sighting.fish, this.camera, [this.env.root], this.sightingRaycaster) && document.elementFromPoint(rect.left + (point.x + 1) * rect.width / 2, rect.top + (1 - point.y) * rect.height / 2) === this.renderer.domElement) {
+        this.lastPondSighting = sighting.key;
+        this.callbacks.onPondSighting?.(sighting.key);
+      }
+    }
     this.creationAnimate?.(this.elapsed, dt);
     this.worldFeaturesAnimate?.(this.elapsed, dt);
     this.home.update(this.elapsed, dt, style.night);
@@ -766,9 +832,13 @@ export class WorldScene {
         }
       }
       this.creature.root.position.set(this.current.x, 0, this.current.z);
+      if (this.actType === 'fish') {
+        const pond = PLACES.pond.feature;
+        this.facing = Math.atan2(pond.x - this.current.x, pond.z - this.current.z);
+      }
       this.creature.root.rotation.y = this.facing;
     }
-    this.creature?.update(this.elapsed, dt);
+    this.creature?.update(this.elapsed, dt, worldNow);
     this.guestCreature?.update(this.elapsed, dt);
     for (const entry of this.companionCreatures) {
       const ang = this.elapsed * 0.25 + entry.phase;
@@ -859,7 +929,7 @@ export class WorldScene {
   // picking
 
   private rebuildClickables(): void {
-    const list: THREE.Object3D[] = [this.env.benchGroup, this.env.hatchPodGroup, this.env.hollowGroup];
+    const list: THREE.Object3D[] = [this.env.benchGroup, this.env.hatchPodGroup, this.env.hollowGroup, this.env.pondGroup];
     if (this.creature) list.push(this.creature.root);
     if (this.guestCreature) list.push(this.guestCreature.root);
     for (const entry of this.companionCreatures) list.push(entry.creature.root);
@@ -878,6 +948,7 @@ export class WorldScene {
           data.kind === 'offering' ||
           data.kind === 'creation' ||
           data.kind === 'bench' ||
+          data.kind === 'pond' ||
           data.kind === 'creature' ||
           data.kind === 'guest' ||
           data.kind === 'companion' ||
@@ -915,6 +986,9 @@ export class WorldScene {
       else if (interactive.kind === 'creation') this.callbacks.onSelectCreation(interactive.id);
       else if (interactive.kind === 'bench') this.callbacks.onSelectBench?.();
       else if (interactive.kind === 'home') this.enterHome();
+      else if (interactive.kind === 'pond') {
+        this.callbacks.onSelectPond?.();
+      }
       else if (interactive.kind === 'creature') {
         if (!this.inside) this.env.triggerPulseAt(this.current.x, this.current.z, '#f1c46b');
         this.callbacks.onSelectCreature?.();

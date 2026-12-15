@@ -367,6 +367,7 @@ export class ClearingManager {
         return {
           slug: managed.record.slug,
           worldTz: managed.record.worldTz,
+          biome: managed.record.biome,
           visibility: managed.record.visibility,
           directoryListed: managed.record.directoryListed,
           ed25519PublicKey: managed.record.ed25519PublicKey,
@@ -389,6 +390,7 @@ export class ClearingManager {
           visibility: input.visibility,
           directoryListed: input.directoryListed,
           worldTz: input.worldTz,
+          biome: input.biome,
           brainMode: 'mock',
           provider: 'deepseek',
           providerBaseUrl: preset.defaultBaseUrl,

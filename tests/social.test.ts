@@ -226,3 +226,28 @@ describe('Phase 4 social PopPops (neighbors, postcards & Waystone visits)', () =
     }
   });
 });
+
+describe('Waystone visits under administrative pause', () => {
+  it('rejects an incoming visit turn without persisting it while the host is paused', async () => {
+    const { dataDir, manager, app } = await setupTwoClearings();
+    try {
+      const pebble = manager.getClearing('pebble')!;
+      repo.createVisitRecord(pebble.db, {
+        sessionId: 'paused-visit', direction: 'inbound', peerHandle: 'moss', peerName: 'Moss',
+        peerAppearance: {} as never, peerStage: 'sprout' as never, turns: [],
+      });
+      pebble.runtime.setPaused(true);
+      await expect(manager.social.handleIncomingVisitTurn('pebble', {
+        sessionId: 'paused-visit',
+        guestTurn: { speaker: 'guest', name: 'Moss', text: 'Hello?', mood: 'curious', ts: new Date().toISOString() },
+        turnNumber: 2,
+        maxTurns: VISIT_MAX_TURNS,
+      })).rejects.toMatchObject({ status: 409 });
+      expect(repo.getVisitBySessionId(pebble.db, 'paused-visit')?.turns).toEqual([]);
+    } finally {
+      await app.close();
+      manager.stop();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+});

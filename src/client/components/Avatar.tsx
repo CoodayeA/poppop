@@ -1,3 +1,5 @@
+import type { WorldStatus } from '../../shared/types';
+
 const AVATAR_COLORS = ['#5f7d57', '#c98a3c', '#b4613e', '#6b7fa6', '#8a6aa0', '#3f7f7a', '#a0715a'];
 
 function avatarColor(seed: string): string {
@@ -38,14 +40,14 @@ export function Avatar({
 
 /** Status label for a clearing; the creature's current act wins, so a napping PopPop never reads "Awake". */
 export function clearingState(c: {
-  status: 'genesis' | 'awake' | 'resting' | 'quiet';
+  status: WorldStatus;
   actLabel: string | null;
   inVisit?: boolean;
   paused?: boolean;
 }): { label: string; tone: string } {
   if (c.inVisit) return { label: 'Visiting', tone: 'awake' };
   if (c.paused) return { label: 'Paused', tone: 'quiet' };
-  if (/\b(sleep|nap|doz|asleep)/i.test(c.actLabel ?? '')) return { label: 'Asleep', tone: 'resting' };
+  if (c.status === 'sleeping' || /\b(sleep|nap|doz|asleep)/i.test(c.actLabel ?? '')) return { label: 'Asleep', tone: 'resting' };
   const labels = { genesis: 'Hatching', awake: 'Awake', resting: 'Resting', quiet: 'Quiet' } as const;
   return { label: labels[c.status], tone: c.status };
 }

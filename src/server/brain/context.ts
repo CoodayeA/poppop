@@ -15,11 +15,13 @@ import {
   buildWakeUserPrompt,
 } from './prompts';
 import type { BrainPrompts, ReflectionInput, WakeInput } from './types';
+import { listLandscapeFinds } from '../landscape';
 
 export interface WakeState {
   place: PlaceId | null;
   mood: string | null;
   weather: Weather;
+  skyDescription?: string;
   watchers: number;
 }
 
@@ -29,6 +31,7 @@ export interface AssembledWake {
   unseenNoteIds: number[];
   unseenOfferingIds: number[];
   unseenNudgeIds: number[];
+  rippleBatch: repo.RippleBatch;
   unseenPostcardIds: number[];
   selectedMemoryIds: number[];
   seenGazeFrameIds: number[];
@@ -101,12 +104,13 @@ export function assembleWakeContext(params: {
   const unseenNotes = repo.unseenNotes(db, 20);
   const unseenOfferings = repo.unseenOfferings(db, 20);
   const journal = repo.listJournal(db, 3);
-  const events = repo.listRecentEvents(db, 24);
+  const events = repo.listRecentEvents(db, 24).filter(event => event.kind !== 'landscape_trace');
   const creations = repo.listPublicCreations(db, 12);
   const library = repo.listPublicLibrary(db, 10);
   const growth = getGrowthInfo(db, now);
   const coreProposals = config.proposalsEnabled ? repo.listPublicProposals(db, 5) : [];
-  const unseenNudges = repo.listUnseenNudges(db, 8);
+  const unseenNudges = repo.listUnseenNudges(db, 8, nowIso);
+  const rippleBatch = repo.getUnseenRippleBatch(db, nowIso);
   const visitorTies = repo.listTopVisitorTies(db, 8);
   const reactionSummary = repo.listRecentReactionSummary(db, 6);
   const neighbors = repo.listNeighbors(db, { includeBlocked: false });
@@ -151,6 +155,7 @@ export function assembleWakeContext(params: {
     localTimeLabel: moment.label,
     phase: moment.phase,
     weather: state.weather,
+    skyDescription: state.skyDescription,
     watchers: state.watchers,
     place: state.place,
     mood: state.mood,
@@ -173,6 +178,7 @@ export function assembleWakeContext(params: {
     gazeFrames,
     coreProposals,
     unseenNudges,
+    unseenRippleCount: rippleBatch.count,
     visitorTies,
     reactionSummary,
     neighbors,
@@ -184,6 +190,7 @@ export function assembleWakeContext(params: {
     abilities,
     wardrobe,
     companions,
+    nearbyFinds: listLandscapeFinds(db).filter(find => find.ownerId === null && find.place === state.place).slice(0, 3),
   };
 
   const system = buildWakeSystemPrompt(input);
@@ -212,6 +219,7 @@ export function assembleWakeContext(params: {
     unseenNoteIds: unseenNotes.map((n) => n.id),
     unseenOfferingIds: unseenOfferings.map((o) => o.id),
     unseenNudgeIds: unseenNudges.map((n) => n.id),
+    rippleBatch,
     unseenPostcardIds: unseenPostcards.map((p) => p.id),
     selectedMemoryIds: input.memories.map((m) => m.id),
     seenGazeFrameIds,
@@ -231,7 +239,7 @@ export function assembleReflectionContext(params: {
   const selfStory = repo.getProfile(db)?.selfStory ?? null;
   const beliefs = repo.getBeliefs(db);
   const journal = repo.listJournal(db, 5);
-  const events = repo.listRecentEvents(db, 30);
+  const events = repo.listRecentEvents(db, 30).filter(event => event.kind !== 'landscape_trace');
   const memories = selectMemories(repo.listMemories(db), journal.map((j) => j.title).join(' '), now.getTime(), 12);
 
   const input: ReflectionInput = {

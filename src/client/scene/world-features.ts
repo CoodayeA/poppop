@@ -223,7 +223,7 @@ function buildCavernFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.
   return group;
 }
 
-function buildSculptFeature(feature: WorldFeature): THREE.Group {
+function buildSculptFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.Group {
   const group = new THREE.Group();
   group.position.set(feature.x, feature.y, feature.z);
   const radius = Math.max(1.5, Math.min(10, feature.spec.radius ?? 4));
@@ -234,6 +234,50 @@ function buildSculptFeature(feature: WorldFeature): THREE.Group {
   const matB = flatStandard(secondary);
 
   switch (feature.spec.subkind) {
+    case 'waterfall':
+    case 'stepping_stone_creek': {
+      const waterfall = feature.spec.subkind === 'waterfall';
+      const waterMat = new THREE.MeshStandardMaterial({ color: '#a4dcd9', transparent: true, opacity: 0.65, roughness: 0.2, side: THREE.DoubleSide });
+      const water = new THREE.Mesh(new THREE.PlaneGeometry(radius * 0.6, waterfall ? height : radius * 2, 4, 8), waterMat);
+      if (waterfall) water.position.set(0, height * 0.5, 0);
+      else { water.rotation.x = -Math.PI / 2; water.position.y = 0.09; }
+      group.add(water);
+      const rockGeo = new THREE.DodecahedronGeometry(0.4, 1);
+      for (let i = 0; i < 8; i++) {
+        const rock = new THREE.Mesh(rockGeo, matB);
+        rock.position.set(waterfall ? (i % 2 ? -1 : 1) * radius * 0.4 : Math.sin(i) * radius * 0.3,
+          waterfall ? Math.floor(i / 2) * height / 4 : 0.16, waterfall ? -0.15 : (i / 7 - 0.5) * radius * 1.6);
+        rock.scale.set(1.4, waterfall ? 1.5 : 0.5, 1);
+        rock.castShadow = true;
+        group.add(rock);
+      }
+      const foam = new THREE.Mesh(new THREE.RingGeometry(0.3, 0.36, 24), new THREE.MeshBasicMaterial({ color: '#e5f5ee', transparent: true, opacity: 0.6, side: THREE.DoubleSide }));
+      foam.rotation.x = -Math.PI / 2;
+      foam.position.y = 0.12;
+      group.add(foam);
+      anims.push({ update: elapsed => {
+        foam.scale.setScalar(1 + (elapsed * 0.35 % 1) * radius);
+        (foam.material as THREE.MeshBasicMaterial).opacity = (1 - elapsed * 0.35 % 1) * 0.6;
+      } });
+      break;
+    }
+    case 'wildflower_bank': {
+      const rand = mulberry32(feature.id * 59);
+      const stemGeo = new THREE.CylinderGeometry(0.025, 0.03, 0.5, 5);
+      const petalGeo = new THREE.SphereGeometry(0.12, 8, 6);
+      for (let i = 0; i < 36; i++) {
+        const angle = rand() * Math.PI * 2, distance = Math.sqrt(rand()) * radius;
+        const x = Math.cos(angle) * distance, z = Math.sin(angle) * distance;
+        const stem = new THREE.Mesh(stemGeo, matA);
+        stem.position.set(x, 0.25, z);
+        group.add(stem);
+        const petals = new THREE.Mesh(petalGeo, matB);
+        petals.position.set(x, 0.52, z);
+        petals.scale.set(1.4, 0.5, 1.4);
+        group.add(petals);
+      }
+      break;
+    }
     case 'pond': {
       const rim = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.38, 6, 18), matB);
       rim.rotation.x = Math.PI / 2;
@@ -575,7 +619,7 @@ export function buildWorldFeaturesGroup(
   for (const feature of features) {
     if (feature.kind === 'island') group.add(buildIslandFeature(feature, anims));
     else if (feature.kind === 'cavern') group.add(buildCavernFeature(feature, anims));
-    else if (feature.kind === 'sculpt') group.add(buildSculptFeature(feature));
+    else if (feature.kind === 'sculpt') group.add(buildSculptFeature(feature, anims));
     else if (feature.kind === 'cosmos') group.add(buildCosmosFeature(feature, anims));
     else if (feature.kind === 'settlement') group.add(buildSettlementFeature(feature, anims));
   }

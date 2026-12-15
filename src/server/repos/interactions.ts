@@ -125,16 +125,30 @@ export function addNudge(
   };
 }
 
-export function listUnseenNudges(db: Db, limit = 10): NudgeEvent[] {
+export function listUnseenNudges(db: Db, limit = 10, nonRippleThrough?: string): NudgeEvent[] {
   const rows = db
-    .prepare('SELECT id, ts, kind, visitor_name FROM nudges WHERE seen_at IS NULL ORDER BY id ASC LIMIT ?')
-    .all(limit) as { id: number; ts: string; kind: string; visitor_name: string | null }[];
+    .prepare(`SELECT id, ts, kind, visitor_name FROM nudges WHERE seen_at IS NULL
+      ${nonRippleThrough === undefined ? '' : "AND kind != 'ripple' AND ts <= ?"} ORDER BY id ASC LIMIT ?`)
+    .all(...(nonRippleThrough === undefined ? [limit] : [nonRippleThrough, limit])) as { id: number; ts: string; kind: string; visitor_name: string | null }[];
   return rows.map((r) => ({
     id: r.id,
     kind: (r.kind === 'lantern' || r.kind === 'ripple' ? r.kind : 'chime') as NudgeKind,
     visitorName: r.visitor_name,
     createdAt: r.ts,
   }));
+}
+
+export type RippleBatch = { count: number; throughId: number; throughTs: string };
+
+export function getUnseenRippleBatch(db: Db, throughTs: string): RippleBatch {
+  const row = db.prepare(`SELECT COUNT(*) AS count, COALESCE(MAX(id), 0) AS throughId FROM nudges
+    WHERE kind = 'ripple' AND seen_at IS NULL AND ts <= ?`).get(throughTs) as Omit<RippleBatch, 'throughTs'>;
+  return { ...row, throughTs };
+}
+
+export function markRippleBatchSeen(db: Db, batch: RippleBatch, ts: string): void {
+  db.prepare(`UPDATE nudges SET seen_at = ?
+    WHERE kind = 'ripple' AND seen_at IS NULL AND id <= ? AND ts <= ?`).run(ts, batch.throughId, batch.throughTs);
 }
 
 export function markNudgesSeen(db: Db, ids: number[], ts = new Date().toISOString()): void {

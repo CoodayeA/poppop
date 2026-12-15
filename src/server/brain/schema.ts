@@ -96,6 +96,9 @@ export const rawActSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('sleep'), ...baseAct }),
   z.object({ type: z.literal('eat'), ...baseAct }),
   z.object({ type: z.literal('play'), ...baseAct }),
+  z.object({ type: z.literal('fish'), ...baseAct }),
+  z.object({ type: z.literal('forage'), ...baseAct }),
+  z.object({ type: z.literal('dance'), ...baseAct }),
   z.object({ type: z.literal('tend'), ...baseAct }),
   z.object({
     type: z.literal('paint'),

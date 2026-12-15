@@ -182,3 +182,40 @@ describe('Phase 3 rich interactions (sketches, nudges, reactions, bench talk)', 
     }
   });
 });
+
+describe('nudge request correlation route', () => {
+  it('echoes a valid requestId and ignores invalid ones without persisting either', async () => {
+    const { runtime, db, hub, config } = makeRuntime();
+    const creature = repo.saveCreature(db, FALLBACK_IDENTITY);
+    const messages: { type: string; data: unknown }[] = [];
+    hub.add({ readyState: 1, send: (data) => messages.push(JSON.parse(data)) });
+    const app = await buildApp(runtime);
+    try {
+      const ok = await app.inject({ method: 'POST', url: '/api/nudges', payload: { kind: 'ripple', requestId: 'req-42_x' } });
+      expect(ok.statusCode).toBe(201);
+      expect(ok.json().requestId).toBe('req-42_x');
+      expect(messages.find((m) => m.type === 'nudge')?.data).toMatchObject({ id: ok.json().id, requestId: 'req-42_x' });
+
+      for (const [i, requestId] of ['bad id', 'x'.repeat(65), 12].entries()) {
+        const res = await app.inject({
+          method: 'POST', url: '/api/nudges', payload: { kind: 'chime', requestId },
+          remoteAddress: `198.51.100.${i + 1}`,
+        });
+        expect(res.statusCode).toBe(201);
+        expect(res.json()).not.toHaveProperty('requestId');
+      }
+
+      expect(repo.listUnseenNudges(db, 10).every((n) => !('requestId' in n))).toBe(true);
+      const wake = assembleWakeContext({
+        db, config, creature,
+        state: { place: creature.favoritePlace, mood: 'calm', weather: 'clear', watchers: 1 },
+      });
+      expect(wake.input.unseenNudges?.every((n) => !('requestId' in n))).toBe(true);
+      expect(wake.prompts.user).not.toContain('req-42_x');
+    } finally {
+      await app.close();
+      runtime.stop();
+      db.close();
+    }
+  });
+});

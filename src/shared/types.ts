@@ -1,3 +1,4 @@
+import type { SkyState, WeatherContext } from './world-clock';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -91,6 +92,7 @@ export interface PaintingSpec {
 export type RawAct =
   | { type: 'go_to'; place: PlaceId }
   | { type: 'idle'; duration?: number; at?: PlaceId; thought?: string }
+  | { type: 'fish' | 'forage' | 'dance'; duration?: number; at?: PlaceId; thought?: string }
   | { type: 'think'; duration?: number; at?: PlaceId; text?: string; thought?: string }
   | { type: 'sleep'; duration?: number; at?: PlaceId }
   | { type: 'eat'; duration?: number; at?: PlaceId }
@@ -300,6 +302,9 @@ export interface NudgeEvent {
   kind: NudgeKind;
   visitorName: string | null;
   createdAt: string;
+  pondSpecies?: import('./pond').PondSpecies | null;
+  /** Echoed only on the live broadcast and response so a sender can recognize its own tap. */
+  requestId?: string;
 }
 
 export interface VisitorTie {
@@ -752,10 +757,11 @@ export interface Belief {
   confidence: number;
 }
 
-export type WorldStatus = 'genesis' | 'awake' | 'resting' | 'quiet';
+export type WorldStatus = 'genesis' | 'awake' | 'sleeping' | 'resting' | 'quiet';
 export type Weather = 'clear' | 'rain';
 
 export interface PublicAct {
+  activityKey?: string;
   type: string;
   label: string;
   place: PlaceId | null;
@@ -765,7 +771,7 @@ export interface PublicAct {
 
 /** A fully timed act, persisted with the plan so a restart can resume mid-plan. */
 export interface ResolvedAct {
-  type: 'walk' | 'idle' | 'think' | 'sleep' | 'eat' | 'play' | 'tend' | 'paint' | 'write' | 'build';
+  type: 'walk' | 'idle' | 'think' | 'sleep' | 'eat' | 'play' | 'tend' | 'paint' | 'write' | 'build' | 'fish' | 'forage' | 'dance';
   startMs: number;
   endMs: number;
   place: PlaceId | null;
@@ -790,6 +796,9 @@ export interface WorldSnapshot {
   mood: string | null;
   weather: Weather;
   worldTime: string;
+  landscape?: { context: WeatherContext; sky: SkyState };
+  landscapeTraces?: { eventKey: string; createdAt: string; kind: string; summary: string }[];
+  landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
   watchers: number;
   position: Vec2 | null;
@@ -977,6 +986,7 @@ export interface ClearingExportBundle {
   exportedAt: string;
   slug: string;
   worldTz: string;
+  biome?: BiomeId;
   visibility: ClearingVisibility;
   directoryListed: boolean;
   ed25519PublicKey: string;

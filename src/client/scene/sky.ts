@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Weather } from '../../shared/types';
 import { PLACES } from '../../shared/catalog';
 import { canvasTexture, mulberry32 } from './utils';
+import type { SkyState } from '../../shared/world-clock';
 
 export interface TimeStyle {
   top: THREE.Color;
@@ -87,9 +88,11 @@ export class Sky {
   private readonly sunMaterial: THREE.MeshBasicMaterial;
   private readonly sunHalo: THREE.Sprite;
   private readonly moon: THREE.Mesh;
+  private readonly moonMaterial: THREE.ShaderMaterial;
   private readonly moonHalo: THREE.Sprite;
   private readonly clouds: { group: THREE.Group; material: THREE.MeshBasicMaterial; speed: number; baseY: number; phase: number }[] = [];
   private readonly cloudRoot = new THREE.Group();
+  private readonly rainbow = new THREE.Group();
   private readonly fireflies: THREE.Points;
   private readonly fireflyMaterial: THREE.PointsMaterial;
   private readonly fireflyBase: Float32Array;
@@ -183,7 +186,18 @@ export class Sky {
     scene.add(this.sun);
 
     const moonGeo = new THREE.SphereGeometry(1.6, 18, 12);
-    const moonMaterial = new THREE.MeshBasicMaterial({ color: 0xe9edf8, fog: false });
+    const moonMaterial = new THREE.ShaderMaterial({
+      uniforms: { phase: { value: 0.5 } },
+      vertexShader: `varying vec3 n;
+        void main() { n = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `uniform float phase; varying vec3 n;
+        void main() {
+          float a = phase * 6.2831853;
+          float lit = smoothstep(-0.08, 0.08, dot(normalize(n), vec3(sin(a), 0.0, -cos(a))));
+          gl_FragColor = vec4(mix(vec3(0.12, 0.16, 0.24), vec3(0.91, 0.94, 1.0), lit), 1.0);
+        }`,
+    });
+    this.moonMaterial = moonMaterial;
     moonMaterial.toneMapped = false;
     this.moon = new THREE.Mesh(moonGeo, moonMaterial);
     this.moon.renderOrder = -10;
@@ -307,6 +321,13 @@ export class Sky {
     scene.add(this.rain);
     this.rainPositions = rainPositions;
     this.rainSpeeds = rainSpeeds;
+    ['#efaaa0', '#f2c18b', '#f3dfa2', '#b4d6b1', '#9dc7db', '#aeb2d8'].forEach((color, i) => {
+      const band = new THREE.Mesh(new THREE.TorusGeometry(9 - i * 0.2, 0.11, 6, 64, Math.PI), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0, depthWrite: false, fog: false }));
+      this.rainbow.add(band);
+    });
+    this.rainbow.position.set(-6, 1, -23);
+    this.rainbow.visible = false;
+    scene.add(this.rainbow);
   }
 
   setCosmosOptions(opts: { skyTint?: string | null; starDensity?: number }): void {
@@ -337,8 +358,10 @@ export class Sky {
     this.domeTexture.needsUpdate = true;
   }
 
-  update(style: TimeStyle, hour: number, weather: Weather, elapsed: number, dt: number): void {
+  update(style: TimeStyle, hour: number, weather: Weather, elapsed: number, dt: number, sky: SkyState | null = null): void {
     this.redrawDome(style);
+    this.rainbow.visible = (sky?.rainbow ?? 0) > 0.02;
+    for (const band of this.rainbow.children) ((band as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = (sky?.rainbow ?? 0) * 0.28;
 
     const starBoost = Math.max(0, (this.starDensity - 1) * 0.28);
     this.starMaterial.opacity = Math.min(1, style.night * Math.min(1, 0.85 * this.starDensity) + starBoost);
@@ -355,14 +378,25 @@ export class Sky {
     body.visible = true;
     (isDay ? this.moon : this.sun).visible = false;
     body.position.set(x, y, z);
+    if (sky) {
+      this.sun.visible = sky.bodies.sun.altitude > -0.02;
+      this.moon.visible = sky.bodies.moon.altitude > -0.02;
+      const sun = sky.bodies.sun.dir;
+      const moon = sky.bodies.moon.dir;
+      this.sun.position.set(sun.x * 80, sun.y * 80, sun.z * 80);
+      this.moon.position.set(moon.x * 80, moon.y * 80, moon.z * 80);
+      this.moonMaterial.uniforms.phase.value = sky.bodies.moonPhase;
+      (this.moonHalo.material as THREE.SpriteMaterial).opacity = 0.12 + sky.bodies.moonIllumination * 0.23;
+      this.starMaterial.opacity *= 1 - sky.weather.cloudCover * 0.85;
+    }
     this.sunMaterial.color.copy(style.sun);
     (this.sunHalo.material as THREE.SpriteMaterial).color.copy(style.sun);
 
     // Clouds drift slowly and bob.
-    this.cloudRoot.rotation.y += dt * 0.006;
+    this.cloudRoot.rotation.y += dt * (0.003 + (sky?.weather.windStrength ?? 0.3) * 0.012);
     for (const cloud of this.clouds) {
       cloud.material.color.copy(style.cloud);
-      cloud.material.opacity = weather === 'rain' ? 0.28 : 0.5;
+      cloud.material.opacity = sky ? 0.15 + sky.weather.cloudCover * 0.65 : weather === 'rain' ? 0.28 : 0.5;
       cloud.group.position.y = cloud.baseY + Math.sin(elapsed * 0.12 * cloud.speed + cloud.phase) * 0.35;
     }
 
@@ -377,12 +411,16 @@ export class Sky {
     ffAttr.needsUpdate = true;
 
     // Rain.
-    const rainy = weather === 'rain';
+    const snowy = sky?.weather.condition === 'snow';
+    const rainy = weather === 'rain' || snowy;
     this.rain.visible = rainy;
+    this.rainMaterial.color.set(snowy ? '#ffffff' : '#b8d3e8');
+    this.rainMaterial.size = snowy ? 0.17 : 0.075;
+    this.rainMaterial.opacity = sky ? 0.2 + sky.weather.intensity * 0.45 : 0.55;
     if (rainy) {
       const rainAttr = this.rain.geometry.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < this.rainSpeeds.length; i += 1) {
-        let yy = rainAttr.array[i * 3 + 1] - this.rainSpeeds[i] * dt;
+        let yy = rainAttr.array[i * 3 + 1] - this.rainSpeeds[i] * dt * (snowy ? 0.12 : 1);
         if (yy < 0) yy += 20;
         rainAttr.array[i * 3 + 1] = yy;
       }

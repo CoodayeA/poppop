@@ -295,6 +295,9 @@ export const ACT_TYPES = [
   'sleep',
   'eat',
   'play',
+  'fish',
+  'forage',
+  'dance',
   'tend',
   'paint',
   'write',
@@ -444,7 +447,7 @@ export const EVOLUTION_EPOCHS = [
 export type EvolutionEpoch = (typeof EVOLUTION_EPOCHS)[number]['epoch'];
 export type EvolutionEpochId = (typeof EVOLUTION_EPOCHS)[number]['id'];
 
-export const SCULPT_SUBKINDS = ['hill', 'cliff', 'pond', 'terrace', 'arch', 'garden_grove'] as const;
+export const SCULPT_SUBKINDS = ['hill', 'cliff', 'pond', 'terrace', 'arch', 'garden_grove', 'waterfall', 'wildflower_bank', 'stepping_stone_creek'] as const;
 export type SculptSubkind = (typeof SCULPT_SUBKINDS)[number];
 
 export const COSMOS_BODY_KINDS = [
@@ -590,6 +593,7 @@ export const REACTION_META: Record<ReactionKind, { label: string; glyph: string 
 };
 
 export const NUDGE_KINDS = ['chime', 'lantern', 'ripple'] as const;
+export const NUDGE_REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export type NudgeKind = (typeof NUDGE_KINDS)[number];
 
 export const NUDGE_META: Record<NudgeKind, { label: string; description: string }> = {

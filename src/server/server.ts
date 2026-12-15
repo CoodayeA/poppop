@@ -9,6 +9,7 @@ import {
   BIOME_IDS,
   CLEARING_VISIBILITIES,
   NUDGE_KINDS,
+  NUDGE_REQUEST_ID_PATTERN,
   OFFERING_IDS,
   PROVIDER_IDS,
   REACTION_KINDS,
@@ -39,6 +40,7 @@ const offeringSchema = z.object({
 const nudgeSchema = z.object({
   kind: z.enum(NUDGE_KINDS),
   name: z.string().trim().max(24).optional().nullable(),
+  requestId: z.string().regex(NUDGE_REQUEST_ID_PATTERN).optional().catch(undefined),
 });
 
 const reactionSchema = z.object({
@@ -694,6 +696,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
           kind: parsed.data.kind,
           visitorName: parsed.data.name ?? user?.displayName ?? null,
           actorKey,
+          requestId: parsed.data.requestId,
         });
         return reply.code(201).send(nudge);
       } catch (error) {

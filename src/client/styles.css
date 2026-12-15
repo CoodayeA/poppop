@@ -354,10 +354,6 @@ textarea:focus-visible {
 }
 
 .presence {
-  position: absolute;
-  left: 50%;
-  bottom: 4px;
-  transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -380,7 +376,22 @@ textarea:focus-visible {
 }
 
 .panel-toggle {
-  display: none;
+  position: fixed;
+  top: 62px;
+  right: 18px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 16px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  background: rgba(249, 244, 233, 0.94);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+  box-shadow: 0 10px 24px rgba(8, 14, 11, 0.2);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -454,6 +465,8 @@ textarea:focus-visible {
 /* Field notes panel                                                         */
 
 .panel {
+  visibility: hidden;
+  pointer-events: none;
   position: fixed;
   top: 62px;
   right: 18px;
@@ -472,6 +485,11 @@ textarea:focus-visible {
   backdrop-filter: blur(22px) saturate(1.1);
   -webkit-backdrop-filter: blur(22px) saturate(1.1);
   color: var(--ink);
+}
+
+.panel.open {
+  visibility: visible;
+  pointer-events: auto;
 }
 
 .panel-head {
@@ -493,7 +511,7 @@ textarea:focus-visible {
 }
 
 .panel-close {
-  display: none;
+  display: flex;
   width: 32px;
   height: 32px;
   border-radius: 50%;
@@ -1734,6 +1752,10 @@ textarea:focus-visible {
 
   .panel-head {
     padding-top: 14px;
+  }
+
+  .panel-toggle {
+    display: none;
   }
 
   .bottom-bar {

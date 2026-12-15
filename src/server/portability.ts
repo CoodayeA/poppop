@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { ClearingSummary, ClearingExportBundle } from '../shared/types';
-import { CLEARING_VISIBILITIES, type ClearingVisibility } from '../shared/catalog';
+import { BIOME_IDS, CLEARING_VISIBILITIES, type BiomeId, type ClearingVisibility } from '../shared/catalog';
 import { signEd25519, verifyEd25519 } from './crypto';
 import { openDb } from './db';
 import { HttpError } from './errors';
@@ -26,6 +26,7 @@ export interface PortabilityHost {
   ): {
     slug: string;
     worldTz: string;
+    biome: BiomeId;
     visibility: ClearingVisibility;
     directoryListed: boolean;
     ed25519PublicKey: string;
@@ -37,6 +38,7 @@ export interface PortabilityHost {
     ownerUserId: number;
     dbPath: string;
     worldTz: string;
+    biome: BiomeId;
     visibility: ClearingVisibility;
     directoryListed: boolean;
     ed25519PublicKey: string;
@@ -62,6 +64,7 @@ export function exportClearingBundle(
       exportedAt: new Date().toISOString(),
       slug: src.slug,
       worldTz: src.worldTz,
+      biome: src.biome,
       visibility: src.visibility,
       directoryListed: src.directoryListed,
       ed25519PublicKey: src.ed25519PublicKey,
@@ -104,6 +107,9 @@ export function importClearingBundle(
     throw new HttpError(409, 'slug_taken', 'A clearing with that name already exists.');
   }
   host.validateTimezone(bundle.worldTz);
+  if (bundle.biome !== undefined && !BIOME_IDS.includes(bundle.biome)) {
+    throw new HttpError(400, 'invalid_biome', 'Unknown clearing biome.');
+  }
 
   const visibility: ClearingVisibility = CLEARING_VISIBILITIES.includes(bundle.visibility)
     ? bundle.visibility
@@ -162,6 +168,7 @@ export function importClearingBundle(
     ownerUserId: user.id,
     dbPath,
     worldTz: bundle.worldTz,
+    biome: bundle.biome ?? 'meadow',
     visibility,
     directoryListed: Boolean(bundle.directoryListed),
     ed25519PublicKey: bundle.ed25519PublicKey,

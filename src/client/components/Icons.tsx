@@ -100,6 +100,16 @@ export function ChimeIcon(props: IconProps) {
   );
 }
 
+export function PondIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <ellipse cx="12" cy="15" rx="8.5" ry="4" stroke="currentColor" strokeWidth="1.4" />
+      <ellipse cx="12" cy="15" rx="3.5" ry="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M12 4.5c1.6 2 2.4 3.4 2.4 4.5a2.4 2.4 0 0 1-4.8 0c0-1.1.8-2.5 2.4-4.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function BookIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>

@@ -7,6 +7,8 @@ interface WorldCanvasProps {
   snapshot: WorldSnapshot | null;
   live: LiveState;
   follow: boolean;
+  gentleMotion?: boolean;
+  flashes?: boolean;
   gaze?: GazeMode | null;
   hatchPulseCounter?: number;
   viewPreset?: { id: 'clearing' | 'underground' | 'cosmos' | 'wide'; seq: number } | null;
@@ -22,12 +24,16 @@ interface WorldCanvasProps {
   onHomeChange?: (inside: boolean) => void;
   /** Bump to step back out of the Hollow. */
   leaveHomeSeq?: number;
+  onSelectPond?: () => void;
+  onPondSighting?: (key: string) => void;
 }
 
 export function WorldCanvas({
   snapshot,
   live,
   follow,
+  gentleMotion = false,
+  flashes = false,
   gaze = null,
   hatchPulseCounter = 0,
   viewPreset = null,
@@ -42,6 +48,8 @@ export function WorldCanvas({
   onTapHatchPod,
   onHomeChange,
   leaveHomeSeq = 0,
+  onSelectPond,
+  onPondSighting,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
@@ -55,6 +63,8 @@ export function WorldCanvas({
     onSelectCompanion,
     onTapHatchPod,
     onHomeChange,
+    onSelectPond,
+    onPondSighting,
   });
   callbacksRef.current = {
     onSelectNote,
@@ -66,6 +76,8 @@ export function WorldCanvas({
     onSelectCompanion,
     onTapHatchPod,
     onHomeChange,
+    onSelectPond,
+    onPondSighting,
   };
   const [failed, setFailed] = useState(false);
   const gazeRef = useRef<GazeMode | null>(gaze);
@@ -88,6 +100,8 @@ export function WorldCanvas({
         onSelectCompanion: (id) => callbacksRef.current.onSelectCompanion?.(id),
         onTapHatchPod: () => callbacksRef.current.onTapHatchPod?.(),
         onHomeChange: (inside) => callbacksRef.current.onHomeChange?.(inside),
+        onSelectPond: () => callbacksRef.current.onSelectPond?.(),
+        onPondSighting: (key) => callbacksRef.current.onPondSighting?.(key),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -95,8 +109,8 @@ export function WorldCanvas({
       unsubscribe = live.subscribe((position) => {
         scene?.setTargetPosition(position);
       });
-      unsubscribeNudge = live.subscribeNudge((kind) => {
-        scene?.triggerNudge(kind);
+      unsubscribeNudge = live.subscribeNudge((kind, event) => {
+        scene?.triggerNudge(kind, event);
       });
     } catch (error) {
       console.error('[poppop] could not start the 3D scene', error);
@@ -117,6 +131,9 @@ export function WorldCanvas({
   useEffect(() => {
     sceneRef.current?.setFollow(follow);
   }, [follow]);
+  useEffect(() => {
+    sceneRef.current?.setVisualOptions(gentleMotion, flashes);
+  }, [gentleMotion, flashes]);
 
   useEffect(() => {
     sceneRef.current?.setGazeMode(gaze);

@@ -43,6 +43,7 @@ export interface WakeInput {
   localTimeLabel: string;
   phase: 'night' | 'dawn' | 'morning' | 'afternoon' | 'dusk';
   weather: Weather;
+  skyDescription?: string;
   watchers: number;
   place: string | null;
   mood: string | null;
@@ -65,6 +66,7 @@ export interface WakeInput {
   gazeFrames: { angle: string; caption: string; createdAt: string; filePath: string }[];
   coreProposals: CoreProposal[];
   unseenNudges?: NudgeEvent[];
+  unseenRippleCount?: number;
   visitorTies?: VisitorTie[];
   reactionSummary?: string[];
   neighbors?: NeighborRecord[];
@@ -76,6 +78,7 @@ export interface WakeInput {
   abilities?: CreatureAbility[];
   wardrobe?: WardrobeItem[];
   companions?: CompanionCreature[];
+  nearbyFinds?: { eventKey: string; place: string }[];
 }
 
 export interface ReflectionInput {

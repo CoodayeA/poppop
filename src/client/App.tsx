@@ -16,8 +16,13 @@ import {
   VisitorDetailModal,
 } from './components/Modals';
 import { AuthModal } from './components/AuthModal';
-import { BenchIcon, BookIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, SunIcon } from './components/Icons';
+import { BenchIcon, BookIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SunIcon } from './components/Icons';
 import { LiveState } from './lib/live';
+import { PLACES } from '../shared/catalog';
+import { recordSighting } from './lib/sightings';
+import { mergeLiveSnapshot } from './lib/world-snapshot';
+import { noteSnapshotReceived } from './lib/world-sky';
+import { POND_SPECIES, type PondSpecies } from '../shared/pond';
 import {
   getFriends,
   getMe,
@@ -60,9 +65,9 @@ function mergeOffering(snapshot: WorldSnapshot, offering: Offering): WorldSnapsh
 
 function activityText(snapshot: WorldSnapshot): string {
   if (!snapshot.creature) return snapshot.status === 'genesis' ? 'still becoming…' : 'not here yet';
-  if (snapshot.act?.label) return snapshot.act.label;
   if (snapshot.paused) return 'paused by caretaker';
   if (snapshot.status === 'resting') return 'resting for now';
+  if (snapshot.act?.label) return snapshot.act.label;
   if (snapshot.status === 'quiet') return 'sitting quietly';
   return 'wondering what to do';
 }
@@ -92,6 +97,8 @@ function ClearingScreen({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
   const [follow, setFollow] = useState(false);
+  const [gentleMotion, setGentleMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [flashes, setFlashes] = useState(false);
   const [activeTab, setActiveTab] = useState<PanelTab>('mind');
   const [panelOpen, setPanelOpen] = useState(false);
   const [insideHome, setInsideHome] = useState(false);
@@ -131,6 +138,7 @@ function ClearingScreen({
   // Reset snapshot cleanly when navigating between clearings.
   useEffect(() => {
     gotSnapshot.current = false;
+    live.resetNudges();
     setSnapshot(null);
     setLoadError(null);
     setSelectedVisitor(null);
@@ -142,7 +150,12 @@ function ClearingScreen({
     let cancelled = false;
     getWorld(slug)
       .then((data) => {
-        if (cancelled || gotSnapshot.current) return;
+        if (cancelled) return;
+        noteSnapshotReceived(data.worldTime);
+        if (gotSnapshot.current) {
+          if (data.isOwner) setSnapshot(prev => prev ? { ...prev, isOwner: true } : prev);
+          return;
+        }
         gotSnapshot.current = true;
         if (data.position) live.setPosition(data.position);
         setSnapshot(data);
@@ -165,8 +178,9 @@ function ClearingScreen({
 
     const handle = (message: ServerMessage) => {
       if (message.type === 'snapshot') {
+        noteSnapshotReceived(message.data.worldTime);
         gotSnapshot.current = true;
-        setSnapshot(message.data);
+        setSnapshot(previous => mergeLiveSnapshot(previous, message.data));
         if (message.data.position) live.setPosition(message.data.position);
         return;
       }
@@ -207,7 +221,7 @@ function ClearingScreen({
         return;
       }
       if (message.type === 'nudge') {
-        live.emitNudge(message.data.kind);
+        live.emitNudge(message.data.kind, message.data);
         return;
       }
       if (message.type === 'reactions') {
@@ -364,14 +378,29 @@ function ClearingScreen({
     async (kind: NudgeKind) => {
       try {
         await postNudge(kind, user?.displayName, slug);
-        live.emitNudge(kind);
         notify('A gentle chime echoed across the clearing.');
       } catch (err) {
         notify(err instanceof Error ? err.message : 'The clearing stayed quiet.');
       }
     },
-    [live, notify, slug, user?.displayName],
+    [notify, slug, user?.displayName],
   );
+
+  const watchPond = useCallback(() => {
+    const p = PLACES.pond.feature;
+    setFollow(false);
+    setFocusTarget(prev => ({ x: p.x, y: 0.4, z: p.z, seq: (prev?.seq ?? 0) + 1 }));
+    const requestId = crypto.randomUUID();
+    const finish = live.beginLocalNudge('ripple', requestId);
+    notify('A ripple crosses your view. The resident can keep sleeping.');
+    void postNudge('ripple', user?.displayName, slug, requestId).then(event => {
+      finish(event);
+      notify('Your ripple reached the other visitors. The resident can keep sleeping.');
+    }).catch(() => {
+      finish();
+      notify('A quiet ripple, just in your view. The shared pond is letting the last one settle.');
+    });
+  }, [live, notify, slug, user?.displayName]);
 
   const handleToggleReaction = useCallback(
     async (targetKind: 'artifact' | 'journal' | 'creation', targetId: number, kind: ReactionKind) => {
@@ -489,6 +518,8 @@ function ClearingScreen({
         snapshot={snapshot}
         live={live}
         follow={follow}
+        gentleMotion={gentleMotion}
+        flashes={flashes}
         gaze={gazeMode}
         hatchPulseCounter={hatchPulseCounter}
         viewPreset={viewPreset}
@@ -511,6 +542,11 @@ function ClearingScreen({
         onTapHatchPod={() => setHatchTapCount((c) => c + 1)}
         onHomeChange={setInsideHome}
         leaveHomeSeq={leaveHomeSeq}
+        onSelectPond={watchPond}
+        onPondSighting={(key) => {
+          const species = key.split(':')[0] as PondSpecies;
+          if (POND_SPECIES[species]) recordSighting(snapshot?.slug ?? slug ?? 'home', species, POND_SPECIES[species].description);
+        }}
       />
       <div className="scene-vignette" aria-hidden="true" />
 
@@ -621,6 +657,8 @@ function ClearingScreen({
 
       {snapshot && hasCreature && !insideHome && (
         <div className="view-tools">
+          <button type="button" className="tool-button" aria-pressed={gentleMotion} onClick={() => setGentleMotion(value => !value)}>{gentleMotion ? 'Gentle motion' : 'Motion'}</button>
+          <button type="button" className="tool-button" aria-pressed={flashes} onClick={() => setFlashes(value => !value)}>{flashes ? 'Flashes on' : 'No flashes'}</button>
           <button
             type="button"
             className={`tool-button${follow ? ' active' : ''}`}
@@ -709,6 +747,13 @@ function ClearingScreen({
       )}
 
 
+      {snapshot && hasCreature && !panelOpen && !gazeMode && (
+        <button type="button" className="panel-toggle" onClick={() => setPanelOpen(true)} aria-label="Open field notes">
+          <NoteIcon width={16} height={16} />
+          Field notes
+        </button>
+      )}
+
       {snapshot && (
         <div className="bottom-bar">
           <div className="action-buttons" role="toolbar" aria-label="Visit">
@@ -759,6 +804,11 @@ function ClearingScreen({
               <ChimeIcon width={17} height={17} />
               <span className="label-full">Ring chime</span>
               <span className="label-short">Chime</span>
+            </button>
+            <button type="button" className="btn btn-paper" onClick={watchPond} disabled={!snapshot} title="Watch the pond without waking the resident">
+              <PondIcon width={17} height={17} />
+              <span className="label-full">Watch the pond</span>
+              <span className="label-short">Pond</span>
             </button>
           </div>
           <div className="presence" aria-live="polite">

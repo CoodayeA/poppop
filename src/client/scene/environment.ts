@@ -3,6 +3,8 @@ import { NAV_EDGES, NAV_NODES, distance } from '../../shared/nav';
 import { PLACES, type BiomeId, type NudgeKind, type PlaceId } from '../../shared/catalog';
 import type { WorldState } from '../../shared/types';
 import { canvasTexture, disposeObject3D, flatStandard, mulberry32, pick } from './utils';
+import { LivingPond } from './living-pond';
+import type { SkyState } from '../../shared/world-clock';
 
 interface BiomeTheme {
   turfTop: string;
@@ -267,6 +269,11 @@ export class Environment {
   readonly hatchPodGroup = new THREE.Group();
   /** The Hollow's mound and door; clicking it steps inside. */
   readonly hollowGroup = new THREE.Group();
+  readonly pondGroup = new THREE.Group();
+  private readonly livingPond: LivingPond;
+  private readonly seasonalMaterials: { material: THREE.MeshStandardMaterial; color: THREE.Color; roughness: number }[] = [];
+  private pondMaterial: THREE.MeshStandardMaterial | null = null;
+  private readonly stormGlass = new THREE.Group();
   private readonly theme: BiomeTheme;
   private readonly landRadius: number;
   private readonly turfOverride: string | null;
@@ -307,6 +314,30 @@ export class Environment {
     this.buildBench();
     this.buildWaystone();
     this.buildHatchPod();
+    this.livingPond = new LivingPond(this.seedOffset);
+    this.root.add(this.livingPond.root);
+    const tree = PLACES.old_tree.nav;
+    this.stormGlass.position.set(tree.x + 0.5, 0.2, tree.z);
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#b6e1d9', emissive: '#78b9be', emissiveIntensity: 0.4, roughness: 0.2, metalness: 0.3 });
+    for (let i = 0; i < 3; i++) {
+      const shard = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.45, 5), glassMat);
+      shard.position.set(i * 0.13, i * 0.04, i * 0.08);
+      shard.rotation.z = (i - 1) * 0.4;
+      this.stormGlass.add(shard);
+    }
+    this.stormGlass.visible = false;
+    this.root.add(this.stormGlass);
+    const colors = [this.theme.turfTop, this.theme.patchA, this.theme.patchB, this.theme.tuft, this.theme.leafA, this.theme.leafB, this.theme.leafC, this.theme.hollowMound].map(c => new THREE.Color(c).getHex());
+    const seen = new Set<THREE.Material>();
+    this.root.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      for (const material of Array.isArray(object.material) ? object.material : [object.material]) {
+        if (material instanceof THREE.MeshStandardMaterial && !seen.has(material) && colors.includes(material.color.getHex())) {
+          seen.add(material);
+          this.seasonalMaterials.push({ material, color: material.color.clone(), roughness: material.roughness });
+        }
+      }
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -323,10 +354,45 @@ export class Environment {
       new THREE.CylinderGeometry(R, R * 0.78, 2.4, 28, 2),
       [earth, grass, earthDark],
     );
+    const positions = island.geometry.getAttribute('position');
+    for (let i = 0; i < positions.count; i++) {
+      const x = positions.getX(i), z = positions.getZ(i);
+      const radius = Math.hypot(x, z);
+      if (radius < R * 0.7) continue;
+      const a = Math.atan2(z, x);
+      const contour = 1 + Math.sin(a * 5 + this.seedOffset % 7) * 0.035 + Math.sin(a * 9) * 0.02;
+      positions.setXYZ(i, x * contour, positions.getY(i), z * contour);
+    }
+    island.geometry.computeVertexNormals();
     island.position.y = -1.2;
     island.receiveShadow = true;
     island.castShadow = true;
     this.root.add(island);
+    const rimRand = mulberry32(this.seedOffset + 808);
+    for (let i = 0; i < 18; i++) {
+      const a = i / 18 * Math.PI * 2;
+      const rr = R - 0.8;
+      const mound = new THREE.Mesh(new THREE.SphereGeometry(0.8 + rimRand() * 0.8, 16, 10), grass);
+      mound.scale.set(1.6, 0.4 + rimRand() * 0.35, 1);
+      mound.position.set(Math.cos(a) * rr, -0.1, Math.sin(a) * rr);
+      mound.rotation.y = -a;
+      mound.receiveShadow = true;
+      this.root.add(mound);
+      if (i % 3 === 0 && Math.sin(a) < 0) {
+        const shrub = new THREE.Group();
+        shrub.position.set(Math.cos(a) * (R - 2), 0, Math.sin(a) * (R - 2));
+        cylinder(shrub, 0.13, 0.24, 2, flatStandard(this.theme.bark), 0, 1, 0, 9);
+        const leaves = flatStandard(this.theme.leafB);
+        for (let b = 0; b < 4; b++) {
+          const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.8, 16, 10), leaves);
+          canopy.position.set(Math.sin(b * 2) * 0.5, 1.9 + b * 0.28, Math.cos(b * 2) * 0.4);
+          canopy.scale.set(1.2, 0.8, 1);
+          canopy.castShadow = true;
+          shrub.add(canopy);
+        }
+        this.root.add(shrub);
+      }
+    }
 
     const rock1 = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.77, R * 0.4, 5.2, 14, 2), earthDark);
     rock1.position.y = -4.8;
@@ -561,7 +627,7 @@ export class Environment {
 
   private buildPond(): void {
     const { x, z } = PLACES.pond.feature;
-    const group = new THREE.Group();
+    const group = this.pondGroup;
     group.position.set(x, 0, z);
     this.root.add(group);
 
@@ -577,6 +643,8 @@ export class Environment {
       }),
     );
     water.position.y = 0.04;
+    this.pondMaterial = water.material;
+    water.userData = { kind: 'pond', id: 0 };
     water.receiveShadow = true;
     group.add(water);
 
@@ -1317,7 +1385,32 @@ export class Environment {
     );
   }
 
-  update(elapsed: number, night: number, weather: 'clear' | 'rain', dt = 0.016): void {
+  applyLandscape(sky: SkyState): void {
+    const tones = { spring: '#b2c77b', summer: '#82a75b', autumn: '#be894b', winter: '#9bada0' };
+    const tone = new THREE.Color(tones[sky.season.season]).lerp(new THREE.Color(tones[sky.season.next]), sky.season.blend);
+    for (const { material, color, roughness } of this.seasonalMaterials) {
+      material.color.copy(color).lerp(tone, 0.3).lerp(new THREE.Color('#ecf1eb'), sky.snowCover * 0.85);
+      material.roughness = roughness * (1 - sky.wetness * 0.35);
+    }
+    if (this.pondMaterial) {
+      this.pondMaterial.color.set(sky.pondFrozen ? '#b8dbe1' : this.theme.water);
+      this.pondMaterial.roughness = sky.pondFrozen ? 0.35 : 0.12;
+    }
+    this.livingPond.setFrozen(sky.pondFrozen);
+  }
+
+  pondSighting(nowMs: number) { return this.livingPond.sighting(nowMs); }
+  setStormGlass(visible: boolean, atHome = false): void {
+    this.stormGlass.visible = visible;
+    const place = PLACES[atHome ? 'hollow' : 'old_tree'].nav;
+    this.stormGlass.position.set(place.x + 0.5, 0.2, place.z);
+  }
+  setPondSpecies(species: import('../../shared/pond').PondSpecies | null): void { this.livingPond.setSpecies(species); }
+  setGentleMotion(gentle: boolean): void { this.livingPond.setGentleMotion(gentle); }
+  leapPond(nowMs: number, key: string, species?: import('../../shared/pond').PondSpecies | null): void { this.livingPond.leap(nowMs, key, species); }
+
+  update(elapsed: number, night: number, weather: 'clear' | 'rain', dt = 0.016, nowMs = Date.now()): void {
+    this.livingPond.update(nowMs);
     const lightFactor = 0.12 + Math.max(0, night) * 0.95;
     for (const { light, base } of this.nightLights) {
       light.intensity = 0.05 + base * lightFactor * (weather === 'rain' ? 1.15 : 1);

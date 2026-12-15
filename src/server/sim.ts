@@ -1,6 +1,8 @@
 import { PLACES, PROJECT_KINDS, type PlaceId } from '../shared/catalog';
 import { findPath, NAV_NODES, pathLength, pointAlongPath } from '../shared/nav';
 import type { Project, PublicAct, RawAct, ResolvedAct, Vec2 } from '../shared/types';
+import { MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
+import { activityEventKey } from '../shared/activity-result';
 
 const WALK_SPEED_UNITS_PER_SECOND = 1.3;
 
@@ -10,6 +12,9 @@ const DEFAULT_DURATION: Record<string, number> = {
   sleep: 600,
   eat: 30,
   play: 60,
+  fish: 90,
+  forage: 60,
+  dance: 45,
   tend: 90,
   paint: 120,
   write: 90,
@@ -44,6 +49,12 @@ function actLabel(act: ResolvedAct): string {
       return 'having a snack';
     case 'play':
       return 'playing';
+    case 'fish':
+      return 'fishing by the pond';
+    case 'forage':
+      return `looking for small finds at ${placeName}`;
+    case 'dance':
+      return 'dancing a little dance';
     case 'tend':
       return 'tending the garden';
     case 'paint':
@@ -63,6 +74,12 @@ function targetPlaceFor(raw: RawAct, currentPlace: PlaceId, projects: Project[])
       return 'workshop';
     case 'tend':
       return 'garden';
+    case 'fish':
+      return 'pond';
+    case 'forage':
+      return raw.at ?? 'garden';
+    case 'dance':
+      return raw.at ?? null;
     case 'build': {
       const project = projects.find((p) => p.id === raw.project_id);
       return project ? PROJECT_KINDS[project.kind].place : null;
@@ -200,13 +217,15 @@ export function resolvePlan(rawActs: RawAct[], opts: ResolveOptions): ResolvedPl
   return { acts, startMs, endMs: cursor };
 }
 
-export function toPublicAct(act: ResolvedAct): PublicAct {
+export function toPublicAct(act: ResolvedAct, planId?: number, index?: number): PublicAct {
+  const activityKey = planId === undefined || index === undefined ? undefined : activityEventKey(act.type, planId, index);
   return {
     type: act.type,
     label: act.label ?? actLabel(act),
     place: act.place,
     startedAt: new Date(act.startMs).toISOString(),
     endsAt: new Date(act.endMs).toISOString(),
+    ...(activityKey === undefined ? {} : { activityKey }),
   };
 }
 
@@ -215,6 +234,8 @@ export interface SimHooks {
   onThought: (input: { body: string; planId: number }) => void;
   onPosition: (position: Vec2) => void;
   onPlanFinished: (planId: number) => void;
+  /** `nowMs` is the simulation instant doing the catch-up, which may be well after `act.endMs`. */
+  onActComplete?: (act: ResolvedAct, planId: number, index: number, nowMs: number) => void;
 }
 
 export class Simulation {
@@ -245,8 +266,8 @@ export class Simulation {
   }
 
   getCurrentAct(): PublicAct | null {
-    if (this.index < 0 || this.index >= this.acts.length) return null;
-    return toPublicAct(this.acts[this.index]);
+    if (this.planId === null || this.index < 0 || this.index >= this.acts.length) return null;
+    return toPublicAct(this.acts[this.index], this.planId, this.index);
   }
 
   getEndsAt(): Date | null {
@@ -280,6 +301,9 @@ export class Simulation {
     this.acts = acts;
     this.finished = false;
     const nowMs = now.getTime();
+    acts.forEach((act, index) => {
+      if (act.endMs <= nowMs && act.endMs >= nowMs - MAX_LANDSCAPE_CATCHUP_MS) this.hooks.onActComplete?.(act, planId, index, nowMs);
+    });
     let idx = acts.findIndex((a) => nowMs < a.endMs);
     if (idx === -1) idx = acts.length - 1;
     if (nowMs < acts[idx].startMs) idx = 0;
@@ -326,6 +350,9 @@ export class Simulation {
 
     let transitions = 0;
     while (this.index < this.acts.length && nowMs >= this.acts[this.index].endMs) {
+      if (this.acts[this.index].endMs >= nowMs - MAX_LANDSCAPE_CATCHUP_MS) {
+        this.hooks.onActComplete?.(this.acts[this.index], planId, this.index, nowMs);
+      }
       this.index += 1;
       transitions += 1;
     }
@@ -338,7 +365,7 @@ export class Simulation {
     if (transitions > 0) {
       const act = this.acts[this.index];
       this.place = act.place ?? this.place;
-      this.hooks.onActChange(toPublicAct(act), planId);
+      this.hooks.onActChange(this.getCurrentAct(), planId);
       if (act.thought && act.thought.trim()) {
         this.hooks.onThought({ body: act.thought.trim(), planId });
       }

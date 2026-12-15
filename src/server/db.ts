@@ -413,6 +413,39 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_companions_status ON companions(status);
   `,
+  `
+  CREATE TABLE landscape_traces (
+    event_key TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    summary TEXT NOT NULL
+  );
+  CREATE TABLE activity_outcomes (
+    event_key TEXT PRIMARY KEY,
+    completed_at TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    summary TEXT NOT NULL
+  );
+  CREATE INDEX idx_landscape_traces_created_at ON landscape_traces(created_at);
+  `,
+  `
+  CREATE TABLE landscape_finds (
+    event_key TEXT PRIMARY KEY REFERENCES landscape_traces(event_key),
+    created_at TEXT NOT NULL,
+    owner_id INTEGER,
+    place TEXT NOT NULL,
+    discovered_at TEXT
+  );
+  INSERT INTO landscape_finds (event_key, created_at, place)
+    SELECT event_key, created_at, 'old_tree' FROM landscape_traces WHERE kind = 'storm_glass';
+  `,
+  `
+  CREATE TABLE landscape_pause_intervals (
+    paused_at_ms INTEGER PRIMARY KEY,
+    resumed_at_ms INTEGER NOT NULL
+  );
+  CREATE INDEX idx_unseen_ripples ON nudges(ts) WHERE kind = 'ripple' AND seen_at IS NULL;
+  `,
 ];
 
 export function migrate(db: Db): void {

@@ -76,6 +76,13 @@ export class MockBrain implements Brain {
     const thought = THOUGHTS[n % THOUGHTS.length];
 
     const plan: RawAct[] = [];
+    plan.push(input.nearbyFinds?.length
+      ? { type: 'forage', at: 'old_tree', duration: 30, thought: 'Something blue is resting among the roots. I might take a closer look.' }
+      : n % 3 === 0
+      ? { type: 'fish', duration: 60, thought: 'A patient float does not promise a fish.' }
+      : n % 3 === 1
+        ? { type: 'forage', duration: 45, thought: 'There might be nothing to find, and that is all right.' }
+        : { type: 'dance', duration: 30, thought: 'My feet have a small idea.' });
     const destination = n % 2 === 0 ? 'pond' : input.creature.favoritePlace;
     plan.push({ type: 'go_to', place: destination });
     plan.push({

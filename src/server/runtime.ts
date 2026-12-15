@@ -8,6 +8,11 @@ import { BudgetGuard } from './budget';
 import { RateLimiter } from './rate-limit';
 import { Hub } from './hub';
 import { Simulation, resolvePlan } from './sim';
+import { currentLandscape, landscapeContext, listLandscapeFinds, listLandscapeTraces, settleLandscape } from './landscape';
+import { settleActivity } from './activities';
+import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
+import { pondSpeciesAt } from '../shared/pond';
+import { resumePausedPlan } from './continuity';
 import { assembleReflectionContext, assembleWakeContext, localMoment } from './brain/context';
 import { createBrain } from './brain/index';
 import type { Brain } from './brain/types';
@@ -35,6 +40,7 @@ import {
   MAX_VISITOR_NAME,
   MAX_WORLD_FEATURES,
   MIN_LAND_RADIUS,
+  NUDGE_REQUEST_ID_PATTERN,
   OFFERINGS,
   PLACES,
   type BenchPolicy,
@@ -116,6 +122,7 @@ interface CommitInput {
   markSeenNoteIds: number[];
   markSeenOfferingIds: number[];
   markSeenNudgeIds: number[];
+  rippleBatch?: repo.RippleBatch;
   markSeenPostcardIds: number[];
   selectedMemoryIds: number[];
   seenGazeFrameIds: number[];
@@ -225,6 +232,7 @@ export class Runtime {
   private benchPolicy: BenchPolicy;
   private readonly benchCooldownMs: number;
   private paused: boolean;
+  private pauseVersion = 0;
   private readonly lazyTick: boolean;
   private readonly onSocialAction?: (fromSlug: string, social: SocialRequest) => Promise<void>;
   private readonly onGenesisComplete?: (slug: string) => void;
@@ -240,10 +248,12 @@ export class Runtime {
   private readonly researchRunner: ResearchRunner;
   private readonly gazeRunner: GazeRunner;
 
-  private status: WorldStatus = 'awake';
+  private status: Exclude<WorldStatus, 'sleeping'> = 'awake';
+  private lastBroadcastStatus: WorldStatus = 'awake';
   private weather: Weather = 'clear';
   private started = false;
   private busy = false;
+  private landscapeSnapshotQueued = false;
   private genesisInFlight = false;
   private failureCount = 0;
   private lastWakeStartedAt = 0;
@@ -291,8 +301,10 @@ export class Runtime {
     this.brain = explicitBrain ?? createBrain(config, opts.providerConfig, opts.genesisWhisper);
     this.budget = new BudgetGuard(db, config);
     this.sim = new Simulation({
+      onActComplete: (act, planId, index, nowMs) => this.completeActivity(act, planId, index, nowMs),
       onActChange: (act) => {
         this.hub.broadcast({ type: 'act', data: act });
+        if (this.getStatus() !== this.lastBroadcastStatus) this.broadcastMeta();
       },
       onThought: ({ body, planId }) => {
         const thought = repo.addThought(this.db, { body, planId });
@@ -371,6 +383,13 @@ export class Runtime {
 
   setPaused(paused: boolean): void {
     if (this.paused === paused) return;
+    const now = new Date();
+    if (paused) {
+      this.sim.tick(now);
+      this.ensureWeather(now, false);
+      repo.setMeta(this.db, 'administrative_paused_at', String(now.getTime()));
+      this.pauseVersion += 1;
+    }
     this.paused = paused;
     if (paused) {
       if (this.wakeTimer) {
@@ -382,13 +401,18 @@ export class Runtime {
       this.broadcastSnapshot();
       return;
     }
+    const resumed = resumePausedPlan(this.db, now.getTime());
     if (repo.getCreature(this.db)) {
       this.status = 'awake';
-      this.broadcastMeta();
+      if (resumed?.resolved) this.sim.activatePlan(resumed.id, resumed.resolved, now);
+      this.ensureWeather(now, false);
+      if (this.getStatus() !== this.lastBroadcastStatus) this.broadcastMeta();
       this.broadcastSnapshot();
       if (!this.sim.isActive()) this.queueWake('resume');
-    } else if (this.started && !this.genesisInFlight) {
-      void this.runGenesis();
+    } else {
+      this.ensureWeather(now, false);
+      this.broadcastSnapshot();
+      if (this.started && !this.genesisInFlight) void this.runGenesis();
     }
   }
 
@@ -408,17 +432,20 @@ export class Runtime {
     this.started = true;
 
     const now = new Date();
-    this.ensureWeather(now, false);
+    if (this.paused && repo.getMeta(this.db, 'administrative_paused_at') === null) {
+      repo.setMeta(this.db, 'administrative_paused_at', String(now.getTime()));
+    }
+    if (!this.paused && repo.getMeta(this.db, 'administrative_paused_at') !== null) resumePausedPlan(this.db, now.getTime());
 
     this.tickTimer = setInterval(() => {
-      if (!this.lazyTick || this.hub.count() > 0) {
+      if (!this.paused && (!this.lazyTick || this.hub.count() > 0)) {
         this.sim.tick(new Date());
       }
     }, TICK_MS);
 
     if (this.lazyTick) {
       this.lazyPlanTimer = setInterval(() => {
-        if (this.hub.count() === 0) {
+        if (!this.paused && this.hub.count() === 0) {
           this.sim.tick(new Date());
         }
       }, LAZY_PLAN_POLL_MS);
@@ -448,8 +475,10 @@ export class Runtime {
       this.proposalRunner.pollResults();
     }
 
+    const simulationNow = this.paused ? new Date(Number(repo.getMeta(this.db, 'administrative_paused_at') ?? now.getTime())) : now;
     const creature = repo.getCreature(this.db);
     if (!creature) {
+      this.ensureWeather(now, false, simulationNow);
       this.status = 'genesis';
       this.sim.setRestingPlace('hollow');
       this.broadcastMeta();
@@ -461,17 +490,23 @@ export class Runtime {
     repo.pruneHistory(this.db);
 
     this.status = this.paused ? 'resting' : 'awake';
-    const active = repo.getActivePlan(this.db, now.toISOString());
+    const active = repo.getActivePlan(this.db, simulationNow.toISOString());
     if (active && active.resolved && active.resolved.length > 0) {
-      this.sim.activatePlan(active.id, active.resolved, now);
-      return;
+      this.sim.activatePlan(active.id, active.resolved, simulationNow);
+    } else {
+      const latest = repo.getLatestPlan(this.db);
+      const nowMs = simulationNow.getTime();
+      (latest?.resolved ?? [])
+        .map((act, index) => ({ act, index }))
+        .filter(({ act }) => act.endMs <= nowMs && act.endMs >= nowMs - MAX_LANDSCAPE_CATCHUP_MS)
+        .sort((a, b) => a.act.endMs - b.act.endMs)
+        .forEach(({ act, index }) => this.completeActivity(act, latest!.id, index, nowMs));
+      const lastAct = latest?.resolved?.[latest.resolved.length - 1];
+      const place = (lastAct?.place ?? creature.favoritePlace) as PlaceId;
+      this.sim.setRestingPlace(place);
+      if (!this.paused) this.queueWake('startup');
     }
-
-    const latest = repo.getLatestPlan(this.db);
-    const lastAct = latest?.resolved?.[latest.resolved.length - 1];
-    const place = (lastAct?.place ?? creature.favoritePlace) as PlaceId;
-    this.sim.setRestingPlace(place);
-    if (!this.paused) this.queueWake('startup');
+    this.ensureWeather(now, false, simulationNow);
   }
 
   stop(): void {
@@ -504,6 +539,9 @@ export class Runtime {
   }
 
   getStatus(): WorldStatus {
+    if (this.status !== 'genesis' && this.status !== 'resting' && this.sim.getCurrentAct()?.type === 'sleep') {
+      return 'sleeping';
+    }
     return this.status;
   }
 
@@ -557,20 +595,29 @@ export class Runtime {
   // -------------------------------------------------------------------------
   // weather
 
-  private ensureWeather(now: Date, broadcast: boolean): void {
-    const day = DateTime.fromJSDate(now, { zone: this.config.worldTz }).toISODate() ?? '';
-    const storedDay = repo.getMeta(this.db, 'weather_day');
-    let stored = repo.getMeta(this.db, 'weather') as Weather | null;
-    if (storedDay !== day || !stored) {
-      stored = Math.random() < 0.22 ? 'rain' : 'clear';
-      repo.setMeta(this.db, 'weather_day', day);
-      repo.setMeta(this.db, 'weather', stored);
-    }
-    const next = stored === 'rain' ? 'rain' : 'clear';
+  private completeActivity(act: ResolvedAct, planId: number, index: number, catchUpNowMs: number): void {
+    const context = landscapeContext(this.db, this.slug, this.biome, this.config.worldTz);
+    const landscapeChanged = settleLandscape(this.db, context, act.endMs, catchUpNowMs - MAX_LANDSCAPE_CATCHUP_MS);
+    const { findChanged } = settleActivity(this.db, context, act, planId, index);
+    if ((!landscapeChanged && !findChanged) || this.landscapeSnapshotQueued) return;
+    this.landscapeSnapshotQueued = true;
+    // The completion hook runs before Simulation installs the next act.
+    queueMicrotask(() => {
+      if (!this.landscapeSnapshotQueued) return;
+      this.landscapeSnapshotQueued = false;
+      if (this.started) this.hub.broadcast({ type: 'snapshot', data: this.buildSnapshot({}, new Date()) });
+    });
+  }
+
+  private ensureWeather(now: Date, broadcast: boolean, settleThrough = this.paused ? null : now): void {
+    const landscape = currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime());
+    const landscapeChanged = settleThrough !== null && settleLandscape(this.db, landscape.context, settleThrough.getTime());
+    const next = legacyWeather(landscape.sky.weather.condition);
     if (next !== this.weather) {
       this.weather = next;
       if (broadcast) this.broadcastMeta();
     }
+    if (broadcast && landscapeChanged) this.broadcastSnapshot();
   }
 
   // -------------------------------------------------------------------------
@@ -584,10 +631,13 @@ export class Runtime {
 
   getSnapshot(opts: { isOwner?: boolean } = {}): WorldSnapshot {
     const now = new Date();
-    if (this.started && this.lazyTick && this.sim.isActive()) {
+    if (!this.paused && this.started && this.lazyTick && this.sim.isActive()) {
       this.sim.tick(now);
     }
+    return this.buildSnapshot(opts, now);
+  }
 
+  private buildSnapshot(opts: { isOwner?: boolean }, now: Date): WorldSnapshot {
     const artifacts = repo.listArtifacts(this.db, 100).map((a) => ({
       ...a,
       imageUrl: this.rewriteApiUrl(a.imageUrl),
@@ -609,10 +659,13 @@ export class Runtime {
       biome: this.biome,
       paused: this.paused,
       creature: null,
-      status: this.status,
+      status: this.getStatus(),
       mood: repo.getMood(this.db),
       weather: this.weather,
       worldTime: now.toISOString(),
+      landscape: currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime()),
+      landscapeTraces: listLandscapeTraces(this.db),
+      landscapeFinds: listLandscapeFinds(this.db),
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -705,13 +758,16 @@ export class Runtime {
   }
 
   broadcastSnapshot(): void {
-    this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
+    const data = this.getSnapshot();
+    this.landscapeSnapshotQueued = false;
+    this.hub.broadcast({ type: 'snapshot', data });
   }
 
   broadcastMeta(): void {
+    this.lastBroadcastStatus = this.getStatus();
     this.hub.broadcast({
       type: 'meta',
-      data: { status: this.status, mood: repo.getMood(this.db), weather: this.weather },
+      data: { status: this.lastBroadcastStatus, mood: repo.getMood(this.db), weather: this.weather },
     });
   }
 
@@ -777,7 +833,7 @@ export class Runtime {
       return;
     }
 
-    this.status = 'awake';
+    this.status = this.paused ? 'resting' : 'awake';
     const creature = repo.getCreature(this.db);
     if (creature) this.sim.setCenterPosition();
     this.log(`genesis complete: ${identity.name} the ${identity.species}${usedFallback ? ' (fallback)' : ''}`);
@@ -839,22 +895,22 @@ export class Runtime {
     }, Math.max(0, delay));
   }
 
-  private recordUsage(kind: string, usage: BrainUsage, now: Date): void {
+  private recordUsage(kind: string, usage: BrainUsage, now: Date, brain = this.brain): void {
     repo.addUsage(this.db, {
       kind,
-      model: this.brain.model,
+      model: brain.model,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
       ts: now.toISOString(),
     });
   }
 
-  private recordErrorUsage(kind: string, error: unknown, now: Date): void {
-    if (this.brain.mode !== 'live') return;
+  private recordErrorUsage(kind: string, error: unknown, now: Date, brain = this.brain): void {
+    if (brain.mode !== 'live') return;
     if (error instanceof BrainValidationError || (error instanceof LlmError && error.usage)) {
       const usage = error.usage;
       if (usage && usage.inputTokens + usage.outputTokens > 0) {
-        this.recordUsage(kind, usage, now);
+        this.recordUsage(kind, usage, now, brain);
       }
     }
   }
@@ -872,11 +928,16 @@ export class Runtime {
     return wakes >= REFLECTION_MIN_WAKES;
   }
 
-  private async maybeReflect(creature: CreatureRecord | null, now: Date): Promise<void> {
+  private canFinishWake(pauseVersion: number): boolean {
+    return this.started && !this.paused && pauseVersion === this.pauseVersion;
+  }
+
+  private async maybeReflect(creature: CreatureRecord | null, now: Date, pauseVersion: number): Promise<void> {
     if (!creature) return;
     if (!this.shouldReflect(creature.createdAt, now)) return;
     this.lastReflectAttemptAt = now.getTime();
-    if (this.brain.mode === 'live' && !this.budget.check(now).allowed) return;
+    const brain = this.brain;
+    if (brain.mode === 'live' && !this.budget.check(now).allowed) return;
 
     try {
       const assembled = assembleReflectionContext({
@@ -885,9 +946,10 @@ export class Runtime {
         creature,
         now,
       });
-      const result = await this.brain.reflect(assembled.input, assembled.prompts);
+      const result = await brain.reflect(assembled.input, assembled.prompts);
       const finishedAt = new Date();
-      if (this.brain.mode === 'live') this.recordUsage('reflection', result.usage, finishedAt);
+      if (brain.mode === 'live') this.recordUsage('reflection', result.usage, finishedAt, brain);
+      if (!this.canFinishWake(pauseVersion)) return;
       const ts = finishedAt.toISOString();
       transactional(this.db, () => {
         repo.applyReflection(this.db, result.data, ts);
@@ -902,7 +964,7 @@ export class Runtime {
       });
       this.log('reflection complete');
     } catch (error) {
-      this.recordErrorUsage('reflection', error, new Date());
+      this.recordErrorUsage('reflection', error, new Date(), brain);
       this.warn('reflection failed:', errorMessage(error));
     }
   }
@@ -910,6 +972,7 @@ export class Runtime {
   private async runWake(trigger: string): Promise<void> {
     if (this.busy || this.genesisInFlight || this.paused) return;
     if (!this.started) return;
+    const pauseVersion = this.pauseVersion;
     this.busy = true;
     this.lastWakeStartedAt = Date.now();
 
@@ -920,7 +983,8 @@ export class Runtime {
       const wakeNow = new Date();
       if (!this.budgetAllowed(wakeNow)) return;
 
-      await this.maybeReflect(creature, new Date());
+      await this.maybeReflect(creature, wakeNow, pauseVersion);
+      if (!this.canFinishWake(pauseVersion)) return;
 
       const now = new Date();
       if (!this.budgetAllowed(now)) return;
@@ -930,6 +994,7 @@ export class Runtime {
         mood: repo.getMood(this.db),
         weather: this.weather,
         watchers: this.hub.count(),
+        skyDescription: describeSky(currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime()).sky),
       };
       const assembled = assembleWakeContext({
         db: this.db,
@@ -942,16 +1007,18 @@ export class Runtime {
 
       const wakeEpoch = assembled.input.evolution?.epoch ?? 0;
 
+      const brain = this.brain;
       let result;
       try {
-        result = await this.brain.wake(assembled.input, assembled.prompts);
+        result = await brain.wake(assembled.input, assembled.prompts);
       } catch (error) {
-        this.recordErrorUsage('wake', error, new Date());
+        this.recordErrorUsage('wake', error, new Date(), brain);
         throw error;
       }
 
       const finishedAt = new Date();
-      if (this.brain.mode === 'live') this.recordUsage('wake', result.usage, finishedAt);
+      if (brain.mode === 'live') this.recordUsage('wake', result.usage, finishedAt, brain);
+      if (!this.canFinishWake(pauseVersion)) return;
 
       const pendingGifts: { toHandle: string; outfit: OutfitSpec; note?: string }[] = [];
       const committed = this.commitResponse(
@@ -959,12 +1026,13 @@ export class Runtime {
           response: result.data,
           trigger,
           kind: 'wake',
-          model: this.brain.model,
+          model: brain.model,
           usage: result.usage,
           now: finishedAt,
           markSeenNoteIds: assembled.unseenNoteIds,
           markSeenOfferingIds: assembled.unseenOfferingIds,
           markSeenNudgeIds: assembled.unseenNudgeIds,
+          rippleBatch: assembled.rippleBatch,
           markSeenPostcardIds: assembled.unseenPostcardIds,
           selectedMemoryIds: assembled.selectedMemoryIds,
           seenGazeFrameIds: assembled.seenGazeFrameIds,
@@ -977,6 +1045,7 @@ export class Runtime {
       this.sim.activatePlan(committed.planId, committed.resolved, finishedAt);
       this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
       this.broadcastMeta();
+      if (!this.canFinishWake(pauseVersion)) return;
       if (result.data.atelier && canUseAction(wakeEpoch, 'atelier')) {
         const req = canUseAction(wakeEpoch, 'atelier_free_coords')
           ? result.data.atelier
@@ -1002,11 +1071,12 @@ export class Runtime {
         }
       }
     } catch (error) {
+      if (!this.canFinishWake(pauseVersion)) return;
       this.failureCount += 1;
       this.warn(`wake failed (${trigger}):`, errorMessage(error));
       this.status = 'quiet';
       try {
-        await this.applyFallback(new Date());
+        this.applyFallback(new Date());
       } catch (fallbackError) {
         this.warn('fallback plan failed:', errorMessage(fallbackError));
         this.scheduleRetry();
@@ -1015,6 +1085,7 @@ export class Runtime {
       this.broadcastMeta();
     } finally {
       this.busy = false;
+      if (pauseVersion !== this.pauseVersion) this.queueWake('resume');
     }
   }
 
@@ -1026,7 +1097,7 @@ export class Runtime {
     }, delayMs);
   }
 
-  private async applyFallback(now: Date): Promise<void> {
+  private applyFallback(now: Date): void {
     const phase = localMoment(now, this.config.worldTz).phase;
     const retrySeconds = Math.min(900, 60 * 2 ** Math.min(Math.max(this.failureCount - 1, 0), 4));
     const response = fallbackWakeResponse(phase, repo.getMood(this.db), retrySeconds);
@@ -1262,6 +1333,7 @@ export class Runtime {
       if (markNoteIds.size > 0) repo.markNotesSeen(this.db, [...markNoteIds], ts);
       if (markOfferingIds.size > 0) repo.markOfferingsSeen(this.db, [...markOfferingIds], ts);
       if (input.markSeenNudgeIds.length > 0) repo.markNudgesSeen(this.db, input.markSeenNudgeIds, ts);
+      if (input.rippleBatch?.count) repo.markRippleBatchSeen(this.db, input.rippleBatch, ts);
       if (input.markSeenPostcardIds.length > 0) repo.markPostcardsSeen(this.db, input.markSeenPostcardIds, ts);
       if (input.selectedMemoryIds.length > 0) repo.markMemoriesRecalled(this.db, input.selectedMemoryIds, ts);
       if (input.seenGazeFrameIds.length > 0) repo.markGazeFramesSeen(this.db, input.seenGazeFrameIds, ts);
@@ -1821,6 +1893,7 @@ export class Runtime {
     visitorName?: string | null;
     actorKey: string;
     now?: Date;
+    requestId?: string;
   }): NudgeEvent {
     const now = input.now ?? new Date();
     const last = this.nudgeHits.get(input.actorKey) ?? 0;
@@ -1837,12 +1910,17 @@ export class Runtime {
       }
     }
     const name = input.visitorName ? sanitizeText(input.visitorName, MAX_VISITOR_NAME) || null : null;
-    const nudge = repo.addNudge(this.db, {
+    const nudge: NudgeEvent = repo.addNudge(this.db, {
       kind: input.kind,
       visitorName: name,
       actorKey: input.actorKey,
       ts: now.toISOString(),
     });
+    if (input.kind === 'ripple') {
+      const { context } = currentLandscape(this.db, this.slug, this.biome, this.config.worldTz, now.getTime());
+      nudge.pondSpecies = pondSpeciesAt(context, now.getTime());
+    }
+    if (input.requestId !== undefined && NUDGE_REQUEST_ID_PATTERN.test(input.requestId)) nudge.requestId = input.requestId;
     this.hub.broadcast({ type: 'nudge', data: nudge });
     return nudge;
   }
@@ -1903,7 +1981,7 @@ export class Runtime {
     if (this.paused || this.status === 'resting') {
       throw new HttpError(409, 'resting', `${creature.name} is resting right now.`);
     }
-    if (this.sim.getCurrentAct()?.type === 'sleep') {
+    if (this.getStatus() === 'sleeping') {
       throw new HttpError(409, 'sleeping', `${creature.name} is asleep right now.`);
     }
     if (this.getActiveBenchPublic(now)) {
@@ -2082,6 +2160,10 @@ export class Runtime {
     if (this.paused || this.status === 'resting') {
       return { ok: false, reason: `${creature.name} is resting right now.` };
     }
+    if (this.started) this.sim.tick(now);
+    if (this.getStatus() === 'sleeping') {
+      return { ok: false, reason: `${creature.name} is asleep right now.` };
+    }
     if (this.getActiveBenchPublic(now)) {
       return { ok: false, reason: `${creature.name} is sitting at the tea bench.` };
     }
@@ -2120,12 +2202,14 @@ export class Runtime {
     if (!this.brain.visitTurn) {
       throw new HttpError(501, 'visit_unsupported', 'This mind does not support neighbor visits.');
     }
+    if (this.paused) throw visitPausedError(creature.name);
     if (this.brain.mode === 'live' && !this.budget.check(now).allowed) {
       throw new HttpError(429, 'budget_resting', `${creature.name} is resting its mind for a while.`);
     }
 
     const profile = repo.getProfile(this.db);
     const beliefs = repo.getBeliefs(this.db);
+    const pauseVersion = this.pauseVersion;
 
     let result;
     try {
@@ -2153,6 +2237,7 @@ export class Runtime {
     if (this.brain.mode === 'live') {
       this.recordUsage('visit', result.usage, finishedAt);
     }
+    if (this.paused || pauseVersion !== this.pauseVersion) throw visitPausedError(creature.name);
     if (result.data.mood) {
       repo.setMood(this.db, result.data.mood);
       this.broadcastMeta();
@@ -2172,6 +2257,10 @@ export class Runtime {
   getPlaceName(place: PlaceId | null): string | null {
     return place ? PLACES[place].name : null;
   }
+}
+
+function visitPausedError(name: string): HttpError {
+  return new HttpError(409, 'clearing_resting', `${name} is resting right now.`);
 }
 
 // Re-exported type alias for callers that need to talk about a persisted creature.

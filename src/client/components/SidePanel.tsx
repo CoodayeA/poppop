@@ -4,6 +4,9 @@ import { OFFERINGS, PLACES, PROJECT_KINDS, REACTION_KINDS, REACTION_META, type R
 import { capitalize, formatAge, formatDateTime, formatRelative } from '../lib/format';
 import { navigate } from '../lib/router';
 import { CloseIcon } from './Icons';
+import { describeSky, moonPhaseName } from '../../shared/world-clock';
+import { readSightings } from '../lib/sightings';
+import { useWorldSky } from '../lib/world-sky';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
 
@@ -932,6 +935,18 @@ function WorldTab({
   const expeditions = snapshot.expeditions ?? [];
   const companions = snapshot.companions ?? [];
   const creatureName = snapshot.creature?.name ?? 'Your PopPop';
+  const sky = useWorldSky(snapshot);
+  const [sightings, setSightings] = useState(() => readSightings(snapshot.slug ?? 'home'));
+  useEffect(() => {
+    const refresh = () => setSightings(readSightings(snapshot.slug ?? 'home'));
+    refresh();
+    window.addEventListener('poppop:sightings', refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener('poppop:sightings', refresh);
+      window.removeEventListener('storage', refresh);
+    };
+  }, [snapshot.slug]);
 
   const kindBadge: Record<string, string> = {
     island: 'Island',
@@ -945,6 +960,24 @@ function WorldTab({
     <div className="tab-content">
       <section className="panel-section first">
         <h2 className="eyebrow">World &amp; Firmament</h2>
+        {sky && (
+          <div className="panel-section">
+            <h3>Under this sky</h3>
+            <p>{describeSky(sky)}.</p>
+            <p className="empty-note">Day {sky.season.dayOfSeason} of {sky.season.season} · {moonPhaseName(sky.bodies.moonPhase)}</p>
+          </div>
+        )}
+        <div className="panel-section">
+          <h3>Field Notes</h3>
+          <p className="empty-note">Your sightings stay in this browser. Watching does not interrupt the resident.</p>
+          {sightings.length ? sightings.map(s => <p key={s.key}><svg width="32" height="20" viewBox="0 0 32 20" aria-hidden="true"><path d="M24 10 31 4v12z" fill="#799ba0"/><ellipse cx="14" cy="10" rx="12" ry="7" fill="#b7dce4"/><circle cx="6" cy="8" r="2" fill="#334e56"/></svg> {s.description} <small>{formatRelative(s.ts)}</small></p>) : <p className="empty-note">Watch the pond awhile. There is no checklist to finish.</p>}
+          {(snapshot.landscapeTraces ?? []).length > 0 && <h3>While you were away</h3>}
+          {(snapshot.landscapeTraces ?? []).map(trace => {
+            const find = snapshot.landscapeFinds?.find(item => item.eventKey === trace.eventKey);
+            const place = PLACES[find?.place ?? 'old_tree'].nav;
+            return <p key={trace.eventKey}>{find?.discoveredAt ? 'A glass branch found beneath the old tree now rests at home.' : trace.summary} {onFocusPoint && <button type="button" className="btn-inline" onClick={() => onFocusPoint(place.x, 0.4, place.z)}>Find the trace</button>}</p>;
+          })}
+        </div>
         <div className="world-stat-row">
           <div className="world-stat-pill">
             <span>Land radius</span>
@@ -1090,7 +1123,7 @@ export function SidePanel({
   }, [activeTab]);
 
   return (
-    <aside className={`panel${open ? ' open' : ''}`} aria-label="Field notes">
+    <aside className={`panel${open ? ' open' : ''}`} aria-label="Field notes" inert={!open}>
       <div className="panel-head">
         <span className="kicker">Field notes</span>
         <button type="button" className="panel-close" onClick={onClose} aria-label="Close field notes">

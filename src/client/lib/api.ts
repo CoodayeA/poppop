@@ -74,11 +74,12 @@ export function postOffering(input: OfferingInput, slug?: string): Promise<Offer
   });
 }
 
-export function postNudge(kind: NudgeKind, name?: string, slug?: string): Promise<NudgeEvent> {
+export function postNudge(kind: NudgeKind, name?: string, slug?: string, requestId?: string): Promise<NudgeEvent> {
   return request<NudgeEvent>(`${clearingApiBase(slug)}/nudges`, {
     method: 'POST',
+    signal: AbortSignal.timeout(10_000),
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ kind, name }),
+    body: JSON.stringify({ kind, name, requestId }),
   });
 }
 

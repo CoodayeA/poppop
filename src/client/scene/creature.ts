@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GrowthStage } from '../../shared/catalog';
-import type { CreatureAbility, CreatureRecord, OutfitSpec } from '../../shared/types';
-import { flatStandard } from './utils';
+import type { CreatureAbility, CreatureRecord, OutfitSpec, PublicAct } from '../../shared/types';
+import { disposeObject3D, flatStandard } from './utils';
 
 const SIZE_SCALE: Record<string, number> = { tiny: 0.86, small: 1.0, medium: 1.13 };
 const GROWTH_SCALE: Record<GrowthStage, number> = {
@@ -63,6 +63,14 @@ export class Creature {
   private readonly abilities: CreatureAbility[];
   private eyeBaseScaleY = 1.15;
   private actType: string | null = null;
+  private activityProp: THREE.Group | null = null;
+  private fishingFloat: THREE.Mesh | null = null;
+  private fishingLine: THREE.Line | null = null;
+  private releasedFish: THREE.Mesh | null = null;
+  private actTiming: Pick<PublicAct, 'startedAt' | 'endsAt'> | null = null;
+  private fishingState = { caught: false, frozen: false };
+  private actElapsed = 0;
+  private paused = false;
   private faceDir = 0;
   private readonly baseSizeScale: number;
   private growthScale = 1;
@@ -85,8 +93,52 @@ export class Creature {
     this.root.scale.setScalar(this.baseSizeScale * this.growthScale * this.giantBoost * 1.32);
   }
 
-  setAct(actType: string | null): void {
+  setAct(actType: string | null, timing?: Pick<PublicAct, 'startedAt' | 'endsAt'> | null, fishing = { caught: false, frozen: false }): void {
+    this.actTiming = timing ?? null;
+    this.fishingState = fishing;
+    if (actType === this.actType) return;
+    if (this.activityProp) {
+      this.root.remove(this.activityProp);
+      disposeObject3D(this.activityProp);
+      this.activityProp = null;
+      this.fishingFloat = null;
+      this.fishingLine = null;
+      this.releasedFish = null;
+    }
     this.actType = actType;
+    this.actElapsed = 0;
+    if (actType === 'fish') {
+      const prop = new THREE.Group();
+      const rod = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.028, 2.2, 7), flatStandard('#9c7546'));
+      rod.position.set(0.45, 1.15, 0.75);
+      rod.rotation.x = 0.65;
+      rod.castShadow = true;
+      const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0.45, 2.03, 1.42), new THREE.Vector3(0.45, 0.1, 2.1)]);
+      const line = new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: '#e5e3c6', transparent: true, opacity: 0.8 }));
+      line.name = 'fishing-line';
+      const float = new THREE.Mesh(new THREE.SphereGeometry(0.09, 10, 7), flatStandard('#e99871'));
+      float.name = 'fishing-float';
+      float.position.set(0.45, 0.1, 2.1);
+      const fish = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 7), flatStandard('#b7dce4'));
+      fish.name = 'released-fish';
+      fish.scale.set(0.6, 0.7, 1.5);
+      fish.visible = false;
+      prop.add(rod, line, float, fish);
+      this.root.add(prop);
+      this.activityProp = prop;
+      this.fishingFloat = float;
+      this.fishingLine = line;
+      this.releasedFish = fish;
+    }
+    if (actType === 'forage' || actType === 'eat') {
+      const prop = new THREE.Group();
+      const basket = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.085, 8, 16), flatStandard('#ba915a'));
+      basket.rotation.x = Math.PI / 2;
+      basket.position.set(0.55, 0.25, 0.4);
+      prop.add(basket);
+      this.root.add(prop);
+      this.activityProp = prop;
+    }
   }
 
   /** A point just above the top of the head, for floating bubbles. */
@@ -96,6 +148,8 @@ export class Creature {
     target.y += 0.95 * this.root.scale.y;
     return target;
   }
+
+  setPaused(paused: boolean): void { this.paused = paused; }
 
   setGrowthStage(stage: GrowthStage | null): void {
     const next = stage ? GROWTH_SCALE[stage] ?? 1 : 1;
@@ -594,17 +648,44 @@ export class Creature {
     }
   }
 
-  update(elapsed: number, _dt: number): void {
+  update(elapsed: number, _dt: number, worldNow = Date.now()): void {
+    if (this.paused) return;
+    this.actElapsed = this.actTiming ? Math.max(0, (worldNow - Date.parse(this.actTiming.startedAt)) / 1000) : this.actElapsed + _dt;
     const act = this.actType;
     const isSleeping = act === 'sleep';
     const isWalking = act === 'walk';
-    const isBusy = act === 'paint' || act === 'build';
+    const isBusy = act === 'paint' || act === 'build' || act === 'write' || act === 'tend';
     const isThinking = act === 'think';
 
     let bob = Math.sin(elapsed * 1.6) * 0.015;
     if (isWalking) bob = Math.abs(Math.sin(elapsed * 6.2)) * 0.075;
     if (isSleeping) bob = Math.sin(elapsed * 0.8) * 0.012 - 0.08;
     if (isBusy) bob = Math.abs(Math.sin(elapsed * 3.4)) * 0.025;
+    if (act === 'dance' || act === 'play') bob = Math.abs(Math.sin(elapsed * 4.5)) * 0.22;
+    if (act === 'forage' || act === 'tend') bob = -0.08 + Math.sin(elapsed * 2.1) * 0.05;
+    if (this.fishingFloat && this.activityProp) {
+      const beat = this.actElapsed % 10;
+      const remaining = this.actTiming ? (Date.parse(this.actTiming.endsAt) - worldNow) / 1000 : Infinity;
+      const cast = Math.min(1, beat / 1.5);
+      const reel = remaining < 3 ? Math.max(0, remaining / 3) : beat > 7 ? Math.max(0, 1 - (beat - 7) / 2.5) : 1;
+      this.fishingFloat.visible = !this.fishingState.frozen;
+      this.fishingFloat.position.z = 0.75 + 1.35 * cast * reel;
+      this.fishingFloat.position.y = 0.1 + (beat < 1.5 ? Math.sin(cast * Math.PI) * 0.65 : reel < 1 ? (1 - reel) * 0.5 : Math.sin(this.actElapsed * 2.4) * 0.035 - (this.fishingState.caught && remaining > 5 && remaining < 6 ? 0.08 : 0));
+      if (this.fishingLine) {
+        this.fishingLine.visible = !this.fishingState.frozen;
+        const positions = this.fishingLine.geometry.getAttribute('position');
+        positions.setXYZ(1, this.fishingFloat.position.x, this.fishingFloat.position.y, this.fishingFloat.position.z);
+        positions.needsUpdate = true;
+        this.fishingLine.geometry.computeBoundingSphere();
+      }
+      this.activityProp.rotation.x = reel < 1 ? -(1 - reel) * 0.25 : 0;
+      if (this.releasedFish) {
+        this.releasedFish.visible = this.fishingState.caught && !this.fishingState.frozen && remaining > 0 && remaining < 1;
+        const release = Math.max(0, Math.min(1, 1 - remaining));
+        this.releasedFish.position.set(0.45, 0.2 + Math.sin(release * Math.PI) * 0.7, 0.8 + release * 1.8);
+        this.releasedFish.rotation.x = release * Math.PI;
+      }
+    }
     this.rig.position.y = bob + (isSleeping ? 0 : this.levitateOffset);
 
     for (const orb of this.orbiters) {
@@ -619,9 +700,16 @@ export class Creature {
 
     this.rig.rotation.z = isWalking ? Math.sin(elapsed * 6.2) * 0.035 : 0;
     this.rig.rotation.x = isWalking ? 0.04 : 0;
+    this.rig.rotation.y = act === 'dance' ? (this.actElapsed % 10 > 4 && this.actElapsed % 10 < 7 ? ((this.actElapsed % 10 - 4) / 3) * Math.PI * 2 : 0) : 0;
+    if (act === 'dance' || act === 'play') this.rig.rotation.z = Math.sin(elapsed * 4.5) * 0.16;
+    if (act === 'forage' || act === 'tend') this.rig.rotation.x = 0.2 + Math.sin(elapsed * 2.1) * 0.12;
+    if (act === 'dance' && this.actElapsed % 10 > 8) this.rig.rotation.x = 0.3;
 
     const headTilt = isSleeping ? 0.22 : isThinking ? Math.sin(elapsed * 0.7) * 0.07 : Math.sin(elapsed * 0.8) * 0.025;
     this.head.rotation.x = headTilt;
+    if (act === 'fish') this.head.rotation.x = 0.1;
+    if (act === 'eat') this.head.rotation.x = 0.1 + Math.sin(elapsed * 5) * 0.1;
+    if (act === 'write' || act === 'paint') this.head.rotation.x = 0.15 + Math.sin(elapsed * 2.8) * 0.05;
     this.head.rotation.z = isWalking ? Math.sin(elapsed * 6.2 + 0.6) * 0.045 : Math.sin(elapsed * 0.7) * 0.025;
 
     let eyeScale = 1;

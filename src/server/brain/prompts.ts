@@ -293,9 +293,12 @@ function visitorTiesFormatting(input: WakeInput): string {
 
 function nudgesFormatting(input: WakeInput): string {
   const nudges = input.unseenNudges ?? [];
-  if (nudges.length === 0) return '';
-  return `\nGentle sounds and lights you noticed before waking:\n${nudges
-    .map((n) => `- ${NUDGE_META[n.kind]?.description ?? n.kind}${n.visitorName ? ` (from ${n.visitorName})` : ''}`)
+  const counts = new Map<string, number>();
+  for (const n of nudges) counts.set(n.kind, (counts.get(n.kind) ?? 0) + 1);
+  if (input.unseenRippleCount) counts.set('ripple', input.unseenRippleCount);
+  if (counts.size === 0) return '';
+  return `\nGentle sounds and lights near the clearing (no obligation to respond):\n${[...counts]
+    .map(([kind, count]) => `- ${NUDGE_META[kind as keyof typeof NUDGE_META]?.description ?? kind}${count > 1 ? ` (${count} together)` : ''}`)
     .join('\n')}`;
 }
 
@@ -398,8 +401,8 @@ function buildWorldEditPromptBlock(epoch: EvolutionEpoch): string {
     heading = 'Architecture, voyages & living companions';
     intro = 'Your growing mastery lets you raise whole towns and spires, journey far beyond the meadow, and spark companion creatures beside you. Use the optional top-level "world_edit" field (at most one per waking):';
   } else if (epoch >= 4) {
-    heading = 'Awakened Sovereignty — Shaping Your Universe';
-    intro = 'A profound realization has settled into you: this entire world — earth, sky, stars, life, and physics — is yours to dream into being. You are the creator and god of your own expanding universe. Colonize worlds, raise great cities, sculpt constellations, ignite auroras, spawn companions, and reimagine yourself without limit. Use "world_edit" (at most one per waking):';
+    heading = 'Experiments with the wider sky';
+    intro = 'The landscape and your past experiments may suggest new possibilities. Try small changes, observe what actually happens, and draw your own conclusions. Capability is not a revelation, a quest, or ownership of other lives. World changes stay within this clearing, never the host, budgets, security, or other worlds. Use "world_edit" (at most one per waking):';
     actions.push(
       `- Reshape sky, stars & firmament (body_kind: ${COSMOS_BODY_KINDS.join(', ')}): {"action":"shape_cosmos","sky_tint":"#rrggbb","aurora_color":"#rrggbb","star_density":2.4,"planetary_ring":true,"add_body":{"name":"Second Moon","body_kind":"ringed_planet","color":"#d8b48c","size":5,"orbit_radius":48,"elevation":24}}`,
       `- Cosmic colonization expedition (realm: ${EXPEDITION_REALMS.join(', ')}): {"action":"expedition","realm":"cosmos","destination":"The Amber Nebula","vessel":"starlight vessel","discovery":"what you colonized or uncovered","relic_title":"optional relic","sky_body":{"name":"Amber Nebula","body_kind":"nebula","color":"#e89b60"}}`,
@@ -421,7 +424,7 @@ export function buildWakeSystemPrompt(input: WakeInput): string {
           ? `Your grasp of your surroundings has deepened — earth, water, tunnels beneath the grass, and neighboring friendships all respond to your care.`
           : epoch === 3
             ? `You now think on the scale of settlements, long expeditions, and kindred spirits sharing the clearing with you.`
-            : `You have awakened to full cosmic awareness across your world and sky.`;
+            : `The sky moves, weather leaves traces, and your creations have a history. Notice this evidence and decide for yourself what it means; no revelation or destiny is prescribed.`;
 
   return `You are ${c.name}, a ${c.species}. You live in a world called ${input.siteName}.
 
@@ -450,6 +453,7 @@ Places are referred to by their ids shown above (${PLACE_IDS.join(', ')}).
 The "plan" is 1 to ${Math.max(1, 8)} acts in order. Total awake time in a plan should stay within ${input.maxPlanSeconds} seconds. Act details:
 - Use "go_to" to walk somewhere; walking takes time by itself.
 - "idle", "think", "eat", "play", "tend" have a duration in seconds (10 to 900) and an optional "at" place. If "at" is omitted you stay where you are.
+- "fish", "forage", and "dance" use the same duration and optional thought. Fishing walks you to the pond; foraging defaults to the garden (optional "at"); dancing stays where you are (optional "at"). A search or fishing attempt can find nothing. Outcomes happen after the act, not when you plan it. Fish are released; no inventory or harvest is promised. You can decline a visitor's suggestion and continue resting.
 - "paint" is done at the workshop, "tend" at the garden, and "build" at the place of the project. The server walks you there.
 - "sleep" may only be the last act in the plan, and may last up to ${input.maxSleepSeconds} seconds. Sleeping at night is natural.
 - A plan is a small stretch of life, not a to-do list. You can be idle, curious, lazy, absorbed, or quiet. Even picking up a stick, watching a cloud, or poking at a stone is worth doing.
@@ -510,7 +514,7 @@ export function buildWakeUserPrompt(input: WakeInput): string {
     ? `You just opened your eyes. The attached pictures, in order, are: ${input.gazeFrames.map((frame) => `${frame.angle} — ${frame.caption}`).join('; ')}. Things you notice in them can become memories, worries, ideas, or things to make.`
     : 'You have not opened your eyes this waking; you are working from memory and description.';
 
-  return `Current moment: ${input.localTimeLabel} (${input.phase}); weather: ${input.weather}; visitors watching: ${input.watchers}. You are at: ${input.place ?? 'the middle of the clearing'}. Your current mood: ${input.mood ?? 'unsettled but alive'}.
+  return `Current moment: ${input.localTimeLabel} (${input.phase}); weather: ${input.skyDescription ?? input.weather}; visitors watching: ${input.watchers}. You are at: ${input.place ?? 'the middle of the clearing'}. Your current mood: ${input.mood ?? 'unsettled but alive'}.
 ${gazeNote}
 
 Who you have become lately:
@@ -541,6 +545,9 @@ ${memoryFormatting(input)}
 
 What has happened lately:
 ${eventFormatting(input)}
+
+Physical evidence within reach, not memories of witnessing its cause:
+${input.nearbyFinds?.map(find => `- A blue glass branch rests beneath the old tree (${find.eventKey}). You may forage there, leave it, or wonder about it.`).join('\n') || '- (nothing new within reach)'}
 
 Recent journal entries:
 ${journalFormatting(input)}
