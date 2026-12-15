@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { PatchGrowth, WaterParts } from './water-parts';
 import { HomeDecor } from './home-decor';
 import { PocketKiteMesh } from './pet';
+import { DreamWorldView } from './dream-world';
+import { ClearingWildlife } from './wildlife';
+import { PondLanternsMesh } from './pond-lanterns';
+import { WorldEchoesMesh } from './echoes';
+import { clearingAudio } from '../lib/audio';
+import type { DreamScene } from '../../shared/dreams';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
@@ -34,6 +40,8 @@ export interface WorldSceneCallbacks {
   onHomeChange?: (inside: boolean) => void;
   onSelectPond?: () => void;
   onPondSighting?: (key: string) => void;
+  onSelectDreamBubble?: () => void;
+  onSelectPet?: () => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -94,6 +102,13 @@ export class WorldScene {
   private companionCreatures: { creature: Creature; homeX: number; homeZ: number; targetX: number; targetZ: number; phase: number }[] = [];
   private companionsSig = '';
   private readonly petMesh = new PocketKiteMesh();
+  private readonly dreamWorld = new DreamWorldView();
+  private readonly wildlife = new ClearingWildlife();
+  private readonly pondLanterns = new PondLanternsMesh();
+  private readonly echoesMesh = new WorldEchoesMesh();
+  private readonly dreamBubble: THREE.Mesh;
+  private savedCamForDream: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  private earTwitchTimer = 0;
   private readonly bankWorksGroup = new THREE.Group();
   private bankWorksSig = '';
   private readonly answeringStar: THREE.Mesh;
@@ -229,7 +244,33 @@ export class WorldScene {
     );
     this.answeringStar.position.set(PLACES.waystone.feature.x, 7.5, PLACES.waystone.feature.z - 2.5);
     this.answeringStar.visible = false;
-    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root, this.petMesh.root, this.bankWorksGroup, this.answeringStar);
+    this.dreamBubble = new THREE.Mesh(
+      new THREE.SphereGeometry(0.42, 18, 16),
+      new THREE.MeshStandardMaterial({
+        color: '#b8e0ff',
+        emissive: '#6aa4e8',
+        emissiveIntensity: 0.55,
+        roughness: 0.12,
+        metalness: 0.25,
+        transparent: true,
+        opacity: 0.72,
+      }),
+    );
+    this.dreamBubble.userData = { kind: 'dream_bubble', id: 1 };
+    this.dreamBubble.visible = false;
+    this.scene.add(
+      this.waterParts.root,
+      this.patchGrowth.root,
+      this.homeDecor.root,
+      this.petMesh.root,
+      this.bankWorksGroup,
+      this.answeringStar,
+      this.dreamWorld.root,
+      this.wildlife.root,
+      this.pondLanterns.root,
+      this.echoesMesh.root,
+      this.dreamBubble,
+    );
     this.env = new Environment(this.scene);
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
@@ -338,6 +379,23 @@ export class WorldScene {
     this.patchGrowth.set(snapshot.watershed?.cover ?? null);
     this.homeDecor.set(snapshot.home?.items ?? [], snapshot.offerings);
     this.petMesh.setState(snapshot.pet ?? null);
+    this.pondLanterns.set(snapshot.pondLanterns ?? []);
+    if (snapshot.watershed) {
+      const lampsLit = (snapshot.home?.items ?? []).some((i) => i.kind === 'lamp' && i.spot !== null && i.spot !== 'shelf');
+      this.wildlife.setEcology({
+        visibleByDay: snapshot.watershed.meadowLife.visibleByDay,
+        visibleByNight: snapshot.watershed.meadowLife.visibleByNight,
+        herons: snapshot.watershed.pondLife.herons,
+        lampsLit,
+      });
+    }
+    this.echoesMesh.set(
+      snapshot.generations?.echoes ?? [],
+      snapshot.landscape?.sky.season.season ?? 'autumn',
+    );
+    this.dreamBubble.visible = Boolean(
+      snapshot.status === 'sleeping' && snapshot.dreams?.active && !this.inside && !this.dreamWorld.isOpen(),
+    );
     const hasAnsweringStar = Boolean(
       snapshot.skyAtlas?.contacts.some((c) => !c.quiet && c.stage !== 'odd'),
     );
@@ -911,7 +969,37 @@ export class WorldScene {
     }
     this.creature?.update(this.elapsed, dt, worldNow);
     this.guestCreature?.update(this.elapsed, dt);
+    if (this.dreamWorld.isOpen()) {
+      this.dreamWorld.update(this.elapsed, dt);
+      clearingAudio.updateAtmosphere({ night: true, raining: false, windStrength: 0.1, inDream: true });
+      this.controls.update();
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
     this.petMesh.update(this.elapsed, dt);
+    this.pondLanterns.update(this.elapsed);
+    this.wildlife.update(this.elapsed, dt, style.night, this.weather === 'rain');
+    this.echoesMesh.update(this.elapsed, style.night);
+    clearingAudio.updateAtmosphere({
+      night: style.night > 0.45,
+      raining: this.weather === 'rain',
+      windStrength: this.landscape?.weather.windStrength ?? 0.2,
+      inDream: false,
+    });
+    if (this.dreamBubble.visible && this.creature) {
+      this.dreamBubble.position.set(
+        this.current.x + Math.sin(this.elapsed * 0.9) * 0.14,
+        1.75 + Math.sin(this.elapsed * 1.8) * 0.12,
+        this.current.z,
+      );
+      this.dreamBubble.rotation.y = this.elapsed * 0.6;
+    }
+    if (this.earTwitchTimer > 0 && this.creature) {
+      this.earTwitchTimer = Math.max(0, this.earTwitchTimer - dt);
+      this.creature.root.position.y = Math.sin(this.earTwitchTimer * Math.PI * 6) * 0.04;
+    } else if (this.creature) {
+      this.creature.root.position.y = 0;
+    }
     if (this.answeringStar.visible) {
       const pulse = 0.85 + Math.sin(this.elapsed * 2.8) * 0.25;
       this.answeringStar.scale.setScalar(pulse);
@@ -1008,7 +1096,14 @@ export class WorldScene {
   // picking
 
   private rebuildClickables(): void {
-    const list: THREE.Object3D[] = [this.env.benchGroup, this.env.hatchPodGroup, this.env.hollowGroup, this.env.pondGroup];
+    const list: THREE.Object3D[] = [
+      this.env.benchGroup,
+      this.env.hatchPodGroup,
+      this.env.hollowGroup,
+      this.env.pondGroup,
+      this.petMesh.root,
+      this.dreamBubble,
+    ];
     if (this.creature) list.push(this.creature.root);
     if (this.guestCreature) list.push(this.guestCreature.root);
     for (const entry of this.companionCreatures) list.push(entry.creature.root);
@@ -1047,7 +1142,41 @@ export class WorldScene {
     return this.inside ? [this.home.group] : this.clickables;
   }
 
+  setActiveDream(dream: DreamScene | null): void {
+    if (dream) {
+      if (!this.dreamWorld.isOpen()) {
+        this.savedCamForDream = {
+          pos: this.camera.position.clone(),
+          target: this.controls.target.clone(),
+        };
+      }
+      this.dreamWorld.enter(dream);
+      this.dreamBubble.visible = false;
+      this.creatureOverhead.setVisible(false);
+      this.controls.target.set(0, 61.2, 0);
+      this.camera.position.set(0, 64.2, 9.2);
+      this.controls.update();
+    } else if (this.dreamWorld.isOpen()) {
+      this.dreamWorld.exit();
+      if (this.savedCamForDream) {
+        this.camera.position.copy(this.savedCamForDream.pos);
+        this.controls.target.copy(this.savedCamForDream.target);
+        this.savedCamForDream = null;
+      }
+      this.controls.update();
+    }
+  }
+
+  triggerSleepEarTwitch(): void {
+    this.earTwitchTimer = 0.45;
+  }
+
   private pickAt(clientX: number, clientY: number): void {
+    if (this.dreamWorld.isOpen()) {
+      this.dreamWorld.triggerDreamChime((Math.random() - 0.5) * 2.4, 0.45, (Math.random() - 0.5) * 2.4);
+      clearingAudio.playChime(undefined, true);
+      return;
+    }
     const clickables = this.currentClickables();
     if (clickables.length === 0) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1066,7 +1195,18 @@ export class WorldScene {
       else if (interactive.kind === 'bench') this.callbacks.onSelectBench?.();
       else if (interactive.kind === 'home') this.enterHome();
       else if (interactive.kind === 'pond') {
+        clearingAudio.playPondPlop();
+        this.triggerSleepEarTwitch();
         this.callbacks.onSelectPond?.();
+      }
+      else if (interactive.kind === 'dream_bubble') {
+        clearingAudio.playChime(4, true);
+        this.callbacks.onSelectDreamBubble?.();
+      }
+      else if (interactive.kind === 'pet') {
+        this.petMesh.playRibbonReaction();
+        clearingAudio.playKiteSqueak();
+        this.callbacks.onSelectPet?.();
       }
       else if (interactive.kind === 'creature') {
         if (!this.inside) this.env.triggerPulseAt(this.current.x, this.current.z, '#f1c46b');

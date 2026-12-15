@@ -12,6 +12,8 @@ import type { SkyAtlasView, SkySignalRequest } from './other-skies';
 import type { ResidentLineage, WishseedRecord } from './lineage';
 import type { MortalityPolicy, WorldEcho } from './lifecycle';
 import type { LawRevisionRequest, WorldLawsView } from './world-laws';
+import type { ActiveFeeling } from './emotions';
+import type { PondLantern } from '../server/pond-lanterns';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -883,6 +885,8 @@ export interface WorldSnapshot {
     echoes: WorldEcho[];
     laws: WorldLawsView;
   };
+  pondLanterns?: PondLantern[];
+  feelings?: ActiveFeeling[];
   landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
   watchers: number;

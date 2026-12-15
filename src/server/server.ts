@@ -682,6 +682,30 @@ export async function buildApp(target: Runtime | ClearingManager) {
       }
     });
 
+    app.post(`${prefix}/pond-lanterns`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const body = (request.body && typeof request.body === 'object' ? request.body : {}) as {
+        name?: string;
+        color?: string;
+        message?: string;
+      };
+      try {
+        const user = currentUser(request);
+        const { runtime } = resolveClearing(slugOf(request), user);
+        const lantern = runtime.launchPondLantern(
+          {
+            name: typeof body.name === 'string' ? body.name : user?.displayName,
+            color: typeof body.color === 'string' ? body.color : undefined,
+            message: typeof body.message === 'string' ? body.message : undefined,
+          },
+          request.ip,
+        );
+        return reply.code(201).send(lantern);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
     app.post(`${prefix}/nudges`, async (request, reply) => {
       assertSameOrigin(request, config);
       const parsed = nudgeSchema.safeParse(request.body);

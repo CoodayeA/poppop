@@ -33,6 +33,7 @@ interface SidePanelProps {
   onSendPostcard?: (handle: string, message: string) => Promise<void>;
   onStartVisit?: (handle: string) => Promise<void>;
   onFocusPoint?: (x: number, y: number, z: number) => void;
+  onEnterDream?: (dream: DreamScene) => void;
 }
 
 function ReactionBar({
@@ -1016,10 +1017,12 @@ function IndependentLivesNotes({
   snapshot,
   creatureName,
   onFocusPoint,
+  onEnterDream,
 }: {
   snapshot: WorldSnapshot;
   creatureName: string;
   onFocusPoint?: (x: number, y: number, z: number) => void;
+  onEnterDream?: (dream: DreamScene) => void;
 }) {
   const [watchingDream, setWatchingDream] = useState<DreamScene | null>(null);
   const pet = snapshot.pet ?? null;
@@ -1072,15 +1075,23 @@ function IndependentLivesNotes({
               {activeDream ? (
                 <p>
                   {creatureName} is dreaming right now.{' '}
-                  <button type="button" className="btn-inline" onClick={() => setWatchingDream(activeDream)}>
-                    Watch dream
+                  <button
+                    type="button"
+                    className="btn-inline"
+                    onClick={() => (onEnterDream ? onEnterDream(activeDream) : setWatchingDream(activeDream))}
+                  >
+                    Step into 3D dream
                   </button>
                 </p>
               ) : (
                 <p className="empty-note">
                   Last dream: <strong>{recentDreams[0].title}</strong>{' '}
-                  <button type="button" className="btn-inline" onClick={() => setWatchingDream(recentDreams[0])}>
-                    Replay dream
+                  <button
+                    type="button"
+                    className="btn-inline"
+                    onClick={() => (onEnterDream ? onEnterDream(recentDreams[0]) : setWatchingDream(recentDreams[0]))}
+                  >
+                    Replay in 3D
                   </button>
                 </p>
               )}
@@ -1350,9 +1361,11 @@ function GenerationsAndLawsNotes({ snapshot }: { snapshot: WorldSnapshot }) {
 function WorldTab({
   snapshot,
   onFocusPoint,
+  onEnterDream,
 }: {
   snapshot: WorldSnapshot;
   onFocusPoint?: (x: number, y: number, z: number) => void;
+  onEnterDream?: (dream: DreamScene) => void;
 }) {
   const ws = snapshot.worldState;
   const features = snapshot.worldFeatures ?? [];
@@ -1404,7 +1417,7 @@ function WorldTab({
         </div>
         <HomeNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <WonderBook snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
-        <IndependentLivesNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
+        <IndependentLivesNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} onEnterDream={onEnterDream} />
         <VillageMemoryNotes snapshot={snapshot} onFocusPoint={onFocusPoint} />
         <GenerationsAndLawsNotes snapshot={snapshot} />
         <div className="world-stat-row">
@@ -1544,6 +1557,7 @@ export function SidePanel({
   onSendPostcard,
   onStartVisit,
   onFocusPoint,
+  onEnterDream,
 }: SidePanelProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
 
@@ -1583,7 +1597,7 @@ export function SidePanel({
           <ArtifactsTab snapshot={snapshot} onOpenArtifact={onOpenArtifact} onToggleReaction={onToggleReaction} />
         )}
         {activeTab === 'atelier' && <AtelierTab snapshot={snapshot} onOpenCreation={onOpenCreation} />}
-        {activeTab === 'world' && <WorldTab snapshot={snapshot} onFocusPoint={onFocusPoint} />}
+        {activeTab === 'world' && <WorldTab snapshot={snapshot} onFocusPoint={onFocusPoint} onEnterDream={onEnterDream} />}
         {activeTab === 'eyes' && <EyesTab snapshot={snapshot} />}
         {activeTab === 'visitors' && (
           <VisitorsTab snapshot={snapshot} onOpenNote={onOpenNote} onOpenOffering={onOpenOffering} />

@@ -99,6 +99,10 @@ export interface WakeInput {
   village?: string;
   /** Per-world handmade sky atlas observations and received clues. */
   skyAtlas?: string;
+  /** Coexisting active feelings with subject and cause. */
+  activeFeelings?: string;
+  /** Unseen paper lanterns floated onto the pond by visitors while sleeping. */
+  unseenLanterns?: Array<{ id: number; visitorName: string | null; message: string | null }>;
 }
 
 export interface ReflectionInput {

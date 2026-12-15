@@ -23,6 +23,8 @@ import { describeMarketForWake } from '../market';
 import { describeCompanionsForWake } from '../residents';
 import { describeVillageForWake } from '../culture';
 import { describeSkyAtlasForWake } from '../other-skies';
+import { describeActiveFeelingsForWake } from '../emotions';
+import { listUnseenPondLanterns } from '../pond-lanterns';
 
 export interface WakeState {
   place: PlaceId | null;
@@ -224,6 +226,12 @@ export function assembleWakeContext(params: {
     companionLives: describeCompanionsForWake(db),
     village: describeVillageForWake(db),
     skyAtlas: describeSkyAtlasForWake(db, false),
+    activeFeelings: describeActiveFeelingsForWake(db, now.getTime()),
+    unseenLanterns: listUnseenPondLanterns(db).map((l) => ({
+      id: l.id,
+      visitorName: l.visitorName,
+      message: l.message,
+    })),
   };
 
   const system = buildWakeSystemPrompt(input);

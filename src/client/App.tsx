@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NudgeKind, ReactionKind } from '../shared/catalog';
 import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, WorldSnapshot } from '../shared/types';
+import type { DreamScene } from '../shared/dreams';
+import { clearingAudio } from './lib/audio';
 import { WorldCanvas } from './components/WorldCanvas';
 import { SidePanel, type PanelTab } from './components/SidePanel';
 import type { GazeMode } from './scene/WorldScene';
@@ -29,6 +31,7 @@ import {
   getMeadow,
   getWorld,
   introduceNeighbor,
+  launchPondLantern,
   logoutAccount,
   postNudge,
   postReaction,
@@ -103,6 +106,8 @@ function ClearingScreen({
   const [panelOpen, setPanelOpen] = useState(false);
   const [insideHome, setInsideHome] = useState(false);
   const [leaveHomeSeq, setLeaveHomeSeq] = useState(0);
+  const [activeDream, setActiveDream] = useState<DreamScene | null>(null);
+  const [soundOn, setSoundOn] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [offeringOpen, setOfferingOpen] = useState(false);
   const [selectedVisitor, setSelectedVisitor] = useState<SelectedVisitor>(null);
@@ -513,6 +518,27 @@ function ClearingScreen({
   const effectiveDeploymentMode = snapshot?.deploymentMode ?? deploymentMode;
   const clearingSlug = snapshot?.slug ?? slug;
 
+  useEffect(() => {
+    if (!activeDream) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveDream(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeDream]);
+
+  const handleFloatLantern = useCallback(async () => {
+    clearingAudio.playLanternLaunch();
+    try {
+      await launchPondLantern({ name: user?.displayName }, slug);
+      const pond = PLACES.pond.feature;
+      setFocusTarget((prev) => ({ x: pond.x, y: 0.35, z: pond.z, seq: (prev?.seq ?? 0) + 1 }));
+      notify('A glowing paper lantern drifted onto the pond.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Could not launch a lantern right now.');
+    }
+  }, [user?.displayName, notify, slug]);
+
   return (
     <div
       className={`app${gazeMode ? ' gaze-mode' : ''}${!gazeMode && effectiveDeploymentMode === 'multi' ? ' has-top-nav' : ''}`}
@@ -550,7 +576,56 @@ function ClearingScreen({
           const species = key.split(':')[0] as PondSpecies;
           if (POND_SPECIES[species]) recordSighting(snapshot?.slug ?? slug ?? 'home', species, POND_SPECIES[species].description);
         }}
+        activeDream={activeDream}
+        onSelectDreamBubble={() => {
+          if (snapshot?.dreams?.active) {
+            setPanelOpen(false);
+            setActiveDream(snapshot.dreams.active);
+          }
+        }}
+        onSelectPet={() => {
+          const petName = snapshot?.pet?.name ?? 'The pocket kite';
+          notify(`${petName} caught your yarn ribbon and did a joyful loop!`);
+        }}
       />
+      {activeDream && (
+        <div
+          className="dream-overlay-banner"
+          role="dialog"
+          aria-label="Watching a dream"
+          style={{
+            position: 'fixed',
+            top: '1rem',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 40,
+            maxWidth: 'min(92vw, 520px)',
+            background: 'rgba(19, 25, 46, 0.84)',
+            color: '#f2f5ff',
+            backdropFilter: 'blur(12px)',
+            border: '1px solid rgba(180, 210, 255, 0.28)',
+            borderRadius: '16px',
+            padding: '0.85rem 1.15rem',
+            boxShadow: '0 12px 32px rgba(0, 0, 0, 0.35)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem' }}>
+            <div>
+              <div style={{ fontSize: '0.72rem', letterSpacing: '0.08em', textTransform: 'uppercase', opacity: 0.78 }}>
+                Dream · imagination ({activeDream.kind})
+              </div>
+              <strong style={{ fontSize: '1rem' }}>{activeDream.title}</strong>
+            </div>
+            <button type="button" className="btn btn-paper" onClick={() => setActiveDream(null)}>
+              Return to clearing
+            </button>
+          </div>
+          <p style={{ margin: '0.45rem 0 0.2rem', fontSize: '0.86rem', opacity: 0.9 }}>{activeDream.brokenRule}</p>
+          <p style={{ margin: 0, fontSize: '0.76rem', opacity: 0.7 }}>
+            Tap anywhere to ring a dream chime · Familiar details: {activeDream.motifs.join(' · ')}
+          </p>
+        </div>
+      )}
       <div className="scene-vignette" aria-hidden="true" />
 
       {!gazeMode && effectiveDeploymentMode === 'multi' && (
@@ -719,6 +794,11 @@ function ClearingScreen({
             setFocusTarget((prev) => ({ x, y, z, seq: (prev?.seq ?? 0) + 1 }));
             if (window.innerWidth <= 900) setPanelOpen(false);
           }}
+          onEnterDream={(dream) => {
+            setPanelOpen(false);
+            clearingAudio.playChime(4, true);
+            setActiveDream(dream);
+          }}
         />
       )}
 
@@ -800,7 +880,10 @@ function ClearingScreen({
             <button
               type="button"
               className="btn btn-paper"
-              onClick={() => handleNudge('chime')}
+              onClick={() => {
+                clearingAudio.playChime();
+                void handleNudge('chime');
+              }}
               disabled={!canInteract}
               title="Ring the wind chime gently"
             >
@@ -808,10 +891,57 @@ function ClearingScreen({
               <span className="label-full">Ring chime</span>
               <span className="label-short">Chime</span>
             </button>
-            <button type="button" className="btn btn-paper" onClick={watchPond} disabled={!snapshot} title="Watch the pond without waking the resident">
+            <button
+              type="button"
+              className="btn btn-paper"
+              onClick={() => {
+                clearingAudio.playPondPlop();
+                watchPond();
+              }}
+              disabled={!snapshot}
+              title="Watch the pond without waking the resident"
+            >
               <PondIcon width={17} height={17} />
               <span className="label-full">Watch the pond</span>
               <span className="label-short">Pond</span>
+            </button>
+            <button
+              type="button"
+              className="btn btn-paper"
+              onClick={handleFloatLantern}
+              disabled={!snapshot}
+              title="Float a glowing paper lantern onto the pond"
+            >
+              <span aria-hidden="true">🏮</span>
+              <span className="label-full">Float lantern</span>
+              <span className="label-short">Lantern</span>
+            </button>
+            {snapshot?.status === 'sleeping' && snapshot.dreams?.active && !activeDream && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  clearingAudio.playChime(4, true);
+                  setPanelOpen(false);
+                  setActiveDream(snapshot.dreams!.active!);
+                }}
+                title="Step inside the sleeping PopPop's 3D dream"
+              >
+                <span aria-hidden="true">✨</span>
+                <span className="label-full">Step into dream</span>
+                <span className="label-short">Dream</span>
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-paper"
+              onClick={() => setSoundOn(clearingAudio.toggle())}
+              title={soundOn ? 'Mute ambient soundscape' : 'Enable gentle ambient soundscape'}
+              aria-pressed={soundOn}
+            >
+              <span aria-hidden="true">{soundOn ? '🔊' : '🔇'}</span>
+              <span className="label-full">{soundOn ? 'Sound on' : 'Sound'}</span>
+              <span className="label-short">{soundOn ? 'On' : 'Off'}</span>
             </button>
           </div>
           <div className="presence" aria-live="polite">

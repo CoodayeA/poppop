@@ -23,6 +23,8 @@ import { applyLocalSkyAction, skyAtlasView } from './other-skies';
 import { ensureAllResidentLineages, listLineages, listWishseeds } from './lineage';
 import { getMortalityPolicy, listEchoes } from './lifecycle';
 import { applyLawRevision, worldLawsView } from './world-laws';
+import { launchPondLantern as persistPondLantern, listActivePondLanterns, listUnseenPondLanterns, markPondLanternsSeen, type PondLantern } from './pond-lanterns';
+import { listActiveFeelings } from './emotions';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -752,6 +754,8 @@ export class Runtime {
         echoes: listEchoes(this.db),
         laws: worldLawsView(this.db),
       },
+      pondLanterns: listActivePondLanterns(this.db, now.getTime()),
+      feelings: listActiveFeelings(this.db, now.getTime()),
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -1443,6 +1447,8 @@ export class Runtime {
         });
         events.push({ kind: lawRes.ok ? 'law_revised' : 'law_refused', summary: lawRes.summary, data: response.world_law });
       }
+      const unseenLanternIds = listUnseenPondLanterns(this.db).map((l) => l.id);
+      if (unseenLanternIds.length > 0) markPondLanternsSeen(this.db, unseenLanternIds, ts);
       applyDueDreamFragments(this.db, now.getTime());
       awardSkills(this.db, creature, skillAwards, ts, events);
 
@@ -2051,6 +2057,25 @@ export class Runtime {
     const key = repo.reactionTargetKey(input.targetKind, input.targetId);
     this.hub.broadcast({ type: 'reactions', data: { key, counts: result.counts } });
     return result;
+  }
+
+  launchPondLantern(
+    input: { name?: string; color?: string; message?: string },
+    ip: string,
+  ): PondLantern {
+    const ipHash = this.hashIp(ip);
+    const rate = this.limiter.consume('offering', ipHash, Date.now());
+    if (!rate.allowed) {
+      throw new HttpError(429, 'rate_limited', `Wait ${rate.retryAfterSeconds}s before floating another lantern.`);
+    }
+    const lantern = persistPondLantern(this.db, {
+      visitorName: input.name,
+      color: input.color,
+      message: input.message,
+      nowMs: Date.now(),
+    });
+    this.broadcastSnapshot();
+    return lantern;
   }
 
   sendNudge(input: {

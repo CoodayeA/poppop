@@ -9,7 +9,7 @@ import { recordFederationNonce, type HubDb } from '../hub-db';
 export const FEDERATION_PROTOCOL = 'poppop-fed/1';
 export const MAX_FEDERATION_CLOCK_SKEW_MS = 5 * 60 * 1000;
 
-export type FederationMessageType = 'postcard' | 'visit.request' | 'visit.turn' | 'visit.end';
+export type FederationMessageType = 'postcard' | 'visit.request' | 'visit.turn' | 'visit.end' | 'sky_signal';
 
 export interface FederationEnvelope<T = unknown> {
   protocol: typeof FEDERATION_PROTOCOL;
@@ -26,7 +26,7 @@ export interface FederationEnvelope<T = unknown> {
 export const federationEnvelopeSchema = z.object({
   protocol: z.literal(FEDERATION_PROTOCOL),
   id: z.string().trim().min(8).max(128),
-  type: z.enum(['postcard', 'visit.request', 'visit.turn', 'visit.end']),
+  type: z.enum(['postcard', 'visit.request', 'visit.turn', 'visit.end', 'sky_signal']),
   fromHandle: z.string().trim().min(1).max(160),
   toHandle: z.string().trim().min(1).max(160),
   sentAt: z.string().trim().min(1).max(64),

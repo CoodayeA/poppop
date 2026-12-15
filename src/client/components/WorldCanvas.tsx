@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { WorldSnapshot } from '../../shared/types';
+import type { DreamScene } from '../../shared/dreams';
 import type { LiveState } from '../lib/live';
 import { WorldScene, type GazeMode } from '../scene/WorldScene';
 
@@ -26,6 +27,9 @@ interface WorldCanvasProps {
   leaveHomeSeq?: number;
   onSelectPond?: () => void;
   onPondSighting?: (key: string) => void;
+  activeDream?: DreamScene | null;
+  onSelectDreamBubble?: () => void;
+  onSelectPet?: () => void;
 }
 
 export function WorldCanvas({
@@ -50,6 +54,9 @@ export function WorldCanvas({
   leaveHomeSeq = 0,
   onSelectPond,
   onPondSighting,
+  activeDream = null,
+  onSelectDreamBubble,
+  onSelectPet,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
@@ -65,6 +72,8 @@ export function WorldCanvas({
     onHomeChange,
     onSelectPond,
     onPondSighting,
+    onSelectDreamBubble,
+    onSelectPet,
   });
   callbacksRef.current = {
     onSelectNote,
@@ -78,6 +87,8 @@ export function WorldCanvas({
     onHomeChange,
     onSelectPond,
     onPondSighting,
+    onSelectDreamBubble,
+    onSelectPet,
   };
   const [failed, setFailed] = useState(false);
   const gazeRef = useRef<GazeMode | null>(gaze);
@@ -102,6 +113,8 @@ export function WorldCanvas({
         onHomeChange: (inside) => callbacksRef.current.onHomeChange?.(inside),
         onSelectPond: () => callbacksRef.current.onSelectPond?.(),
         onPondSighting: (key) => callbacksRef.current.onPondSighting?.(key),
+        onSelectDreamBubble: () => callbacksRef.current.onSelectDreamBubble?.(),
+        onSelectPet: () => callbacksRef.current.onSelectPet?.(),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -154,6 +167,10 @@ export function WorldCanvas({
   useEffect(() => {
     if (focusTarget) sceneRef.current?.focusPoint(focusTarget.x, focusTarget.y, focusTarget.z);
   }, [focusTarget]);
+
+  useEffect(() => {
+    sceneRef.current?.setActiveDream(activeDream);
+  }, [activeDream]);
 
   if (failed) {
     return (

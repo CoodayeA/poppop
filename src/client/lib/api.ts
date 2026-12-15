@@ -208,6 +208,17 @@ export function deleteClearing(slug: string): Promise<{ ok: boolean }> {
   return request<{ ok: boolean }>(`/api/clearings/${encodeURIComponent(slug)}`, { method: 'DELETE' });
 }
 
+export function launchPondLantern(
+  input: { name?: string; color?: string; message?: string } = {},
+  slug?: string,
+): Promise<{ id: number; color: string; x: number; z: number }> {
+  return request<{ id: number; color: string; x: number; z: number }>(`${clearingApiBase(slug)}/pond-lanterns`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
 export function introduceNeighbor(handle: string, slug?: string): Promise<NeighborRecord> {
   return request<NeighborRecord>(`${clearingApiBase(slug)}/neighbors/introduce`, {
     method: 'POST',

@@ -762,6 +762,31 @@ const MIGRATIONS: string[] = [
     discovered_at TEXT NOT NULL
   );
   `,
+  `
+  CREATE TABLE pond_lanterns (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    visitor_name TEXT,
+    color TEXT NOT NULL DEFAULT '#ffd584',
+    message TEXT,
+    x REAL NOT NULL,
+    z REAL NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    seen_at TEXT
+  );
+  CREATE INDEX idx_pond_lanterns_expires ON pond_lanterns(expires_at);
+
+  CREATE TABLE resident_feelings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    feeling TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    cause TEXT NOT NULL,
+    strength REAL NOT NULL DEFAULT 0.7,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_resident_feelings_updated ON resident_feelings(updated_at);
+  `,
 ];
 
 export function migrate(db: Db): void {

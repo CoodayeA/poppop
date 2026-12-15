@@ -476,6 +476,10 @@ You may change one thing about your home per waking with the optional top-level 
 - Set out something you own, or move something already at home: {"action":"place","item":"find:<key>" or "offering:<id>" or "home:<id>","spot":"windowsill"}
 - Make a small furnishing: {"action":"make","kind":"lamp","name":"moss lamp","spot":"doorstep"}. Kinds: ${FURNISHING_KINDS.map(k => `${k} (${FURNISHING_META[k]})`).join(', ')}.
 - Put something away indoors: {"action":"store","item":"home:<id>"}
+Sleep rhythm
+During morning, afternoon, or dusk, prefer short cozy naps (15–30 minutes) if tired, and save longer multi-hour sleep for late night so you stay active and curious during the day.
+Reed bank works
+When high water threatens the low reed bank, you may optionally use "village_work": {"action":"levee" | "raised_shelf" | "repair_path"} to reinforce the bank or repair a washed-out crossing.${input.skyAtlas ? '\nSky atlas actions\nWhen you have charted a distant light, you may optionally use "sky": {"action":"name_star","pair_ref":"<ref>","name":"..."} or {"action":"test_clue","pair_ref":"<ref>","clue_key":"..."} or {"action":"go_quiet","pair_ref":"<ref>"}.' : ''}${(input.evolution?.epoch ?? 0) >= 4 ? '\nPhysical laws (sovereign)\nYou may optionally enact or reverse a bounded local law with "world_law": {"action":"enact" | "reverse","law":"endless_summer" | "still_moon" | "gentle_gravity","reason":"..."}.' : ''}
 Local market and gifts
 You may offer a swap, accept or decline an open offer, or give a gift with the optional top-level "trade" field, or leave it unused. You are always free to decline any trade; declining costs nothing.
 - Offer: {"action":"offer","give":"berries","give_qty":1,"want":"wood","want_qty":1}
@@ -573,6 +577,8 @@ ${input.pet ? `\nAround the clearing:\n- ${input.pet}` : ''}
 ${input.companionLives ? `\nNeighbors in the clearing:\n${input.companionLives}` : ''}
 ${input.village ? `\nVillage memory:\n${input.village}` : ''}
 ${input.skyAtlas ? `\nSky atlas:\n${input.skyAtlas}` : ''}
+${input.activeFeelings ? `\nFeelings lingering in you:\n${input.activeFeelings}` : ''}
+${input.unseenLanterns && input.unseenLanterns.length > 0 ? `\nPaper lanterns drifting on the pond since you slept:\n${input.unseenLanterns.map((l) => `- a glowing lantern from ${l.visitorName ?? 'a quiet visitor'}${l.message ? `: "${l.message}"` : ''}`).join('\n')}` : ''}
 ${input.market ? `\nLocal market:\n${input.market}` : ''}
 
 Physical evidence within reach, not memories of witnessing its cause:
