@@ -2,7 +2,7 @@
 
 ## Resume here: latest handoff
 
-**Milestones 0–3 are built on `main`. Milestone 3 (Independent lives) adds memory provenance and cue-based recall, deterministic dreams labeled imagination, an expressive Pocket Kite pet, server-timed independent companions, gifts, and an atomic local market with zero-cost refusal and autonomous shortage resolution while the founder sleeps.** Milestones 4–6 are not implemented.
+**Milestones 0–4 are built on `main` and deployed to production. Milestone 4 (A village remembers) adds the durable causal Chronicle, seasonal succession with hysteresis, a floodable reed bank separating hazard from exposure with safe refuge and rebuilding, evidence-derived habits → customs → institutions, apprenticeships, and voluntary households.** Milestones 5–6 are not implemented.
 
 - What milestone 2 still lacks in verification is listed under "Curious maker: what exists and what is left". Milestone 3 (Independent lives) is next.
 - Still open from the pond gate: an administrative pause → reload → resume in the browser, and frame timing on a populated world.
@@ -49,7 +49,7 @@ At HEAD aa7d1b0: typecheck passed, 88 tests in 26 files passed, build passed wit
 | 1. Sleeping pond | Implemented; acceptance gate passed on 2026-12-15 (results below). Frame timing on a populated world is still open. |
 | 2. Curious maker | Feature-complete: watershed, parts, food webs, Wonder Book, home decorating, sluice hinges, meadow pollinators and fruit. Live-model wake and some browser states unverified (see below). |
 | 3. Independent lives | Implemented in code and verified locally: memory cues, dreams (imagination), Pocket Kite pet, independent companions with server-timed errands, gifts, and atomic local market with zero-cost refusal and shortage resolution while the founder sleeps. |
-| 4. Village remembers | Not implemented. Existing memories/projects are not a village Chronicle or institutions. |
+| 4. Village remembers | Implemented in code and verified: durable Chronicle, hysteresis succession, floodable reed bank with equal-seed exposure comparison, habits → customs → institutions surviving their founder, apprenticeships, and households. |
 | 5. Other skies | Not implemented beyond existing federation/Waystone and expedition scaffolds. |
 | 6. Generations and creation | Not implemented beyond existing growth/epoch/world-edit scaffolds. |
 
@@ -174,6 +174,13 @@ The first pond species are time/weather representations, not a population model.
 - **Independent companions & atomic local market** (`src/shared/residents.ts`, `src/shared/market.ts`, `src/server/residents.ts`, `src/server/market.ts`, `companion_state`, `resident_inventory`, `market_offers`, `market_transfers`): lazily migrates existing companions without altering identity or home; replaces the client-side orbit loop in `WorldScene.ts` with server-timed errands; runs routine choices and local barter on the minute settlement tick with zero paid model calls. Private valuation supports zero-cost refusal, atomic reservation/settlement in one SQLite transaction, and idempotent gifts.
 - **Verified (2026-12-15):** `pnpm typecheck`, **205 tests in 41 files** (including `tests/dreams.test.ts`, `tests/pet.test.ts`, `tests/residents-market.test.ts` covering zero-cost refusal, simultaneous-accept conservation, two companions solving a shortage while the founder sleeps, and restart determinism), and `pnpm build` pass. Verified in a local mock world on port 3400 with zero console errors: Home, Wonder Book, Water, Pocket Kite ("Look at the kite" camera focus), and Local Market & Neighbors all render cleanly.
 - **Still unverified:** a live-model wake using `trade`; richer 3D dream-world transformations; balancing companion need decay and market cadence over weeks.
+
+## A village remembers (Milestone 4): what exists and what is left
+
+- **Durable Chronicle** (`src/shared/chronicle.ts`, `src/server/chronicle.ts`, `chronicle_entries`): stores causal facts (kind, place, participants, cause, outcome, witness scope) with separate resident accounts that can disagree without rewriting history; survives raw `events` pruning.
+- **Seasonal succession & floodable reed bank** (`src/shared/flood.ts`, `src/server/flood.ts`, `flood_events`, `bank_works`): hourly habitat succession with separate enter/leave thresholds (hysteresis); separates flood hazard intensity from exposure (`bankHeight`, `raisedShelves`), moves nearby companions to safe refuge without harming named lives, enforces a 24-hour recovery grace period, renders 3D levee/flood visuals near the pond, and supports autonomous post-flood repair/rebuilding.
+- **Habits → customs → institutions, apprenticeships & households** (`src/shared/culture.ts`, `src/server/culture.ts`, `traditions`, `apprenticeships`, `households`): solitary repetition stays a `habit`; witnessed voluntary repetition promotes to `custom`; coordinated repetition promotes to `institution`; learned customs continue when the founder is absent (while unwitnessed practices do not appear from nowhere); apprenticeships graduate after 2 sessions; repeated neighborly exchanges can form voluntary households.
+- **Verified (2026-12-15):** `pnpm typecheck`, **210 tests in 42 files** (including `tests/village-remembers.test.ts` covering durable Chronicle after pruning, hysteresis succession, equal-seed flood before vs. after rebuilding, custom survival without founder vs. unwitnessed control, apprenticeships, and households), and `pnpm build` pass.
 
 ## Next playable increments
 

@@ -571,6 +571,7 @@ What you can see of the water and your parts:
 ${input.watershed ?? '- (you have not looked closely at the water)'}
 ${input.pet ? `\nAround the clearing:\n- ${input.pet}` : ''}
 ${input.companionLives ? `\nNeighbors in the clearing:\n${input.companionLives}` : ''}
+${input.village ? `\nVillage memory:\n${input.village}` : ''}
 ${input.market ? `\nLocal market:\n${input.market}` : ''}
 
 Physical evidence within reach, not memories of witnessing its cause:

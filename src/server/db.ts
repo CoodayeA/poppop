@@ -600,6 +600,83 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_market_transfers_created ON market_transfers(created_at);
   `,
+  `
+  CREATE TABLE chronicle_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_key TEXT NOT NULL UNIQUE,
+    ts TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    place TEXT,
+    participants_json TEXT NOT NULL DEFAULT '[]',
+    cause TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    witness_scope TEXT NOT NULL DEFAULT 'witnessed',
+    accounts_json TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE INDEX idx_chronicle_ts ON chronicle_entries(ts);
+
+  CREATE TABLE flood_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    event_key TEXT NOT NULL UNIQUE,
+    ts TEXT NOT NULL,
+    slot_index INTEGER NOT NULL,
+    hazard_intensity INTEGER NOT NULL,
+    bank_height INTEGER NOT NULL DEFAULT 0,
+    raised_shelves INTEGER NOT NULL DEFAULT 0,
+    damaged_units INTEGER NOT NULL DEFAULT 0,
+    path_closed INTEGER NOT NULL DEFAULT 0,
+    repaired INTEGER NOT NULL DEFAULT 0,
+    cause TEXT NOT NULL,
+    outcome TEXT NOT NULL
+  );
+
+  CREATE TABLE bank_works (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    builder_key TEXT NOT NULL,
+    builder_name TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE traditions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tradition_key TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    action_kind TEXT NOT NULL,
+    place TEXT NOT NULL,
+    founder_key TEXT NOT NULL,
+    founder_name TEXT NOT NULL,
+    stage TEXT NOT NULL DEFAULT 'habit',
+    practitioners_json TEXT NOT NULL DEFAULT '[]',
+    witnesses_json TEXT NOT NULL DEFAULT '[]',
+    repetitions INTEGER NOT NULL DEFAULT 1,
+    last_performed_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE apprenticeships (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    mentor_key TEXT NOT NULL,
+    mentor_name TEXT NOT NULL,
+    apprentice_key TEXT NOT NULL,
+    apprentice_name TEXT NOT NULL,
+    craft TEXT NOT NULL,
+    sessions INTEGER NOT NULL DEFAULT 1,
+    graduated INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(apprentice_key, craft)
+  );
+
+  CREATE TABLE households (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL UNIQUE,
+    home_place TEXT NOT NULL DEFAULT 'hollow',
+    members_json TEXT NOT NULL DEFAULT '[]',
+    shared_pantry INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export function migrate(db: Db): void {

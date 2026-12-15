@@ -1140,6 +1140,98 @@ function IndependentLivesNotes({
   );
 }
 
+function VillageMemoryNotes({
+  snapshot,
+  onFocusPoint,
+}: {
+  snapshot: WorldSnapshot;
+  onFocusPoint?: (x: number, y: number, z: number) => void;
+}) {
+  const village = snapshot.village;
+  if (!village) return null;
+  const { succession, bankProtection, floods, traditions, apprenticeships, households, chronicle } = village;
+  const pond = PLACES.pond.feature;
+
+  return (
+    <>
+      <div className="panel-section">
+        <h3>Seasonal Succession &amp; Reed Bank</h3>
+        <p className="empty-note">
+          Habitats: ridge ({succession.ridge.habitat}), meadow ({succession.meadow.habitat}), reed bank (
+          {succession.reed_bank.habitat}).
+        </p>
+        <p>
+          <span className="wonder-label">Bank works</span> levee height {bankProtection.bankHeight}/4 · raised shelves{' '}
+          {bankProtection.raisedShelves}/4{bankProtection.pathClosed ? ' · low crossing muddied' : ' · crossing open'}
+          {onFocusPoint && (
+            <>
+              {' '}
+              <button type="button" className="btn-inline" onClick={() => onFocusPoint(pond.x - 1.5, 0.4, pond.z + 1.5)}>
+                Look at bank
+              </button>
+            </>
+          )}
+        </p>
+        {floods.slice(0, 3).map((f) => (
+          <p key={f.eventKey} className="empty-note">
+            {f.outcome} <small>{formatRelative(f.ts)}</small>
+          </p>
+        ))}
+      </div>
+
+      {(traditions.length > 0 || apprenticeships.length > 0 || households.length > 0) && (
+        <div className="panel-section">
+          <h3>Traditions, Apprentices &amp; Households</h3>
+          {traditions.map((t) => (
+            <p key={t.traditionKey}>
+              <span className="wonder-label">{t.stage}</span> <strong>{t.label}</strong>{' '}
+              <small>
+                ({t.repetitions}× · {t.practitioners.length} resident{t.practitioners.length === 1 ? '' : 's'})
+              </small>
+            </p>
+          ))}
+          {apprenticeships.map((a) => (
+            <p key={a.id} className="empty-note">
+              {a.apprenticeName} {a.graduated ? 'learned' : 'is learning'} {a.craft} with {a.mentorName}.
+            </p>
+          ))}
+          {households.map((h) => (
+            <p key={h.id} className="empty-note">
+              Household: <strong>{h.name}</strong> ({h.members.map((m) => m.name).join(', ')})
+            </p>
+          ))}
+        </div>
+      )}
+
+      <div className="panel-section">
+        <h3>Village Chronicle</h3>
+        {chronicle.length === 0 ? (
+          <p className="empty-note">
+            No lasting village milestones yet. Floods, repairs, shared customs, and households are recorded here permanently.
+          </p>
+        ) : (
+          <ul className="wonder-pages">
+            {chronicle.slice(0, 8).map((entry) => (
+              <li key={entry.entryKey} className="wonder-page">
+                <p className="wonder-q">
+                  <span className="wonder-label">{entry.kind}</span> {entry.outcome}{' '}
+                  <small>{formatRelative(entry.ts)}</small>
+                </p>
+                <p className="empty-note">{entry.cause}</p>
+                {entry.accounts.map((acc) => (
+                  <p key={acc.residentKey} className="empty-note">
+                    {acc.residentName} recalls: “{acc.account}”
+                  </p>
+                ))}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </>
+  );
+}
+
 function WorldTab({
   snapshot,
   onFocusPoint,
@@ -1198,6 +1290,7 @@ function WorldTab({
         <HomeNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <WonderBook snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <IndependentLivesNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
+        <VillageMemoryNotes snapshot={snapshot} onFocusPoint={onFocusPoint} />
         <div className="world-stat-row">
           <div className="world-stat-pill">
             <span>Land radius</span>

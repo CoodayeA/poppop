@@ -95,6 +95,8 @@ export interface WakeInput {
   market?: string;
   /** What independent companions are currently doing. */
   companionLives?: string;
+  /** Village traditions, households, and bank protection state. */
+  village?: string;
 }
 
 export interface ReflectionInput {

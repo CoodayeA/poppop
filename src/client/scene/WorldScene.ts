@@ -94,6 +94,8 @@ export class WorldScene {
   private companionCreatures: { creature: Creature; homeX: number; homeZ: number; targetX: number; targetZ: number; phase: number }[] = [];
   private companionsSig = '';
   private readonly petMesh = new PocketKiteMesh();
+  private readonly bankWorksGroup = new THREE.Group();
+  private bankWorksSig = '';
   private nest: THREE.Group | null = null;
   private notesGroup: THREE.Group | null = null;
   private notesSig = '';
@@ -220,7 +222,7 @@ export class WorldScene {
     this.scene.add(this.fillLight);
 
     this.sky = new Sky(this.scene);
-    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root, this.petMesh.root);
+    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root, this.petMesh.root, this.bankWorksGroup);
     this.env = new Environment(this.scene);
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
@@ -329,6 +331,37 @@ export class WorldScene {
     this.patchGrowth.set(snapshot.watershed?.cover ?? null);
     this.homeDecor.set(snapshot.home?.items ?? [], snapshot.offerings);
     this.petMesh.setState(snapshot.pet ?? null);
+    const prot = snapshot.village?.bankProtection;
+    const nextBankSig = prot ? `${prot.bankHeight}:${prot.raisedShelves}:${prot.pathClosed ? 1 : 0}` : '';
+    if (nextBankSig !== this.bankWorksSig) {
+      this.bankWorksSig = nextBankSig;
+      while (this.bankWorksGroup.children.length > 0) {
+        const child = this.bankWorksGroup.children[0];
+        this.bankWorksGroup.remove(child);
+        disposeObject3D(child);
+      }
+      if (prot && (prot.bankHeight > 0 || prot.pathClosed)) {
+        const pond = PLACES.pond.feature;
+        const stoneMat = new THREE.MeshStandardMaterial({ color: '#9c9588', roughness: 0.92 });
+        for (let tier = 0; tier < prot.bankHeight; tier += 1) {
+          const wall = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.18, 0.36), stoneMat);
+          wall.position.set(pond.x - 1.9, 0.09 + tier * 0.16, pond.z + 1.55);
+          wall.rotation.y = 0.45;
+          wall.castShadow = true;
+          wall.receiveShadow = true;
+          this.bankWorksGroup.add(wall);
+        }
+        if (prot.pathClosed) {
+          const puddle = new THREE.Mesh(
+            new THREE.CircleGeometry(1.15, 18),
+            new THREE.MeshStandardMaterial({ color: '#5c8aa6', roughness: 0.25, transparent: true, opacity: 0.65 }),
+          );
+          puddle.rotation.x = -Math.PI / 2;
+          puddle.position.set(pond.x - 1.6, 0.03, pond.z + 2.1);
+          this.bankWorksGroup.add(puddle);
+        }
+      }
+    }
     this.env.setPondPopulation(snapshot.watershed?.pondLife.visibleMoonfin ?? 5);
     if (this.creature) {
       this.creature.setAct(this.actType, snapshot.act, fishing);

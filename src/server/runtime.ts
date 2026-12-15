@@ -16,6 +16,9 @@ import { applyDueDreamFragments, ensureDreamForSleep, getDreamView } from './dre
 import { getClearingPet, settlePet } from './pet';
 import { applyFounderTrade, marketView } from './market';
 import { listCompanionStates, settleResidents } from './residents';
+import { listChronicle } from './chronicle';
+import { applyBankWork, getBankProtection, listFloodEvents, loadSuccession, settleVillageEcologyAndFloods } from './flood';
+import { listApprenticeships, listHouseholds, listTraditions, recordPractice, settleVillageCulture } from './culture';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -651,6 +654,8 @@ export class Runtime {
         nearby.push({ key: `companion:${st.companionId}`, place: st.place, calm: st.errand.kind !== 'deliver' });
       }
       settlePet(this.db, landscape.context, ms, nearby);
+      if (settleVillageEcologyAndFloods(this.db, landscape.context, ms)) lifeChanged = true;
+      if (settleVillageCulture(this.db, ms, this.sim.getCurrentAct()?.type !== 'sleep')) lifeChanged = true;
       if (applyDueDreamFragments(this.db, ms) > 0) lifeChanged = true;
       this.ensureSleepDream(ms, landscape.context.seed);
     }
@@ -718,6 +723,15 @@ export class Runtime {
       dreams: getDreamView(this.db, now.getTime()),
       pet: getClearingPet(this.db),
       market: marketView(this.db),
+      village: {
+        chronicle: listChronicle(this.db, 16),
+        succession: loadSuccession(this.db),
+        bankProtection: getBankProtection(this.db),
+        floods: listFloodEvents(this.db, 6),
+        traditions: listTraditions(this.db),
+        apprenticeships: listApprenticeships(this.db),
+        households: listHouseholds(this.db),
+      },
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -1350,7 +1364,45 @@ export class Runtime {
       if (response.decorate) {
         const decorated = applyDecorate(this.db, response.decorate, now.getTime(), creature.name);
         events.push({ kind: decorated.ok ? 'home_changed' : 'home_refused', summary: decorated.summary, data: response.decorate });
-        if (decorated.ok) skillAwards.expression = (skillAwards.expression ?? 0) + 1;
+        if (decorated.ok) {
+          skillAwards.expression = (skillAwards.expression ?? 0) + 1;
+          if (response.decorate.action === 'make' && response.decorate.kind === 'lamp') {
+            const witnesses = [...listCompanionStates(this.db).values()].map((s) => `companion:${s.companionId}`);
+            recordPractice(this.db, {
+              traditionKey: 'light_lantern',
+              label: 'Setting a warm lantern at the threshold',
+              actionKind: 'lamp',
+              place: 'hollow',
+              actorKey: 'founder',
+              actorName: creature.name,
+              witnessKeys: witnesses,
+              nowMs: now.getTime(),
+            });
+          }
+        }
+      }
+      if (response.village_work) {
+        const work = applyBankWork(this.db, {
+          kind: response.village_work.action,
+          builderKey: 'founder',
+          builderName: creature.name,
+          nowMs: now.getTime(),
+        });
+        events.push({ kind: work.ok ? 'bank_recovery' : 'bank_refused', summary: work.summary, data: response.village_work });
+        if (work.ok) {
+          skillAwards.making = (skillAwards.making ?? 0) + 1;
+          const witnesses = [...listCompanionStates(this.db).values()].map((s) => `companion:${s.companionId}`);
+          recordPractice(this.db, {
+            traditionKey: 'reinforce_bank',
+            label: 'Mending the reed bank against high water',
+            actionKind: 'bank_work',
+            place: 'pond',
+            actorKey: 'founder',
+            actorName: creature.name,
+            witnessKeys: witnesses,
+            nowMs: now.getTime(),
+          });
+        }
       }
       if (response.trade) {
         const traded = applyFounderTrade(this.db, response.trade, now.getTime(), creature.name);

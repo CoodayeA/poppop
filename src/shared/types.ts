@@ -5,6 +5,9 @@ import type { DreamScene } from './dreams';
 import type { PetState } from './pet';
 import type { CompanionLiveState } from './residents';
 import type { MarketView, TradeRequest } from './market';
+import type { ChronicleEntry } from './chronicle';
+import type { BankProtection, FloodEventRecord, SuccessionState } from './flood';
+import type { ApprenticeshipRecord, HouseholdRecord, TraditionRecord } from './culture';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -287,6 +290,7 @@ export interface WakeResponse {
   wonder?: WonderRequest | null;
   decorate?: DecorateRequest | null;
   trade?: TradeRequest | null;
+  village_work?: { action: 'levee' | 'raised_shelf' | 'repair_path' } | null;
 }
 
 /** Install or remove one functional part. Parts only do what their kind supports. */
@@ -856,6 +860,15 @@ export interface WorldSnapshot {
   dreams?: { active: DreamScene | null; recent: DreamScene[] };
   pet?: PetState | null;
   market?: MarketView;
+  village?: {
+    chronicle: ChronicleEntry[];
+    succession: SuccessionState;
+    bankProtection: BankProtection;
+    floods: FloodEventRecord[];
+    traditions: TraditionRecord[];
+    apprenticeships: ApprenticeshipRecord[];
+    households: HouseholdRecord[];
+  };
   landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
   watchers: number;

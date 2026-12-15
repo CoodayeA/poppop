@@ -438,6 +438,10 @@ export const wakeResponseSchema = z.object({
     ])
     .nullable()
     .optional(),
+  village_work: z
+    .object({ action: z.enum(['levee', 'raised_shelf', 'repair_path']) })
+    .nullable()
+    .optional(),
 });
 
 export const reflectionResponseSchema = z.object({

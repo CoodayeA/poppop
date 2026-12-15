@@ -21,6 +21,7 @@ import { describeHomeForWake, homeView } from '../home';
 import { describePetForWake } from '../pet';
 import { describeMarketForWake } from '../market';
 import { describeCompanionsForWake } from '../residents';
+import { describeVillageForWake } from '../culture';
 
 export interface WakeState {
   place: PlaceId | null;
@@ -220,6 +221,7 @@ export function assembleWakeContext(params: {
     pet: describePetForWake(db),
     market: describeMarketForWake(db),
     companionLives: describeCompanionsForWake(db),
+    village: describeVillageForWake(db),
   };
 
   const system = buildWakeSystemPrompt(input);
