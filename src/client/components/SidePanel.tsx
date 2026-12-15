@@ -1001,6 +1001,7 @@ function WonderBook({ snapshot, creatureName, onFocusPoint }: {
           })
           : <p className="empty-note">No working parts yet. Art can look like anything; only installed parts move water.</p>}
         <p className="empty-note">Pond life: {water.pondLife.moonfin} moonfin, {water.pondLife.grazers} shell grazers{water.pondLife.herons ? ', and a heron in the shallows' : ''}.</p>
+        <p className="empty-note">Meadow: {water.meadowLife.honeyPuffs} honey puffs by day, {water.meadowLife.wickmoths} wickmoths by night, {water.meadowLife.fruit} berries on the shrubs.</p>
       </div>
     </>
   );

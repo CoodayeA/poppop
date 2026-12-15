@@ -13,6 +13,7 @@ import {
   evaporates, INITIAL_COVER, initialWatershed, shadedPatches, stepCover, type PatchCover, MAX_PARTS, MINUTE_MS, PART_META, PATCH_IDS, PATCH_META, PLACE_PATCH,
   rainDrops, stepWatershed, type CollectorShape, type PartKind, type PatchId, type StepEvent, type WaterPart, type WatershedState,
 } from '../shared/watershed';
+import { initialMeadowLife, stepMeadowLife, visiblePollinators, type MeadowLife } from '../shared/meadow-life';
 import { HOUR_MS, heronVisits, initialPondLife, stepPondLife, visibleMoonfin, type PondLife } from '../shared/pond-life';
 
 interface PartRow { id: number; kind: string; patch: string; name: string; link_id: number | null; contents: number; active: number; shape: string | null }
@@ -94,6 +95,10 @@ function resolveWonders(db: Db, water: WatershedState, parts: WaterPart[], nowMs
  */
 function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
   let { water, life, cover } = loadState(db, nowMs);
+  const meadowRaw = repo.getMeta(db, 'meadow_life');
+  let meadow: MeadowLife = meadowRaw ? JSON.parse(meadowRaw) as MeadowLife : initialMeadowLife(life.hour);
+  // Lamps set out around the Hollow draw night moths away from the meadow flowers.
+  const lampsLit = (db.prepare(`SELECT COUNT(*) AS n FROM home_items WHERE kind = 'lamp' AND spot IS NOT NULL AND spot != 'shelf'`).get() as { n: number }).n;
   let parts = listParts(db);
   const coverBand = (c: PatchCover) => PATCH_IDS.map(id => Math.floor(c[id] / 10)).join();
   const before = JSON.stringify([parts, Math.round(life.moonfin), coverBand(cover)]);
@@ -118,6 +123,7 @@ function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
       const to = Math.min(endMinute, Math.ceil(resume / MINUTE_MS));
       water = { ...water, minute: Math.max(water.minute + 1, to) };
       life = { ...life, hour: Math.max(life.hour, Math.floor(water.minute / 60)) };
+      meadow = { ...meadow, hour: Math.max(meadow.hour, life.hour) };
       continue;
     }
     const r = stepWatershed(water, parts, rainDrops(ctx, water.minute), evaporates(ctx, water.minute), shaded);
@@ -126,6 +132,12 @@ function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
       const midMs = life.hour * HOUR_MS + HOUR_MS / 2;
       const sky = computeSky(ctx, midMs);
       const light = Math.max(0, sky.bodies.sun.altitude) * (1 - sky.weather.cloudCover * 0.6);
+      if (meadow.hour <= life.hour) {
+        meadow = stepMeadowLife({ ...meadow, hour: life.hour }, {
+          light, night: sky.bodies.sun.altitude <= 0, meadowCover: cover.meadow, ridgeCover: cover.ridge,
+          temperature: sky.weather.temperature, lampsLit,
+        });
+      }
       life = stepPondLife(life, { light, water: water.patches.pond, frozen: sky.pondFrozen, reedCover: cover.reed_bank },
         heronVisits(ctx.seed, life.hour, water.patches.pond));
       cover = stepCover(cover, water.patches, light, sky.weather.temperature);
@@ -135,6 +147,7 @@ function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
   const update = db.prepare('UPDATE world_parts SET contents = ?, active = ? WHERE id = ?');
   for (const p of parts) update.run(p.contents, p.active ? 1 : 0, p.id);
   saveState(db, water, life, cover);
+  repo.setMeta(db, 'meadow_life', JSON.stringify(meadow));
   // Record only a few notable moments per settlement so a rainy day cannot flood the history.
   const firstFull = new Map<number, StepEvent>();
   for (const e of events) if (e.kind === 'vessel_full' && !firstFull.has(e.partId)) firstFull.set(e.partId, e);
@@ -160,7 +173,13 @@ export function settleWatershed(db: Db, ctx: WeatherContext, nowMs: number): boo
 
 export function watershedView(db: Db, nowMs: number): WatershedView {
   const { water, life, cover } = loadState(db, nowMs);
+  const meadowRaw = repo.getMeta(db, 'meadow_life');
+  const meadow = meadowRaw ? JSON.parse(meadowRaw) as MeadowLife : initialMeadowLife(life.hour);
   return {
+    meadowLife: {
+      honeyPuffs: Math.round(meadow.honeyPuffs), wickmoths: Math.round(meadow.wickmoths), fruit: Math.round(meadow.fruit),
+      visibleByDay: visiblePollinators(meadow, false), visibleByNight: visiblePollinators(meadow, true),
+    },
     patches: water.patches,
     cover: Object.fromEntries(PATCH_IDS.map(id => [id, Math.round(cover[id])])) as PatchCover,
     ledger: water.ledger,
@@ -236,5 +255,6 @@ export function describeWatershedForWake(db: Db, nowMs: number): string {
   const open = listWonderPages(db, 6).filter(p => p.outcome === null)
     .map(p => `- waiting to check: "${p.question}" (${p.subjectLabel}, guessed ${p.expect})`).join('\n');
   const fish = view.pondLife.visibleMoonfin === 0 ? 'no moonfin shadows in the pond lately' : `${view.pondLife.visibleMoonfin} moonfin shadows in the pond`;
-  return `Water: ${levels}. You notice ${fish}${view.pondLife.herons ? ' and a heron waiting in the shallows' : ''}.\nYour working parts:\n${parts}${open ? `\nOpen questions in your Wonder Book:\n${open}` : ''}`;
+  const berries = view.meadowLife.fruit === 0 ? 'no berries on the meadow shrubs' : `${view.meadowLife.fruit} berries on the meadow shrubs`;
+  return `Water: ${levels}. You notice ${fish}${view.pondLife.herons ? ' and a heron waiting in the shallows' : ''}, and ${berries}.\nYour working parts:\n${parts}${open ? `\nOpen questions in your Wonder Book:\n${open}` : ''}`;
 }

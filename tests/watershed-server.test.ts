@@ -136,3 +136,23 @@ describe('a dry season plays out differently', () => {
     expect(wet.cover).toBeGreaterThan(dry.cover);
   });
 });
+
+describe('home lamps and the meadow', () => {
+  it('a lamp set out at the Hollow leaves fewer berries on the meadow days later', () => {
+    const startMs = rainyStart();
+    const berries = (lamp: boolean) => {
+      const db = world(startMs);
+      if (lamp) {
+        db.prepare(`INSERT INTO home_items (kind, source, label, maker, spot, created_at, placed_at, moves)
+          VALUES ('lamp', NULL, 'moss lamp', 'Mallow', 'doorstep', ?, ?, 1)`).run(new Date(startMs).toISOString(), new Date(startMs).toISOString());
+      }
+      for (let t = startMs + 3_600_000; t <= startMs + 4 * 86_400_000; t += 3_600_000) settleWatershed(db, ctx, t);
+      return watershedView(db, startMs).meadowLife;
+    };
+    const dark = berries(false);
+    const lit = berries(true);
+    expect(dark.fruit).toBeGreaterThan(0);
+    expect(lit.wickmoths).toBeLessThan(dark.wickmoths);
+    expect(lit.fruit).toBeLessThan(dark.fruit);
+  });
+});

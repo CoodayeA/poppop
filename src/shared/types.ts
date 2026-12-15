@@ -322,6 +322,7 @@ export interface WatershedView {
   ledger: { rainIn: number; evaporated: number; outflow: number };
   parts: WaterPart[];
   pondLife: { film: number; grazers: number; moonfin: number; herons: number; visibleMoonfin: number };
+  meadowLife: { honeyPuffs: number; wickmoths: number; fruit: number; visibleByDay: number; visibleByNight: number };
 }
 
 export interface ReflectionResponse {

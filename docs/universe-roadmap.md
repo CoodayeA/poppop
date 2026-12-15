@@ -2,9 +2,9 @@
 
 ## Resume here: latest handoff
 
-**Milestone 2 (Curious Maker) is in progress. On `main` (75a2fb7): a four-patch watershed, six working parts, a lagged pond food web and a resident-written Wonder Book. Also on `main` (4020181): plant cover, reed shelter and a tested dry-season difference. On `milestone-2-curious-maker`: flat and grooved collectors and the blueprint's 24-drop fixture.** The sleeping-pond gate passed on 2026-12-15 (results below). Milestones 3–6 are not implemented.
+**Milestone 2 (Curious Maker) is feature-complete on `milestone-2-curious-maker`. On `main`: the four-patch watershed, six working parts, the pond food web and the Wonder Book (75a2fb7), plant cover and the dry-season test (4020181), grooved collectors and the 24-drop fixture (d653296). On the branch only: a home the resident decorates, hinges that work as sluice gates, and meadow pollinators and fruit that lamps at the Hollow can disturb.** The sleeping-pond gate passed on 2026-12-15 (results below). Milestones 3–6 are not implemented.
 
-- What is left in milestone 2 is listed under "Curious maker: what exists and what is left".
+- What milestone 2 still lacks in verification is listed under "Curious maker: what exists and what is left". Milestone 3 (Independent lives) is next.
 - Still open from the pond gate: an administrative pause → reload → resume in the browser, and frame timing on a populated world.
 - Production (`poppop.itsmecody.com`) is deployed by hand; check what it runs before assuming it has this work.
 - User authorized implementation in milestone order without stopping for routine design questions. Stop for genuine blockers, destructive migrations or spending changes.
@@ -47,7 +47,7 @@ At HEAD aa7d1b0: typecheck passed, 88 tests in 26 files passed, build passed wit
 | --- | --- |
 | 0. Continuity | Implemented foundations; prior real restart/export checks passed. Latest restart catch-up fix needs parent review and final combined validation. |
 | 1. Sleeping pond | Implemented, including review fixes; four accepted minute recordings and final browser checks remain outstanding. |
-| 2. Curious maker | Not implemented. Existing Atelier/research are foundations only. |
+| 2. Curious maker | Feature-complete: watershed, parts, food webs, Wonder Book, home decorating, sluice hinges, meadow pollinators and fruit. Live-model wake and some browser states unverified (see below). |
 | 3. Independent lives | Not implemented. Existing companions still orbit, not independently simulate. |
 | 4. Village remembers | Not implemented. Existing memories/projects are not a village Chronicle or institutions. |
 | 5. Other skies | Not implemented beyond existing federation/Waystone and expedition scaffolds. |
@@ -148,7 +148,7 @@ Run on a Mac satellite (Apple Metal through ANGLE, headed Chromium via Playwrigh
 
 ### Known limitations
 
-The first pond species are time/weather representations, not a population model. Fishing releases fish and creates no harvest inventory. The old `landscape_resume_after` metadata cannot reveal a missing historical pause start, so legacy saves retain that old cutoff; new pauses record exact intervals. Advanced companion bodies, settlements and cosmic edits remain existing prototypes rather than completed independent residents or generations. A four-patch watershed, conservative material inventory, functional machines, food web, Wonder Book, independent companion routines, markets, institutions, succession and earned local-law changes are not implemented. No completed civilization, generation or performance/spending gate is claimed.
+The first pond species are time/weather representations, not a population model. Fishing releases fish and creates no harvest inventory. The old `landscape_resume_after` metadata cannot reveal a missing historical pause start, so legacy saves retain that old cutoff; new pauses record exact intervals. Advanced companion bodies, settlements and cosmic edits remain existing prototypes rather than completed independent residents or generations. A conservative material inventory beyond water, independent companion routines, markets, institutions, succession and earned local-law changes are not implemented. No completed civilization, generation or performance/spending gate is claimed.
 
 ## Curious maker: what exists and what is left
 
@@ -161,7 +161,11 @@ The first pond species are time/weather representations, not a population model.
 - **Plant cover** per patch (`stepCover`, hourly, `meta.patch_cover`): grows when 12+ drops lie underfoot and it is above 4°, wilts below 4 drops, and holds in between so one shower does not flip it. Cover of 70+ shades its soil and halves evaporation. Reed-bank cover hides moonfin from herons (catch × 1 − 0.7 × cover). The resident perceives lush, green, thin or parched; Field Notes shows the same word. The scene shows blossoms by the garden, reeds between the pond and the Waystone, and a straw-colored wash over a parched patch.
 - **Collector shape:** a collector is flat (catches up to 3 drops a minute) or grooved (up to 9), chosen with `"shape"` in `make` and stored in `world_parts.shape` (additive migration; older collectors read as flat). A grooved leaf has pale ribs in the scene. The blueprint's 24-drop fixture passes exactly: flat stores 3 and sheds 9; grooved directs 9 into a cup with 7 free, stores 7, spills 2, sheds 3; cups gain 10, ground 14; a second dry step moves nothing. The mock's leaf funnel is grooved.
 - **Dry season (tested):** the same world and rain alarm over 36 dry hours ends with the meadow under 60 cover and no bell; over a rainy stretch the bell rings and the meadow is greener. Settlement caps recorded events per pass, and bells now win over repeated "cup full" events.
-- **Not done yet:** a live-model wake using `make`/`wonder`; a browser check of rain filling the cup and the bell swaying (covered by tests only); a home the resident decorates; functional hinges (visual only); pollinators and fruit.
+- **Home** (`src/shared/home.ts`, `src/server/home.ts`, `home_items`, additive migration): four spots around the Hollow with fixed room (doorstep 2, windowsill 3, garden edge 3, shelf 4) and at most 16 items. The resident uses the optional `decorate` field to place, make or store one thing per wake. It can make a lamp, seat or chime, and place keepsakes it owns: storm-glass finds and offerings it has seen. Lamps glow at night and chimes sway with the wind (`src/client/scene/home-decor.ts`); the shelf inside shows its chosen items. Field Notes → World lists the home with a "Look at the Hollow" button. The mock decorates every third wake: storm glass, then a moss lamp on the doorstep, then a gift at the garden edge, then a shell chime.
+- **Hinges** are sluice gates: an open hinge releases up to 2 drops a minute from its patch to the next one downhill (from the pond, to outflow), only if it was open at the start of the step. The ledger still balances. An open gate shows a blue water strip in the scene.
+- **Meadow pollinators and fruit** (`src/shared/meadow-life.ts`, hourly beside the pond web, `meta.meadow_life`): honey puffs forage by day in proportion to light, wickmoths by night. Both need meadow flowers, stop below 5°, and depend on ridge cover for refuge. Each day boundary sets berries from the previous day's pollen, so fruit lags pollination by one day. Every lamp set outdoors at the Hollow pulls night moths off the flowers, and abundant day puffs can make up most of the loss. A server test shows a doorstep lamp leaves fewer moths and fewer berries four days later. The resident sees the berry count when it wakes, and Field Notes shows puffs, moths and berries.
+- **Verified for these slices:** typecheck, 195 tests in 38 files, and the build pass. On a mock server (port 3400, mock brain) the resident made a moss lamp for the doorstep, placed Cody's offered pebble at the garden edge and hung a shell chime on its own; Field Notes listed all three and the Hollow view showed the lamp post and chime.
+- **Still unverified:** a live-model wake using `make`, `wonder` or `decorate`; in the browser, the lamp glowing at night, rain filling the cup, the bell swaying and an open hinge's water strip (all covered by tests or code review only); pollinators are not drawn in the scene yet, only counted in Field Notes; balancing of the meadow coefficients over weeks of real time.
 
 ## Next playable increments
 
