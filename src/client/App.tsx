@@ -969,26 +969,28 @@ function ClearingScreen({
         <NeedsBar snapshot={snapshot} />
       )}
 
-      {snapshot && hasCreature && !insideHome && !activeDream && !gazeMode && (
-        <Minimap
-          state={minimapState}
-          onToggleMode={() => setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'))}
-          onWhistle={() => setWhistleSeq((n) => n + 1)}
-        />
-      )}
-
       {snapshot && hasCreature && !insideHome && !activeDream && cameraMode === 'walk' && (
         <div className="walk-hint-pill" role="status">
           W / A / S / D move · drag to look · E whistle · Tab switch camera
         </div>
       )}
 
-      {snapshot && hasCreature && !insideHome && !activeDream && (
+      {snapshot && hasCreature && !insideHome && !activeDream && !gazeMode && (
         <div className="view-tools">
+          {cameraMode === 'walk' && (
+            <Minimap
+              state={minimapState}
+              onToggleMode={() => setCameraMode('orbit')}
+              onWhistle={() => setWhistleSeq((n) => n + 1)}
+            />
+          )}
           <button
             type="button"
             className={`tool-button${cameraMode === 'walk' ? ' active' : ''}`}
-            onClick={() => setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'))}
+            onClick={() => {
+              setViewMenuOpen(false);
+              setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'));
+            }}
             title="Switch between First-Person Walk Mode and God View (Tab)"
           >
             {cameraMode === 'walk' ? 'Exit walk' : 'Walk inside'}
