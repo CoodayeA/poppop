@@ -1057,8 +1057,17 @@ export async function buildApp(target: Runtime | ClearingManager) {
     wsConnectionsByIp.set(ip, activeForIp + 1);
     if (manager && wsUser && !silent) manager.attachUserSocket(wsUser.id);
     runtime.hub.add(socket, { silent });
+    const wispColors = ['#ffe08a', '#9ee6f5', '#f7b8cc', '#c7b8ff', '#a8e6b8'];
+    const wispId = Math.random().toString(36).slice(2, 10);
+    const wispColor = wispColors[Math.floor(Math.random() * wispColors.length)];
+    const wispName = wsUser?.displayName || 'A wanderer';
+    let lastWispBroadcast = 0;
     try {
       socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot({ isOwner }) }));
+      const existingWisps = runtime.hub.getWisps();
+      if (existingWisps.length > 0) {
+        socket.send(JSON.stringify({ type: 'visitors', data: existingWisps }));
+      }
     } catch {
       // ignore immediate disconnects
     }
@@ -1085,8 +1094,25 @@ export async function buildApp(target: Runtime | ClearingManager) {
       runtime.hub.markAlive(socket);
       if (manager && wsUser && !silent) manager.markUserActive(wsUser.id);
       try {
-        const parsed = JSON.parse(raw.toString()) as { type?: string };
+        const parsed = JSON.parse(raw.toString()) as { type?: string; x?: number; z?: number; yaw?: number };
         if (parsed.type === 'ping') socket.send(JSON.stringify({ type: 'pong' }));
+        else if (parsed.type === 'wisp_move' && !silent && typeof parsed.x === 'number' && typeof parsed.z === 'number') {
+          const x = Math.max(-24, Math.min(24, parsed.x));
+          const z = Math.max(-24, Math.min(24, parsed.z));
+          const yaw = typeof parsed.yaw === 'number' && Number.isFinite(parsed.yaw) ? parsed.yaw : 0;
+          runtime.hub.setWisp(socket, { id: wispId, name: wispName, color: wispColor, x, z, yaw });
+          const nowMs = Date.now();
+          if (nowMs - lastWispBroadcast >= 120) {
+            lastWispBroadcast = nowMs;
+            runtime.hub.broadcast({ type: 'visitors', data: runtime.hub.getWisps() });
+          }
+        } else if (parsed.type === 'wisp_wave' && !silent) {
+          const cur = runtime.hub.getWisps().find((w) => w.id === wispId);
+          runtime.hub.broadcast({
+            type: 'visitor_wave',
+            data: { id: wispId, name: wispName, x: cur?.x ?? 0, z: cur?.z ?? 4 },
+          });
+        }
       } catch {
         // ignore malformed client messages
       }

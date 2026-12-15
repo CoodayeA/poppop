@@ -1,4 +1,4 @@
-import type { ServerMessage } from '../shared/types';
+import type { ServerMessage, VisitorWisp } from '../shared/types';
 
 export interface HubClient {
   readyState: number;
@@ -11,6 +11,7 @@ export class Hub {
   private clients = new Set<HubClient>();
   private silentClients = new Set<HubClient>();
   private alive = new WeakMap<HubClient, boolean>();
+  private wisps = new Map<HubClient, VisitorWisp>();
 
   add(client: HubClient, opts: { silent?: boolean } = {}): void {
     this.clients.add(client);
@@ -25,6 +26,18 @@ export class Hub {
   remove(client: HubClient): void {
     this.clients.delete(client);
     this.silentClients.delete(client);
+    if (this.wisps.delete(client)) {
+      this.broadcast({ type: 'visitors', data: this.getWisps() });
+    }
+  }
+
+  setWisp(client: HubClient, wisp: VisitorWisp): void {
+    if (!this.clients.has(client) || this.silentClients.has(client)) return;
+    this.wisps.set(client, wisp);
+  }
+
+  getWisps(): VisitorWisp[] {
+    return [...this.wisps.values()];
   }
 
   isSilent(client: HubClient): boolean {
@@ -87,5 +100,6 @@ export class Hub {
     }
     this.clients.clear();
     this.silentClients.clear();
+    this.wisps.clear();
   }
 }

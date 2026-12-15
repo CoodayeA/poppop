@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NudgeKind, ReactionKind } from '../shared/catalog';
-import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, WorldSnapshot } from '../shared/types';
+import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, VisitorWisp, WorldSnapshot } from '../shared/types';
 import type { DreamScene } from '../shared/dreams';
 import { clearingAudio } from './lib/audio';
 import { WorldCanvas } from './components/WorldCanvas';
@@ -117,6 +117,9 @@ function ClearingScreen({
   const [cameraMode, setCameraMode] = useState<CameraMode>('orbit');
   const [whistleSeq, setWhistleSeq] = useState(0);
   const [minimapState, setMinimapState] = useState<MinimapState | null>(null);
+  const [visitors, setVisitors] = useState<VisitorWisp[]>([]);
+  const [waveEvent, setWaveEvent] = useState<{ x: number; z: number; seq: number } | null>(null);
+  const wsSendRef = useRef<((msg: Record<string, unknown>) => void) | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
@@ -229,6 +232,15 @@ function ClearingScreen({
         setSnapshot((prev) => (prev ? { ...prev, watchers: message.data.count } : prev));
         return;
       }
+      if (message.type === 'visitors') {
+        setVisitors(message.data);
+        return;
+      }
+      if (message.type === 'visitor_wave') {
+        setWaveEvent((prev) => ({ x: message.data.x, z: message.data.z, seq: (prev?.seq ?? 0) + 1 }));
+        notify(`${message.data.name} waved across the clearing!`);
+        return;
+      }
       if (message.type === 'note') {
         setSnapshot((prev) => (prev ? mergeNote(prev, message.data) : prev));
         return;
@@ -304,6 +316,11 @@ function ClearingScreen({
       socket.onopen = () => {
         attempt = 0;
         setConnected(true);
+        wsSendRef.current = (msg) => {
+          if (socket && socket.readyState === WebSocket.OPEN) {
+            socket.send(JSON.stringify(msg));
+          }
+        };
       };
       socket.onmessage = (event) => {
         try {
@@ -315,6 +332,7 @@ function ClearingScreen({
       };
       socket.onclose = () => {
         setConnected(false);
+        wsSendRef.current = null;
         if (closed) return;
         attempt += 1;
         retryTimer = window.setTimeout(connect, Math.min(9000, 700 * attempt));
@@ -636,8 +654,16 @@ function ClearingScreen({
         dreamChimeSeq={dreamChimeSeq}
         cameraMode={cameraMode}
         whistleSeq={whistleSeq}
-        onMinimapUpdate={setMinimapState}
+        visitors={visitors}
+        waveEvent={waveEvent}
+        onMinimapUpdate={(state) => {
+          setMinimapState(state);
+          if (state.mode === 'walk') {
+            wsSendRef.current?.({ type: 'wisp_move', x: state.playerX, z: state.playerZ, yaw: state.playerYaw });
+          }
+        }}
         onWhistle={() => {
+          wsSendRef.current?.({ type: 'wisp_wave' });
           const name = snapshot?.creature?.name ?? 'Your PopPop';
           notify(`You whistled gently — ${name} perked up and waved!`);
         }}

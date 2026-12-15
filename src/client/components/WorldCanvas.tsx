@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { WorldSnapshot } from '../../shared/types';
+import type { VisitorWisp, WorldSnapshot } from '../../shared/types';
 import type { DreamScene } from '../../shared/dreams';
 import type { LiveState } from '../lib/live';
 import { WorldScene, type CameraMode, type GazeMode, type MinimapState } from '../scene/WorldScene';
@@ -31,6 +31,8 @@ interface WorldCanvasProps {
   dreamChimeSeq?: number;
   cameraMode?: CameraMode;
   whistleSeq?: number;
+  visitors?: VisitorWisp[];
+  waveEvent?: { x: number; z: number; seq: number } | null;
   onSelectDreamBubble?: () => void;
   onDreamChime?: (count: number) => void;
   onSelectPet?: () => void;
@@ -64,6 +66,8 @@ export function WorldCanvas({
   dreamChimeSeq = 0,
   cameraMode = 'orbit',
   whistleSeq = 0,
+  visitors = [],
+  waveEvent = null,
   onSelectDreamBubble,
   onDreamChime,
   onSelectPet,
@@ -204,6 +208,14 @@ export function WorldCanvas({
   useEffect(() => {
     if (whistleSeq > 0) sceneRef.current?.whistle();
   }, [whistleSeq]);
+
+  useEffect(() => {
+    sceneRef.current?.setVisitors(visitors);
+  }, [visitors]);
+
+  useEffect(() => {
+    if (waveEvent) sceneRef.current?.triggerVisitorWaveAt(waveEvent.x, waveEvent.z);
+  }, [waveEvent]);
 
   if (failed) {
     return (

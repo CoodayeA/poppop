@@ -19,6 +19,8 @@ export function MeadowPage({
   const [error, setError] = useState<string | null>(null);
   const [copiedHandle, setCopiedHandle] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [viewMode, setViewMode] = useState<'constellation' | 'directory'>('constellation');
+  const [selectedStar, setSelectedStar] = useState<ClearingSummary | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const reload = () => {
@@ -188,13 +190,154 @@ export function MeadowPage({
         )}
 
         <section className="meadow-section">
-          <h2 className="eyebrow">Public clearings</h2>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+            <h2 className="eyebrow" style={{ margin: 0 }}>Multiverse clearings ({clearings.length})</h2>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button
+                type="button"
+                className={`btn ${viewMode === 'constellation' ? 'btn-primary' : 'btn-ghost'}`}
+                style={{ padding: '6px 12px', fontSize: '0.75rem' }}
+                onClick={() => setViewMode('constellation')}
+              >
+                ✦ Constellation map
+              </button>
+              <button
+                type="button"
+                className={`btn ${viewMode === 'directory' ? 'btn-primary' : 'btn-ghost'}`}
+                style={{ padding: '6px 12px', fontSize: '0.75rem' }}
+                onClick={() => setViewMode('directory')}
+              >
+                Directory list
+              </button>
+            </div>
+          </div>
+
           {loading ? (
             <p className="empty-note">Listening across the meadow…</p>
           ) : error ? (
             <p className="form-error">{error}</p>
           ) : clearings.length === 0 ? (
             <p className="empty-note">No public clearings are visible right now.</p>
+          ) : viewMode === 'constellation' ? (
+            <div
+              style={{
+                position: 'relative',
+                borderRadius: '20px',
+                overflow: 'hidden',
+                background: 'radial-gradient(circle at 50% 35%, #1c2a54 0%, #0d142c 72%, #070b1a 100%)',
+                border: '1.5px solid rgba(170, 196, 255, 0.25)',
+                padding: '12px',
+              }}
+            >
+              <svg viewBox="0 0 800 380" width="100%" style={{ display: 'block', minHeight: '280px' }} aria-label="Multiverse constellation map">
+                {/* Ambient background stars */}
+                {Array.from({ length: 42 }, (_, i) => (
+                  <circle
+                    key={`bg-${i}`}
+                    cx={((i * 197 + 43) % 760) + 20}
+                    cy={((i * 113 + 29) % 340) + 20}
+                    r={i % 4 === 0 ? 1.6 : 0.9}
+                    fill="#dce8ff"
+                    opacity={0.22 + (i % 5) * 0.12}
+                  />
+                ))}
+                {/* Constellation filaments connecting worlds */}
+                {clearings.map((c, idx) => {
+                  const next = clearings[(idx + 1) % clearings.length];
+                  if (clearings.length < 2) return null;
+                  const x1 = 120 + ((idx * 173 + 60) % 560);
+                  const y1 = 80 + ((idx * 97 + 45) % 220);
+                  const x2 = 120 + ((((idx + 1) % clearings.length) * 173 + 60) % 560);
+                  const y2 = 80 + ((((idx + 1) % clearings.length) * 97 + 45) % 220);
+                  return (
+                    <line
+                      key={`line-${c.slug}`}
+                      x1={x1}
+                      y1={y1}
+                      x2={x2}
+                      y2={y2}
+                      stroke="rgba(165, 205, 255, 0.22)"
+                      strokeWidth="1.2"
+                      strokeDasharray="4 4"
+                    />
+                  );
+                })}
+                {/* Interactive clearing star nodes */}
+                {clearings.map((c, idx) => {
+                  const cx = clearings.length === 1 ? 400 : 120 + ((idx * 173 + 60) % 560);
+                  const cy = clearings.length === 1 ? 185 : 80 + ((idx * 97 + 45) % 220);
+                  const starColor = c.palette[1] || c.palette[0] || '#ffe299';
+                  const isSelected = (selectedStar?.slug ?? clearings[0]?.slug) === c.slug;
+                  return (
+                    <g
+                      key={c.handle ?? c.slug}
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setSelectedStar(c)}
+                    >
+                      <circle cx={cx} cy={cy} r={isSelected ? 22 : 14} fill={starColor} opacity={isSelected ? 0.24 : 0.14} />
+                      <circle cx={cx} cy={cy} r={isSelected ? 8.5 : 6.5} fill={starColor} stroke="#fffdf5" strokeWidth={isSelected ? 2 : 1} />
+                      <text
+                        x={cx}
+                        y={cy + 22}
+                        textAnchor="middle"
+                        fill="#eef3ff"
+                        fontSize="12"
+                        fontWeight={isSelected ? '700' : '500'}
+                      >
+                        {c.creatureName ?? c.slug}
+                      </text>
+                    </g>
+                  );
+                })}
+              </svg>
+              {(() => {
+                const active = selectedStar ?? clearings[0];
+                if (!active) return null;
+                const href = active.isFlagship ? '/' : `/c/${active.slug}`;
+                return (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '12px',
+                      marginTop: '10px',
+                      padding: '12px 16px',
+                      borderRadius: '14px',
+                      background: 'rgba(251, 246, 234, 0.96)',
+                      color: '#2c251c',
+                    }}
+                  >
+                    <div>
+                      <strong style={{ fontSize: '0.96rem' }}>{active.creatureName ?? 'Stirring…'}</strong>
+                      <span style={{ marginLeft: '8px', fontSize: '0.78rem', opacity: 0.72 }}>
+                        the {active.creatureSpecies ?? 'PopPop'} · {active.status} · {active.watchers} watching
+                      </span>
+                      <div style={{ fontSize: '0.78rem', marginTop: '3px', opacity: 0.85 }}>
+                        {active.actLabel || (active.mood ? `feeling ${active.mood}` : 'quiet in the clearing')} · @{active.handle ?? active.slug}
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px' }}>
+                      {!active.remote ? (
+                        <button type="button" className="btn btn-primary" onClick={() => navigate(href)}>
+                          Step inside →
+                        </button>
+                      ) : active.serverUrl ? (
+                        <a
+                          className="btn btn-primary"
+                          href={`${active.serverUrl}${active.isFlagship ? '' : `/c/${active.slug}`}`}
+                          target="_blank"
+                          rel="noreferrer noopener"
+                        >
+                          Visit remote →
+                        </a>
+                      ) : null}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
           ) : (
             <div className="meadow-grid">{clearings.map(renderCard)}</div>
           )}

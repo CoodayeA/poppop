@@ -6,12 +6,13 @@ import { DreamWorldView } from './dream-world';
 import { ClearingWildlife } from './wildlife';
 import { PondLanternsMesh } from './pond-lanterns';
 import { WorldEchoesMesh } from './echoes';
+import { VisitorWispsMesh } from './visitors';
 import { clearingAudio } from '../lib/audio';
 import type { DreamScene } from '../../shared/dreams';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
-import type { Creation, NudgeEvent, Vec2, Weather, WorldFeature, WorldSnapshot } from '../../shared/types';
+import type { Creation, NudgeEvent, Vec2, VisitorWisp, Weather, WorldFeature, WorldSnapshot } from '../../shared/types';
 import { pondSpeciesForSky } from '../../shared/pond';
 import { fishingResult } from '../../shared/activity-result';
 import { Sky, computeTimeStyle, type TimeStyle } from './sky';
@@ -122,6 +123,7 @@ export class WorldScene {
   private readonly wildlife = new ClearingWildlife();
   private readonly pondLanterns = new PondLanternsMesh();
   private readonly echoesMesh = new WorldEchoesMesh();
+  private readonly visitorWisps = new VisitorWispsMesh();
   private readonly dreamBubble: THREE.Mesh;
   private savedCamForDream: { pos: THREE.Vector3; target: THREE.Vector3; fog: THREE.Fog | THREE.FogExp2 | null } | null = null;
   private earTwitchTimer = 0;
@@ -294,6 +296,7 @@ export class WorldScene {
       this.wildlife.root,
       this.pondLanterns.root,
       this.echoesMesh.root,
+      this.visitorWisps.root,
       this.dreamBubble,
     );
     this.env = new Environment(this.scene);
@@ -960,6 +963,14 @@ export class WorldScene {
       event ? `nudge:${event.id}` : `local:${Date.now()}`, event?.pondSpecies);
   }
 
+  setVisitors(wisps: VisitorWisp[]): void {
+    this.visitorWisps.sync(wisps);
+  }
+
+  triggerVisitorWaveAt(x: number, z: number): void {
+    this.env.triggerPulseAt(x, z, '#9ee6f5');
+  }
+
   triggerHatchPulse(): void {
     this.env.triggerHatchPulse();
   }
@@ -1094,6 +1105,7 @@ export class WorldScene {
     this.pondLanterns.update(this.elapsed);
     this.wildlife.update(this.elapsed, dt, style.night, this.weather === 'rain');
     this.echoesMesh.update(this.elapsed, style.night);
+    this.visitorWisps.update(this.elapsed, dt);
     clearingAudio.updateAtmosphere({
       night: style.night > 0.45,
       raining: this.weather === 'rain',

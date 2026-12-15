@@ -941,12 +941,23 @@ export interface WorldSnapshot {
   memoryStats?: MemoryStatsSummary;
 }
 
+export interface VisitorWisp {
+  id: string;
+  name: string;
+  color: string;
+  x: number;
+  z: number;
+  yaw: number;
+}
+
 export type ServerMessage =
   | { type: 'snapshot'; data: WorldSnapshot }
   | { type: 'position'; data: Vec2 }
   | { type: 'act'; data: PublicAct | null }
   | { type: 'thought'; data: Thought }
   | { type: 'presence'; data: { count: number } }
+  | { type: 'visitors'; data: VisitorWisp[] }
+  | { type: 'visitor_wave'; data: { id: string; name: string; x: number; z: number } }
   | { type: 'note'; data: Note }
   | { type: 'offering'; data: Offering }
   | { type: 'atelier'; data: LiveAtelierState }
