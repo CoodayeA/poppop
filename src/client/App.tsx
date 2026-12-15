@@ -108,6 +108,8 @@ function ClearingScreen({
   const [insideHome, setInsideHome] = useState(false);
   const [leaveHomeSeq, setLeaveHomeSeq] = useState(0);
   const [activeDream, setActiveDream] = useState<DreamScene | null>(null);
+  const [dreamChimeSeq, setDreamChimeSeq] = useState(0);
+  const [dreamCaption, setDreamCaption] = useState<string>('');
   const [soundOn, setSoundOn] = useState(false);
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [spawnPrompt, setSpawnPrompt] = useState('');
@@ -524,13 +526,18 @@ function ClearingScreen({
   const clearingSlug = snapshot?.slug ?? slug;
 
   useEffect(() => {
-    if (!activeDream) return;
+    if (!activeDream) {
+      setDreamCaption('');
+      return;
+    }
+    const name = snapshot?.creature?.name ?? 'Your PopPop';
+    setDreamCaption(`${name} is floating across the starry island, exploring ${activeDream.title.toLowerCase()}. Tap anywhere to send starlight!`);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setActiveDream(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeDream]);
+  }, [activeDream, snapshot?.creature?.name]);
 
   const handleFloatLantern = useCallback(async () => {
     clearingAudio.playLanternLaunch();
@@ -605,11 +612,22 @@ function ClearingScreen({
           if (POND_SPECIES[species]) recordSighting(snapshot?.slug ?? slug ?? 'home', species, POND_SPECIES[species].description);
         }}
         activeDream={activeDream}
+        dreamChimeSeq={dreamChimeSeq}
         onSelectDreamBubble={() => {
           if (snapshot?.dreams?.active) {
             setPanelOpen(false);
             setActiveDream(snapshot.dreams.active);
           }
+        }}
+        onDreamChime={(count) => {
+          const name = snapshot?.creature?.name ?? 'Your PopPop';
+          const lines = [
+            `${name} fluttered over to investigate your starlight chime!`,
+            `Golden sparks drifted up into the aurora as ${name} spun in midair.`,
+            `${name} hummed softly along with the ringing dream note.`,
+            `A warm ripple spread across the island — ${name} chased the glowing embers!`,
+          ];
+          setDreamCaption(lines[(count - 1) % lines.length]);
         }}
         onSelectPet={() => {
           const petName = snapshot?.pet?.name ?? 'The pocket kite';
@@ -644,13 +662,37 @@ function ClearingScreen({
               </div>
               <strong style={{ fontSize: '1rem' }}>{activeDream.title}</strong>
             </div>
-            <button type="button" className="btn btn-paper" onClick={() => setActiveDream(null)}>
-              Return to clearing
-            </button>
+            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', flexShrink: 0 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ background: 'rgba(255, 224, 150, 0.2)', color: '#fff3cf', border: '1px solid rgba(255, 224, 150, 0.45)' }}
+                onClick={() => setDreamChimeSeq((n) => n + 1)}
+              >
+                ✨ Ring chime
+              </button>
+              <button type="button" className="btn btn-paper" onClick={() => setActiveDream(null)}>
+                Return to clearing
+              </button>
+            </div>
           </div>
-          <p style={{ margin: '0.45rem 0 0.2rem', fontSize: '0.86rem', opacity: 0.9 }}>{activeDream.brokenRule}</p>
-          <p style={{ margin: 0, fontSize: '0.76rem', opacity: 0.7 }}>
-            Tap anywhere to ring a dream chime · Familiar details: {activeDream.motifs.join(' · ')}
+          <p style={{ margin: '0.45rem 0 0.25rem', fontSize: '0.88rem', opacity: 0.94 }}>{activeDream.brokenRule}</p>
+          {dreamCaption && (
+            <p
+              style={{
+                margin: '0.2rem 0 0.3rem',
+                fontSize: '0.84rem',
+                color: '#ffe8a8',
+                background: 'rgba(255, 232, 168, 0.1)',
+                borderRadius: '8px',
+                padding: '0.35rem 0.55rem',
+              }}
+            >
+              ✦ {dreamCaption}
+            </p>
+          )}
+          <p style={{ margin: 0, fontSize: '0.75rem', opacity: 0.72 }}>
+            Click anywhere in the dream to call {creature?.name ?? 'them'} with stardust · Motifs: {activeDream.motifs.join(' · ')}
           </p>
         </div>
       )}

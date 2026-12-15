@@ -28,7 +28,9 @@ interface WorldCanvasProps {
   onSelectPond?: () => void;
   onPondSighting?: (key: string) => void;
   activeDream?: DreamScene | null;
+  dreamChimeSeq?: number;
   onSelectDreamBubble?: () => void;
+  onDreamChime?: (count: number) => void;
   onSelectPet?: () => void;
 }
 
@@ -55,7 +57,9 @@ export function WorldCanvas({
   onSelectPond,
   onPondSighting,
   activeDream = null,
+  dreamChimeSeq = 0,
   onSelectDreamBubble,
+  onDreamChime,
   onSelectPet,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -73,6 +77,7 @@ export function WorldCanvas({
     onSelectPond,
     onPondSighting,
     onSelectDreamBubble,
+    onDreamChime,
     onSelectPet,
   });
   callbacksRef.current = {
@@ -88,6 +93,7 @@ export function WorldCanvas({
     onSelectPond,
     onPondSighting,
     onSelectDreamBubble,
+    onDreamChime,
     onSelectPet,
   };
   const [failed, setFailed] = useState(false);
@@ -114,6 +120,7 @@ export function WorldCanvas({
         onSelectPond: () => callbacksRef.current.onSelectPond?.(),
         onPondSighting: (key) => callbacksRef.current.onPondSighting?.(key),
         onSelectDreamBubble: () => callbacksRef.current.onSelectDreamBubble?.(),
+        onDreamChime: (count) => callbacksRef.current.onDreamChime?.(count),
         onSelectPet: () => callbacksRef.current.onSelectPet?.(),
       });
       sceneRef.current = scene;
@@ -171,6 +178,10 @@ export function WorldCanvas({
   useEffect(() => {
     sceneRef.current?.setActiveDream(activeDream);
   }, [activeDream]);
+
+  useEffect(() => {
+    if (dreamChimeSeq > 0) sceneRef.current?.ringDreamChime();
+  }, [dreamChimeSeq]);
 
   if (failed) {
     return (

@@ -41,6 +41,7 @@ export interface WorldSceneCallbacks {
   onSelectPond?: () => void;
   onPondSighting?: (key: string) => void;
   onSelectDreamBubble?: () => void;
+  onDreamChime?: (count: number) => void;
   onSelectPet?: () => void;
 }
 
@@ -107,7 +108,7 @@ export class WorldScene {
   private readonly pondLanterns = new PondLanternsMesh();
   private readonly echoesMesh = new WorldEchoesMesh();
   private readonly dreamBubble: THREE.Mesh;
-  private savedCamForDream: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  private savedCamForDream: { pos: THREE.Vector3; target: THREE.Vector3; fog: THREE.Fog | THREE.FogExp2 | null } | null = null;
   private earTwitchTimer = 0;
   private readonly bankWorksGroup = new THREE.Group();
   private bankWorksSig = '';
@@ -1127,6 +1128,8 @@ export class WorldScene {
           data.kind === 'guest' ||
           data.kind === 'companion' ||
           data.kind === 'hatch_pod' ||
+          data.kind === 'dream_bubble' ||
+          data.kind === 'pet' ||
           data.kind === 'home') &&
         typeof data.id === 'number'
       ) {
@@ -1148,23 +1151,33 @@ export class WorldScene {
         this.savedCamForDream = {
           pos: this.camera.position.clone(),
           target: this.controls.target.clone(),
+          fog: this.scene.fog,
         };
       }
-      this.dreamWorld.enter(dream);
+      this.scene.fog = null;
+      this.dreamWorld.enter(dream, this.creature?.record ?? null);
       this.dreamBubble.visible = false;
       this.creatureOverhead.setVisible(false);
-      this.controls.target.set(0, 61.2, 0);
-      this.camera.position.set(0, 64.2, 9.2);
+      this.controls.target.set(0, 61.1, 0);
+      this.camera.position.set(0, 64.4, 9.6);
       this.controls.update();
     } else if (this.dreamWorld.isOpen()) {
       this.dreamWorld.exit();
       if (this.savedCamForDream) {
         this.camera.position.copy(this.savedCamForDream.pos);
         this.controls.target.copy(this.savedCamForDream.target);
+        this.scene.fog = this.savedCamForDream.fog;
         this.savedCamForDream = null;
       }
       this.controls.update();
     }
+  }
+
+  ringDreamChime(): void {
+    if (!this.dreamWorld.isOpen()) return;
+    const count = this.dreamWorld.triggerDreamChime((Math.random() - 0.5) * 4.4, 0.75, (Math.random() - 0.5) * 4.4);
+    clearingAudio.playChime(undefined, true);
+    this.callbacks.onDreamChime?.(count);
   }
 
   triggerSleepEarTwitch(): void {
@@ -1173,8 +1186,20 @@ export class WorldScene {
 
   private pickAt(clientX: number, clientY: number): void {
     if (this.dreamWorld.isOpen()) {
-      this.dreamWorld.triggerDreamChime((Math.random() - 0.5) * 2.4, 0.45, (Math.random() - 0.5) * 2.4);
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -60.2);
+      const hitPt = new THREE.Vector3();
+      const hit = this.raycaster.ray.intersectPlane(plane, hitPt);
+      const lx = hit ? hitPt.x : (Math.random() - 0.5) * 3.2;
+      const lz = hit ? hitPt.z : (Math.random() - 0.5) * 3.2;
+      const count = this.dreamWorld.triggerDreamChime(lx, 0.65, lz);
       clearingAudio.playChime(undefined, true);
+      this.callbacks.onDreamChime?.(count);
       return;
     }
     const clickables = this.currentClickables();
