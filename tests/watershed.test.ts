@@ -95,3 +95,25 @@ describe('plant cover', () => {
     expect(run(new Set(['meadow']))).toBe(8);
   });
 });
+
+describe("blueprint fixture: a flat and a grooved leaf share 24 drops", () => {
+  it('stores 10 in cups, sheds 14 to the ground, and a second tilt spends nothing', () => {
+    const start = { ...initialWatershed(0), patches: { ridge: 0, meadow: 0, reed_bank: 0, pond: 0 } };
+    const parts = [
+      part({ id: 1, kind: 'collector', patch: 'ridge', linkId: 2, shape: 'flat' }),
+      part({ id: 2, kind: 'vessel', patch: 'ridge' }),
+      part({ id: 3, kind: 'collector', patch: 'meadow', linkId: 4, shape: 'grooved' }),
+      part({ id: 4, kind: 'vessel', patch: 'meadow', contents: PART_META.vessel.capacity - 7 }),
+    ];
+    const once = stepWatershed(start, parts, 12, false);
+    const cupGain = once.parts[1].contents - 0 + once.parts[3].contents - (PART_META.vessel.capacity - 7);
+    // Flat: 3 to its cup, 9 shed. Grooved: 9 toward a cup with 7 free; stores 7, spills 2, sheds 3.
+    expect(once.parts[1].contents).toBe(3);
+    expect(once.parts[3].contents).toBe(PART_META.vessel.capacity);
+    expect(cupGain).toBe(10);
+    expect(once.state.patches.ridge + once.state.patches.meadow).toBe(14);
+    const twice = stepWatershed(once.state, once.parts, 0, false);
+    expect(twice.parts[1].contents).toBe(3);
+    expect(twice.parts[3].contents).toBe(PART_META.vessel.capacity);
+  });
+});

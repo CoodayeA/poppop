@@ -39,11 +39,16 @@ export const PLACE_PATCH: Record<PlaceId, PatchId> = {
 /** Where each patch's parts stand in the clearing. */
 export const PATCH_ANCHOR: Record<PatchId, PlaceId> = { ridge: 'old_tree', meadow: 'garden', reed_bank: 'workshop', pond: 'pond' };
 
+/** A collector's shape decides how much of the rain it gathers; other parts ignore it. */
+export const COLLECTOR_SHAPES = ['flat', 'grooved'] as const;
+export type CollectorShape = (typeof COLLECTOR_SHAPES)[number];
+export const COLLECTOR_CATCH: Record<CollectorShape, number> = { flat: 3, grooved: 9 };
+
 export const PART_KINDS = ['collector', 'channel', 'vessel', 'float', 'hinge', 'bell'] as const;
 export type PartKind = (typeof PART_KINDS)[number];
 
 export const PART_META: Record<PartKind, { label: string; capacity: number; description: string }> = {
-  collector: { label: 'collector', capacity: 0, description: 'catches up to 3 falling drops a minute and passes them to a linked part' },
+  collector: { label: 'collector', capacity: 0, description: 'catches falling drops and passes them to a linked part; a flat leaf catches up to 3 a minute, a grooved one up to 9' },
   channel: { label: 'channel', capacity: 0, description: 'carries water from its patch to a linked part or patch that is not uphill' },
   vessel: { label: 'vessel', capacity: 24, description: 'stores up to 24 drops; extra water spills onto its patch' },
   float: { label: 'float', capacity: 0, description: 'rises when a linked vessel is at least half full' },
@@ -65,6 +70,8 @@ export interface WaterPart {
   contents: number;
   /** Floats and hinges: raised/open. */
   active: boolean;
+  /** Collectors only; absent means flat. */
+  shape?: CollectorShape;
 }
 
 export interface WaterLedger {
@@ -173,7 +180,7 @@ export function stepWatershed(
     ledger.rainIn += rain;
     for (const part of next) {
       if (part.kind !== 'collector' || part.patch !== patch || left <= 0) continue;
-      const caught = Math.min(3, left);
+      const caught = Math.min(COLLECTOR_CATCH[part.shape ?? 'flat'], left);
       left -= caught;
       const target = part.linkId === null ? undefined : byId.get(part.linkId);
       const stored = target?.kind === 'vessel' ? Math.min(caught, PART_META.vessel.capacity - target.contents) : 0;

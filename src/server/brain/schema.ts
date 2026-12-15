@@ -1,4 +1,4 @@
-import { PART_KINDS } from '../../shared/watershed';
+import { COLLECTOR_SHAPES, PART_KINDS } from '../../shared/watershed';
 import { z } from 'zod';
 import {
   ABILITY_VISUALS,
@@ -385,6 +385,7 @@ export const wakeResponseSchema = z.object({
         at: placeSchema,
         name: z.string().trim().min(1).max(40),
         link_to: z.coerce.number().int().positive().nullable().optional(),
+        shape: z.enum(COLLECTOR_SHAPES).optional(),
       }),
       z.object({ action: z.literal('remove'), part_id: z.coerce.number().int().positive() }),
     ])

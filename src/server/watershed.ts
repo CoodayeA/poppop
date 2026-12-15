@@ -11,17 +11,18 @@ import type { MakeRequest, WatershedView, WonderPage, WonderRequest } from '../s
 import { computeSky, MAX_LANDSCAPE_CATCHUP_MS, type WeatherContext } from '../shared/world-clock';
 import {
   evaporates, INITIAL_COVER, initialWatershed, shadedPatches, stepCover, type PatchCover, MAX_PARTS, MINUTE_MS, PART_META, PATCH_IDS, PATCH_META, PLACE_PATCH,
-  rainDrops, stepWatershed, type PartKind, type PatchId, type StepEvent, type WaterPart, type WatershedState,
+  rainDrops, stepWatershed, type CollectorShape, type PartKind, type PatchId, type StepEvent, type WaterPart, type WatershedState,
 } from '../shared/watershed';
 import { HOUR_MS, heronVisits, initialPondLife, stepPondLife, visibleMoonfin, type PondLife } from '../shared/pond-life';
 
-interface PartRow { id: number; kind: string; patch: string; name: string; link_id: number | null; contents: number; active: number }
+interface PartRow { id: number; kind: string; patch: string; name: string; link_id: number | null; contents: number; active: number; shape: string | null }
 
 export function listParts(db: Db): WaterPart[] {
-  return (db.prepare(`SELECT id, kind, patch, name, link_id, contents, active FROM world_parts
+  return (db.prepare(`SELECT id, kind, patch, name, link_id, contents, active, shape FROM world_parts
     WHERE removed_at IS NULL ORDER BY id`).all() as unknown as PartRow[]).map(r => ({
     id: r.id, kind: r.kind as PartKind, patch: r.patch as PatchId, name: r.name,
     linkId: r.link_id, contents: r.contents, active: r.active === 1,
+    ...(r.kind === 'collector' ? { shape: (r.shape === 'grooved' ? 'grooved' : 'flat') as CollectorShape } : {}),
   }));
 }
 
@@ -191,9 +192,10 @@ export function applyMake(db: Db, req: MakeRequest, nowMs: number, creatureName:
   if (link !== null && !parts.some(p => p.id === link)) {
     return { ok: false, summary: `${creatureName} tried to connect ${req.name} to a part that is not there.` };
   }
-  const result = db.prepare(`INSERT INTO world_parts (kind, patch, name, link_id, created_at, installed_at)
-    VALUES (?, ?, ?, ?, ?, ?)`).run(req.kind, patch, req.name.slice(0, 40), link, ts, ts);
-  return { ok: true, summary: `${creatureName} installed ${req.name}, a ${PART_META[req.kind].label}, on ${PATCH_META[patch].name} (part ${Number(result.lastInsertRowid)}).` };
+  const shape = req.kind === 'collector' ? req.shape ?? 'flat' : null;
+  const result = db.prepare(`INSERT INTO world_parts (kind, patch, name, link_id, created_at, installed_at, shape)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`).run(req.kind, patch, req.name.slice(0, 40), link, ts, ts, shape);
+  return { ok: true, summary: `${creatureName} installed ${req.name}, a ${shape ? `${shape} ` : ''}${PART_META[req.kind].label}, on ${PATCH_META[patch].name} (part ${Number(result.lastInsertRowid)}).` };
 }
 
 /** Writes a Wonder Book page with its prediction and baseline before anything is measured. */
@@ -229,7 +231,7 @@ export function describeWatershedForWake(db: Db, nowMs: number): string {
   const growth = (c: number) => (c >= 75 ? 'lush' : c >= 45 ? 'green' : c >= 20 ? 'thin' : 'parched');
   const levels = PATCH_IDS.map(id => `${PATCH_META[id].name} holds ${view.patches[id]} drops${id === 'pond' ? '' : ` and looks ${growth(view.cover[id])}`}`).join('; ');
   const parts = view.parts.length
-    ? view.parts.map(p => `- part ${p.id}: ${p.name} (${p.kind}) on ${PATCH_META[p.patch].name}${p.linkId ? `, linked to part ${p.linkId}` : ''}${p.kind === 'vessel' ? `, holding ${p.contents}/${PART_META.vessel.capacity}` : ''}${p.active ? ', raised' : ''}`).join('\n')
+    ? view.parts.map(p => `- part ${p.id}: ${p.name} (${p.kind}) on ${PATCH_META[p.patch].name}${p.linkId ? `, linked to part ${p.linkId}` : ''}${p.shape ? `, ${p.shape}` : ''}${p.kind === 'vessel' ? `, holding ${p.contents}/${PART_META.vessel.capacity}` : ''}${p.active ? ', raised' : ''}`).join('\n')
     : '- (you have not installed any working parts)';
   const open = listWonderPages(db, 6).filter(p => p.outcome === null)
     .map(p => `- waiting to check: "${p.question}" (${p.subjectLabel}, guessed ${p.expect})`).join('\n');

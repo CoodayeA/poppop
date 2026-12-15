@@ -972,7 +972,7 @@ function WonderBook({ snapshot, creatureName, onFocusPoint }: {
         {water.parts.length
           ? water.parts.map(part => {
             const linked = water.parts.find(p => p.id === part.linkId);
-            return <p key={part.id}><strong>{part.name}</strong> <small>{part.kind} · {PATCH_META[part.patch].name}{linked ? ` · ${LINK_VERB[part.kind]} ${linked.name}` : ''}</small>{part.kind === 'vessel' ? ` — ${part.contents}/${PART_META.vessel.capacity}` : part.active ? ' — raised' : ''}</p>;
+            return <p key={part.id}><strong>{part.name}</strong> <small>{part.shape ? `${part.shape} ` : ''}{part.kind} · {PATCH_META[part.patch].name}{linked ? ` · ${LINK_VERB[part.kind]} ${linked.name}` : ''}</small>{part.kind === 'vessel' ? ` — ${part.contents}/${PART_META.vessel.capacity}` : part.active ? ' — raised' : ''}</p>;
           })
           : <p className="empty-note">No working parts yet. Art can look like anything; only installed parts move water.</p>}
         <p className="empty-note">Pond life: {water.pondLife.moonfin} moonfin, {water.pondLife.grazers} shell grazers{water.pondLife.herons ? ', and a heron in the shallows' : ''}.</p>

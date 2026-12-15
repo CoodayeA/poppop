@@ -94,6 +94,15 @@ describe('watershed settlement', () => {
     expect(r.ok).toBe(false);
     expect(listParts(db)).toHaveLength(4);
   });
+
+  it('remembers a collector shape, and treats old collectors as flat', () => {
+    const db = world(start);
+    applyMake(db, { action: 'install', kind: 'collector', at: 'pond', name: 'ribbed leaf', link_to: null, shape: 'grooved' }, start, 'Mallow');
+    const parts = listParts(db);
+    expect(parts.find(p => p.name === 'ribbed leaf')?.shape).toBe('grooved');
+    expect(parts.find(p => p.id === 2)?.shape).toBe('flat');
+    expect(parts.find(p => p.id === 1)?.shape).toBeUndefined();
+  });
 });
 
 /** Start of a 36-hour stretch with no rain and regular warm drying, searched from a fixed date. */

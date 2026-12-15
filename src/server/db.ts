@@ -473,6 +473,9 @@ const MIGRATIONS: string[] = [
     resolved_at TEXT
   );
   `,
+  `
+  ALTER TABLE world_parts ADD COLUMN shape TEXT;
+  `,
 ];
 
 export function migrate(db: Db): void {

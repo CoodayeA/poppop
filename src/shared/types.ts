@@ -1,5 +1,5 @@
 import type { SkyState, WeatherContext } from './world-clock';
-import type { PartKind, PatchId, WaterPart } from './watershed';
+import type { CollectorShape, PartKind, PatchId, WaterPart } from './watershed';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -284,7 +284,7 @@ export interface WakeResponse {
 
 /** Install or remove one functional part. Parts only do what their kind supports. */
 export type MakeRequest =
-  | { action: 'install'; kind: PartKind; at: PlaceId; name: string; link_to?: number | null }
+  | { action: 'install'; kind: PartKind; at: PlaceId; name: string; link_to?: number | null; shape?: CollectorShape }
   | { action: 'remove'; part_id: number };
 
 /** A guess written down before looking: what will a part or patch do over the next hours? */

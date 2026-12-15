@@ -74,6 +74,17 @@ export class WaterParts {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.85, 6), mat(WOOD));
         post.position.y = 0.42;
         g.add(leaf, post);
+        if (part.shape === 'grooved') {
+          // Raised ribs run down a grooved leaf, so the two shapes read differently up close.
+          for (let i = 0; i < 5; i++) {
+            // Each rib runs from the rim (y 1.1) down the inside of the cone toward its tip (y 0.8).
+            const rib = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.5), mat('#e3eba8'));
+            const a = (i / 5) * Math.PI * 2 + Math.PI / 5;
+            rib.position.set(Math.cos(a) * 0.2, 0.97, Math.sin(a) * 0.2);
+            rib.lookAt(0, 0.82, 0);
+            g.add(rib);
+          }
+        }
         break;
       }
       case 'channel': {

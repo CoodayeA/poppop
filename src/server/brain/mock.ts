@@ -199,7 +199,7 @@ export class MockBrain implements Brain {
     const ids = input.partIds ?? [];
     const alarm: WakeResponse['make'][] = [
       { action: 'install', kind: 'vessel', at: 'garden', name: 'rain cup', link_to: null },
-      { action: 'install', kind: 'collector', at: 'garden', name: 'leaf funnel', link_to: ids[0] },
+      { action: 'install', kind: 'collector', at: 'garden', name: 'leaf funnel', link_to: ids[0], shape: 'grooved' },
       { action: 'install', kind: 'float', at: 'garden', name: 'cork bob', link_to: ids[0] },
       { action: 'install', kind: 'bell', at: 'garden', name: 'tin bell', link_to: ids[2] },
     ];

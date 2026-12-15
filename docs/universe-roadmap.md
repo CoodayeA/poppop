@@ -2,7 +2,7 @@
 
 ## Resume here: latest handoff
 
-**Milestone 2 (Curious Maker) is in progress. On `main` (75a2fb7): a four-patch watershed, six working parts, a lagged pond food web and a resident-written Wonder Book. On `milestone-2-curious-maker`: plant cover, reed shelter and a tested dry-season difference.** The sleeping-pond gate passed on 2026-12-15 (results below). Milestones 3–6 are not implemented.
+**Milestone 2 (Curious Maker) is in progress. On `main` (75a2fb7): a four-patch watershed, six working parts, a lagged pond food web and a resident-written Wonder Book. Also on `main` (4020181): plant cover, reed shelter and a tested dry-season difference. On `milestone-2-curious-maker`: flat and grooved collectors and the blueprint's 24-drop fixture.** The sleeping-pond gate passed on 2026-12-15 (results below). Milestones 3–6 are not implemented.
 
 - What is left in milestone 2 is listed under "Curious maker: what exists and what is left".
 - Still open from the pond gate: an administrative pause → reload → resume in the browser, and frame timing on a populated world.
@@ -159,8 +159,9 @@ The first pond species are time/weather representations, not a population model.
 - **Mock brain** builds a rain alarm one part per wake (cup, leaf funnel, float, bell), writes a guess about the cup, and every eleventh wake tries a bad link to exercise refusal.
 - **Verified:** typecheck, the full suite and build pass. In a mock world with short plans the resident assembled the alarm and wrote a page; parts render beside the garden and Field Notes lists them.
 - **Plant cover** per patch (`stepCover`, hourly, `meta.patch_cover`): grows when 12+ drops lie underfoot and it is above 4°, wilts below 4 drops, and holds in between so one shower does not flip it. Cover of 70+ shades its soil and halves evaporation. Reed-bank cover hides moonfin from herons (catch × 1 − 0.7 × cover). The resident perceives lush, green, thin or parched; Field Notes shows the same word. The scene shows blossoms by the garden, reeds between the pond and the Waystone, and a straw-colored wash over a parched patch.
+- **Collector shape:** a collector is flat (catches up to 3 drops a minute) or grooved (up to 9), chosen with `"shape"` in `make` and stored in `world_parts.shape` (additive migration; older collectors read as flat). A grooved leaf has pale ribs in the scene. The blueprint's 24-drop fixture passes exactly: flat stores 3 and sheds 9; grooved directs 9 into a cup with 7 free, stores 7, spills 2, sheds 3; cups gain 10, ground 14; a second dry step moves nothing. The mock's leaf funnel is grooved.
 - **Dry season (tested):** the same world and rain alarm over 36 dry hours ends with the meadow under 60 cover and no bell; over a rainy stretch the bell rings and the meadow is greener. Settlement caps recorded events per pass, and bells now win over repeated "cup full" events.
-- **Not done yet:** a live-model wake using `make`/`wonder`; a browser check of rain filling the cup and the bell swaying (covered by tests only); the blueprint's exact 24-drop two-patch fixture; a home the resident decorates; functional hinges (visual only); pollinators and fruit.
+- **Not done yet:** a live-model wake using `make`/`wonder`; a browser check of rain filling the cup and the bell swaying (covered by tests only); a home the resident decorates; functional hinges (visual only); pollinators and fruit.
 
 ## Next playable increments
 
