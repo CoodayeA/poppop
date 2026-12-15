@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react';
 import { BIOMES } from '../../shared/catalog';
 import type { ClearingSummary, PublicInvitePreview, PublicUser } from '../../shared/types';
 import { AuthModal } from '../components/AuthModal';
-import { LeafMark } from '../components/Icons';
+import { Avatar, clearingState, creatureActivity } from '../components/Avatar';
+import { LeafMark, ShareIcon } from '../components/Icons';
+import { Toast } from '../components/Modals';
 import { acceptFriendInvite, getInvitePreview, type AuthSessionResponse } from '../lib/api';
 import { navigate } from '../lib/router';
+import { canNativeShare, shareLink } from '../lib/share';
 
 export function InvitePage({
   code,
@@ -25,7 +28,7 @@ export function InvitePage({
   const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
   const [accepting, setAccepting] = useState(false);
   const [acceptedMessage, setAcceptedMessage] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -59,8 +62,8 @@ export function InvitePage({
       }
       setAcceptedMessage(
         result.alreadyFriends
-          ? `You and ${result.friend.displayName} are already friends — your PopPops are linked across The Waystone.`
-          : `You and ${result.friend.displayName} are now friends, and your PopPops have been introduced across The Waystone!`,
+          ? `You and ${result.friend.displayName} were already friends.`
+          : `You and ${result.friend.displayName} are friends now, and your PopPops have said hello.`,
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not accept this invite.');
@@ -69,201 +72,185 @@ export function InvitePage({
     }
   };
 
-  const isOwnInvite = Boolean(user && preview && user.username.toLowerCase() === preview.inviterUsername.toLowerCase());
-  const clearingHref = preview?.clearing
-    ? preview.clearing.isFlagship
-      ? '/'
-      : `/c/${preview.clearing.slug}`
-    : '/';
+  const shareOwnInvite = async () => {
+    const result = await shareLink({ title: 'Come hatch a PopPop', url: window.location.href });
+    if (result === 'copied') setToast('Invite link copied');
+    else if (result === 'failed') setToast('Press and hold the address bar to copy');
+    window.setTimeout(() => setToast(null), 2400);
+  };
+
+  const isOwnInvite = Boolean(
+    user && preview && user.username.toLowerCase() === preview.inviterUsername.toLowerCase(),
+  );
+  const clearing = preview?.clearing ?? null;
+  const inviter = preview?.inviterDisplayName ?? '';
+
+  const body = (() => {
+    if (loading) {
+      return (
+        <div className="invite-landing-hero" aria-busy="true">
+          <span className="skeleton-circle invite-skeleton" />
+          <p className="invite-landing-sub">Opening your invitation…</p>
+        </div>
+      );
+    }
+
+    if (!preview || !preview.valid) {
+      const message = !preview
+        ? 'This invite link doesn’t work anymore. It may have been turned off.'
+        : preview.reason === 'expired'
+          ? 'This invite link has expired.'
+          : 'Everyone this link was for has already joined.';
+      return (
+        <div className="ios-empty">
+          <span className="ios-empty-mark">
+            <LeafMark width={30} height={30} />
+          </span>
+          <h2>{preview ? `${preview.inviterDisplayName}’s link is used up` : 'Invite not found'}</h2>
+          <p>{message} Ask your friend for a new one, or hatch a PopPop on your own.</p>
+          <button type="button" className="btn btn-primary btn-block btn-lg" onClick={() => navigate('/hatch')}>
+            Hatch your own PopPop
+          </button>
+          <button type="button" className="btn btn-quiet btn-block btn-lg" onClick={() => navigate('/meadow')}>
+            Look around first
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        <div className="invite-landing-hero">
+          <Avatar name={inviter} username={preview.inviterUsername} size={76} />
+          <h1 className="invite-landing-title">{inviter} invited you to PopPop</h1>
+          <p className="invite-landing-sub">
+            A tiny creature that lives in its own little world. Hatch one next to {inviter}’s and they can
+            visit each other.
+          </p>
+          {preview.message && <blockquote className="invite-note">“{preview.message}”</blockquote>}
+        </div>
+
+        {clearing && (
+          <button
+            type="button"
+            className="pop-card invite-pop-card"
+            onClick={() => navigate(clearing.isFlagship ? '/' : `/c/${clearing.slug}`)}
+          >
+            <div className="pop-card-head">
+              <span className="pop-swatches" aria-hidden="true">
+                {(clearing.palette.length > 0 ? clearing.palette : ['#8fae6b', '#f1c46b', '#3c4b3a'])
+                  .slice(0, 3)
+                  .map((hex, i) => (
+                    <span key={i} style={{ backgroundColor: hex }} />
+                  ))}
+              </span>
+              <div className="pop-card-title">
+                <h3>{clearing.creatureName ?? 'Still hatching'}</h3>
+                <span>
+                  {[
+                    `${inviter}’s PopPop`,
+                    clearing.creatureSpecies ? `the ${clearing.creatureSpecies}` : null,
+                    BIOMES[clearing.biome]?.label,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </div>
+              <span className={`status-pill ${clearingState(clearing).tone}`}>{clearingState(clearing).label}</span>
+            </div>
+            <p className="pop-card-activity">{creatureActivity(clearing)}</p>
+            <span className="invite-peek">Take a peek →</span>
+          </button>
+        )}
+
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <div className="invite-landing-actions">
+          {acceptedMessage ? (
+            <>
+              <p className="invite-landing-done">{acceptedMessage}</p>
+              <button type="button" className="btn btn-primary btn-block btn-lg" onClick={() => navigate('/friends')}>
+                See your friends
+              </button>
+            </>
+          ) : isOwnInvite ? (
+            <>
+              <p className="invite-landing-done">
+                This is your own invite link. {preview.remainingUses}{' '}
+                {preview.remainingUses === 1 ? 'spot is' : 'spots are'} left.
+              </p>
+              <button type="button" className="btn btn-primary btn-block btn-lg" onClick={() => void shareOwnInvite()}>
+                <ShareIcon width={19} height={19} />
+                {canNativeShare ? 'Share this link' : 'Copy this link'}
+              </button>
+              <button type="button" className="btn btn-quiet btn-block btn-lg" onClick={() => navigate('/friends')}>
+                Manage invites
+              </button>
+            </>
+          ) : !user ? (
+            <>
+              <button
+                type="button"
+                className="btn btn-primary btn-block btn-lg"
+                disabled={accepting}
+                onClick={() => setAuthMode('register')}
+              >
+                {accepting ? 'Connecting…' : `Join ${inviter}`}
+              </button>
+              <button
+                type="button"
+                className="btn btn-quiet btn-block btn-lg"
+                disabled={accepting}
+                onClick={() => setAuthMode('login')}
+              >
+                I already have an account
+              </button>
+              <p className="invite-fine-print">Free to start. You’ll become friends with {inviter} as soon as you join.</p>
+            </>
+          ) : (
+            <>
+              <p className="invite-landing-done">
+                Signed in as <strong>{user.displayName}</strong>.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary btn-block btn-lg"
+                disabled={accepting}
+                onClick={() => void completeAccept(ownedClearings.length)}
+              >
+                {accepting
+                  ? 'Connecting…'
+                  : ownedClearings.length === 0
+                    ? `Accept and hatch your PopPop`
+                    : `Become friends with ${inviter}`}
+              </button>
+            </>
+          )}
+        </div>
+      </>
+    );
+  })();
 
   return (
-    <main className="page-shell">
-      <div className="page-card invite-page-card">
-        <header className="page-header">
-          <button type="button" className="back-link" onClick={() => navigate('/')}>
-            ← Step into main clearing
-          </button>
-          <div className="page-title-row">
-            <LeafMark width={24} height={24} />
-            <div>
-              <p className="kicker">neighborhood invitation</p>
-              <h1>
-                {preview
-                  ? `${preview.inviterDisplayName} invited you to PopPop`
-                  : 'You received a clearing invitation'}
-              </h1>
-            </div>
-          </div>
+    <main className="page-shell friends-shell">
+      <div className="friends-card invite-landing">
+        <header className="friends-top">
+          <span className="invite-brand">
+            <LeafMark width={20} height={20} />
+            PopPop
+          </span>
         </header>
-
-        {loading ? (
-          <p className="empty-note">Opening the letter on The Waystone…</p>
-        ) : !preview ? (
-          <div className="notice-box">
-            <p className="form-error">{error ?? 'This invite link could not be found.'}</p>
-            <div className="inline-actions">
-              <button type="button" className="btn btn-primary" onClick={() => navigate('/meadow')}>
-                Explore The Meadow
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={() => navigate('/hatch')}>
-                Hatch a PopPop anyway
-              </button>
-            </div>
-          </div>
-        ) : !preview.valid ? (
-          <div className="notice-box">
-            <p className="form-error">
-              {preview.reason === 'expired'
-                ? 'This invite link has expired.'
-                : 'This invite link has reached its maximum number of uses.'}
-            </p>
-            <div className="inline-actions">
-              <button type="button" className="btn btn-primary" onClick={() => navigate('/hatch')}>
-                Hatch your own PopPop
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={() => navigate('/meadow')}>
-                Browse The Meadow
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="invite-hero">
-            {preview.message && (
-              <blockquote className="invite-quote">“{preview.message}”</blockquote>
-            )}
-
-            {preview.clearing && (
-              <div className="invite-clearing-preview">
-                <div className="meadow-card-top">
-                  <div className="meadow-swatches" aria-hidden="true">
-                    {(preview.clearing.palette.length > 0
-                      ? preview.clearing.palette
-                      : ['#8fae6b', '#f1c46b', '#3c4b3a']
-                    )
-                      .slice(0, 3)
-                      .map((hex, i) => (
-                        <span key={i} className="swatch" style={{ backgroundColor: hex }} />
-                      ))}
-                  </div>
-                  <span className={`meadow-status ${preview.clearing.status}`}>
-                    {preview.clearing.status}
-                  </span>
-                </div>
-                <h2>{preview.clearing.creatureName ?? 'Stirring in the clearing…'}</h2>
-                <p className="meadow-species">
-                  {preview.clearing.creatureSpecies
-                    ? `the ${preview.clearing.creatureSpecies}`
-                    : 'hatching soon'}
-                  {BIOMES[preview.clearing.biome] ? ` · ${BIOMES[preview.clearing.biome].label}` : ''}
-                </p>
-                <p className="meadow-activity">
-                  @{preview.clearing.handle} ·{' '}
-                  {preview.clearing.actLabel ??
-                    (preview.clearing.mood ? `feeling ${preview.clearing.mood}` : 'wandering quietly')}
-                </p>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={() => navigate(clearingHref)}
-                >
-                  Peek at {preview.clearing.creatureName ?? 'this clearing'}
-                </button>
-              </div>
-            )}
-
-            {error && <p className="form-error">{error}</p>}
-
-            {acceptedMessage ? (
-              <div className="notice-box">
-                <p>{acceptedMessage}</p>
-                <div className="inline-actions">
-                  <button type="button" className="btn btn-primary" onClick={() => navigate('/friends')}>
-                    Open Friends &amp; Neighborhoods
-                  </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => navigate('/hatch')}>
-                    Hatch a new PopPop
-                  </button>
-                </div>
-              </div>
-            ) : isOwnInvite ? (
-              <div className="notice-box">
-                <p>
-                  This is your own invite link ({preview.remainingUses}{' '}
-                  {preview.remainingUses === 1 ? 'use' : 'uses'} left). Share it with a friend so they can
-                  hatch their PopPop next door!
-                </p>
-                <div className="inline-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(window.location.href);
-                      setCopied(true);
-                      setTimeout(() => setCopied(false), 1800);
-                    }}
-                  >
-                    {copied ? 'Copied invite link' : 'Copy invite link'}
-                  </button>
-                  <button type="button" className="btn btn-ghost" onClick={() => navigate('/friends')}>
-                    Manage friends &amp; invites
-                  </button>
-                </div>
-              </div>
-            ) : !user ? (
-              <div className="invite-cta">
-                <p>
-                  Create your caretaker pass to become friends with{' '}
-                  <strong>{preview.inviterDisplayName}</strong> (@{preview.inviterUsername}) and hatch your
-                  own PopPop right beside theirs.
-                </p>
-                <div className="inline-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={accepting}
-                    onClick={() => setAuthMode('register')}
-                  >
-                    Create account &amp; hatch your PopPop
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    disabled={accepting}
-                    onClick={() => setAuthMode('login')}
-                  >
-                    Sign in &amp; connect
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="invite-cta">
-                <p>
-                  Signed in as <strong>{user.displayName}</strong> (@{user.username}). Accept to connect as
-                  friends and introduce your clearings across The Waystone.
-                </p>
-                <div className="inline-actions">
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={accepting}
-                    onClick={() => void completeAccept(ownedClearings.length)}
-                  >
-                    {accepting
-                      ? 'Connecting…'
-                      : ownedClearings.length === 0
-                        ? 'Accept & hatch your PopPop'
-                        : 'Accept invite & become friends'}
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        )}
+        {body}
       </div>
 
       {authMode && (
         <AuthModal
           initialMode={authMode}
+          inviterName={inviter || undefined}
           onClose={() => setAuthMode(null)}
           onAuthenticated={(session) => {
             onAuthenticated(session);
@@ -271,6 +258,7 @@ export function InvitePage({
           }}
         />
       )}
+      {toast && <Toast message={toast} />}
     </main>
   );
 }

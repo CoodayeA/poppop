@@ -6,10 +6,13 @@ export function AuthModal({
   onClose,
   onAuthenticated,
   initialMode = 'login',
+  inviterName,
 }: {
   onClose: () => void;
   onAuthenticated: (session: AuthSessionResponse) => void;
   initialMode?: 'login' | 'register';
+  /** Set when the sheet opens from someone's invite link. */
+  inviterName?: string;
 }) {
   const titleId = useId();
   const [mode, setMode] = useState<'login' | 'register'>(initialMode);
@@ -46,20 +49,21 @@ export function AuthModal({
   };
 
   return (
-    <Modal onClose={onClose} labelledBy={titleId}>
-      <p className="kicker">caretaker pass</p>
+    <Modal sheet onClose={onClose} labelledBy={titleId}>
       <h2 id={titleId} className="modal-title">
-        {mode === 'login' ? 'Sign in to your clearings' : 'Create a caretaker account'}
+        {mode === 'login' ? 'Welcome back' : inviterName ? `Join ${inviterName} on PopPop` : 'Create your account'}
       </h2>
       <p className="modal-copy">
         {mode === 'login'
-          ? 'Manage your PopPops, rotate API keys, and visit neighbors.'
-          : 'Hatch your own PopPop on this server with your own API key (encrypted at rest) or try mock mode free.'}
+          ? 'Sign in to check on your PopPop and your friends.'
+          : 'Hatch a PopPop of your own and visit your friends’ PopPops. Free to start.'}
       </p>
-      <div className="auth-switch" role="tablist">
+      <div className="segmented auth-segmented" role="tablist">
         <button
           type="button"
-          className={`auth-tab${mode === 'login' ? ' active' : ''}`}
+          role="tab"
+          aria-selected={mode === 'login'}
+          className={mode === 'login' ? 'active' : ''}
           onClick={() => {
             setMode('login');
             setError(null);
@@ -69,7 +73,9 @@ export function AuthModal({
         </button>
         <button
           type="button"
-          className={`auth-tab${mode === 'register' ? ' active' : ''}`}
+          role="tab"
+          aria-selected={mode === 'register'}
+          className={mode === 'register' ? 'active' : ''}
           onClick={() => {
             setMode('register');
             setError(null);
@@ -86,7 +92,11 @@ export function AuthModal({
               type="text"
               value={identifier}
               onChange={(e) => setIdentifier(e.target.value)}
-              placeholder="cody or you@example.com"
+              placeholder="Your username or email"
+              autoComplete="username"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               autoFocus
               required
             />
@@ -99,11 +109,17 @@ export function AuthModal({
                 type="text"
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="lowercase_name"
+                placeholder="e.g. sam_rivera"
                 pattern={'[a-zA-Z0-9_\\-]{3,24}'}
+                title="3 to 24 letters, numbers, - or _"
+                autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 autoFocus
                 required
               />
+              <span className="field-hint">Friends add you with this. Letters, numbers, - and _.</span>
             </label>
             <label className="field">
               <span className="field-label">Email</span>
@@ -112,18 +128,23 @@ export function AuthModal({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="you@example.com"
+                autoComplete="email"
+                inputMode="email"
+                autoCapitalize="none"
+                spellCheck={false}
                 required
               />
             </label>
             <label className="field">
               <span className="field-label">
-                Display name <span className="optional">optional</span>
+                Your name <span className="optional">optional</span>
               </span>
               <input
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value.slice(0, 32))}
-                placeholder="How your PopPop knows you"
+                placeholder="What friends see, like Sam Rivera"
+                autoComplete="name"
               />
             </label>
           </>
@@ -135,7 +156,8 @@ export function AuthModal({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             minLength={8}
-            placeholder="At least 8 characters"
+            placeholder={mode === 'login' ? 'Your password' : 'At least 8 characters'}
+            autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
             required
           />
         </label>
@@ -144,14 +166,15 @@ export function AuthModal({
             {error}
           </p>
         )}
-        <div className="form-actions">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>
-            Cancel
-          </button>
-          <button type="submit" className="btn btn-primary" disabled={submitting}>
-            {submitting ? 'Working…' : mode === 'login' ? 'Sign in' : 'Create account'}
-          </button>
-        </div>
+        <button type="submit" className="btn btn-primary btn-block btn-lg" disabled={submitting}>
+          {submitting
+            ? mode === 'login'
+              ? 'Signing in…'
+              : 'Creating your account…'
+            : mode === 'login'
+              ? 'Sign in'
+              : 'Create account'}
+        </button>
       </form>
     </Modal>
   );

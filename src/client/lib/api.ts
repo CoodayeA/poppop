@@ -39,11 +39,13 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
     payload = null;
   }
   if (!response.ok) {
-    const message =
+    const detail =
       payload && typeof payload === 'object' && 'error' in payload
-        ? ((payload as { error?: { message?: string } }).error?.message ?? 'Something went wrong.')
-        : `Something went wrong (${response.status}).`;
-    throw new Error(message);
+        ? (payload as { error?: { message?: string; code?: string } }).error
+        : undefined;
+    const message = detail?.message ?? `Something went wrong (${response.status}).`;
+    // Keep the server's error code so callers can react to specific failures.
+    throw Object.assign(new Error(message), { code: detail?.code, status: response.status });
   }
   return payload as T;
 }

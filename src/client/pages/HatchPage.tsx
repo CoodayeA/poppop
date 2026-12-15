@@ -48,7 +48,8 @@ export function HatchPage({
   const [worldTz, setWorldTz] = useState(defaultTz);
   const [visibility, setVisibility] = useState<ClearingVisibility>('public');
   const [whisper, setWhisper] = useState('');
-  const [brainMode, setBrainMode] = useState<'live' | 'mock'>('live');
+  // Friends arriving from an invite usually have no API key yet; start them on the free mind.
+  const [brainMode, setBrainMode] = useState<'live' | 'mock'>(inviteCode ? 'mock' : 'live');
   const [provider, setProvider] = useState<ProviderId>('deepseek');
   const [baseUrl, setBaseUrl] = useState(PROVIDER_PRESETS.deepseek.defaultBaseUrl);
   const [model, setModel] = useState(PROVIDER_PRESETS.deepseek.defaultModel);
@@ -121,22 +122,32 @@ export function HatchPage({
     setSubmitting(true);
     setError(null);
     try {
-      const created = await hatchClearing({
-        slug: resolvedSlug,
-        biome,
-        worldTz: worldTz.trim(),
-        visibility,
-        directoryListed: visibility === 'public',
-        whisper: whisper.trim() || undefined,
-        inviteCode: inviteCode || undefined,
-        brainMode,
-        provider,
-        providerBaseUrl: baseUrl.trim() || undefined,
-        providerModel: model.trim() || undefined,
-        apiKey: brainMode === 'live' ? apiKey.trim() : undefined,
-        maxCallsPerHour,
-        maxCallsPerDay,
-      });
+      const hatch = (slug: string) =>
+        hatchClearing({
+          slug,
+          biome,
+          worldTz: worldTz.trim(),
+          visibility,
+          directoryListed: visibility === 'public',
+          whisper: whisper.trim() || undefined,
+          inviteCode: inviteCode || undefined,
+          brainMode,
+          provider,
+          providerBaseUrl: baseUrl.trim() || undefined,
+          providerModel: model.trim() || undefined,
+          apiKey: brainMode === 'live' ? apiKey.trim() : undefined,
+          maxCallsPerHour,
+          maxCallsPerDay,
+        });
+      let created;
+      try {
+        created = await hatch(resolvedSlug);
+      } catch (caught) {
+        // Presets are shared by everyone, so a taken address gets a short number instead of an error.
+        if ((caught as { code?: string }).code !== 'slug_taken') throw caught;
+        const suffix = String(Math.floor(100 + Math.random() * 900));
+        created = await hatch(`${resolvedSlug.slice(0, 26).replace(/-+$/, '')}-${suffix}`);
+      }
       onHatched();
       navigate(created.isFlagship ? '/' : `/c/${created.slug}`);
     } catch (caught) {
@@ -383,6 +394,11 @@ export function HatchPage({
                           setTestResult(null);
                         }}
                         placeholder={provider === 'custom' ? 'Optional for keyless proxies' : 'sk-...'}
+                        autoComplete="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        data-1p-ignore
+                        data-lpignore="true"
                         required={provider !== 'custom'}
                       />
                       <button

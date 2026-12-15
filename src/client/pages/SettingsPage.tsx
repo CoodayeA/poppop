@@ -312,6 +312,11 @@ export function SettingsPage({
                         setTestResult(null);
                       }}
                       placeholder={settings.hasApiKey ? 'Leave blank to keep current key' : 'sk-...'}
+                      autoComplete="off"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      data-1p-ignore
+                      data-lpignore="true"
                     />
                     <button
                       type="button"

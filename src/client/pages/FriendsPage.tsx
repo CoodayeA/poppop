@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { BIOMES } from '../../shared/catalog';
 import type {
   ClearingSummary,
   FriendClearingStatus,
   FriendEntry,
+  FriendInviteRecord,
   FriendsOverviewResponse,
   PublicUser,
   VisitSession,
 } from '../../shared/types';
-import { LeafMark } from '../components/Icons';
+import { Avatar, clearingState, creatureActivity } from '../components/Avatar';
+import { ChevronIcon, LeafMark, LinkIcon, ShareIcon, UserPlusIcon } from '../components/Icons';
+import { Modal, Toast } from '../components/Modals';
 import {
   createFriendInvite,
   getFriends,
@@ -21,90 +24,210 @@ import {
 } from '../lib/api';
 import { formatRelative } from '../lib/format';
 import { navigate } from '../lib/router';
+import { canNativeShare, copyText, shareLink } from '../lib/share';
+
+type Tab = 'friends' | 'invite';
+
+interface ConfirmRequest {
+  title: string;
+  body: string;
+  action: string;
+  run: () => Promise<void>;
+}
+
+function presenceLine(friend: FriendEntry): string {
+  if (friend.online) return 'Online now';
+  if (friend.lastSeenAt) return `Active ${formatRelative(friend.lastSeenAt)}`;
+  return 'Offline';
+}
+
+function friendSubtitle(friend: FriendEntry): string {
+  const first = friend.clearings[0];
+  if (!first) return `${presenceLine(friend)} · no PopPop yet`;
+  return friend.online ? creatureActivity(first) : `${presenceLine(friend)} · ${creatureActivity(first)}`;
+}
+
+function inviteStatus(inv: FriendInviteRecord): string {
+  if (inv.expired) return 'Expired';
+  if (inv.exhausted) return `All ${inv.maxUses} spots used`;
+  const days = Math.max(1, Math.ceil((Date.parse(inv.expiresAt) - Date.now()) / 86_400_000));
+  const joined = inv.maxUses === 1 ? 'Single use' : `${inv.usesCount} of ${inv.maxUses} joined`;
+  return `${joined} · expires in ${days} ${days === 1 ? 'day' : 'days'}`;
+}
+
+function displayUrl(url: string): string {
+  return url.replace(/^https?:\/\//, '');
+}
 
 export function FriendsPage({
   user,
   ownedClearings,
   onOpenAuth,
+  onFriendsChanged,
 }: {
   user: PublicUser | null;
   ownedClearings: ClearingSummary[];
   onOpenAuth: (mode: 'login' | 'register') => void;
+  onFriendsChanged?: () => void;
 }) {
   const [data, setData] = useState<FriendsOverviewResponse | null>(null);
   const [loading, setLoading] = useState(Boolean(user));
-  const [error, setError] = useState<string | null>(null);
-  const [banner, setBanner] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>('friends');
+  const [toast, setToast] = useState<string | null>(null);
+  const toastTimer = useRef<number | undefined>(undefined);
+  const [confirm, setConfirm] = useState<ConfirmRequest | null>(null);
+  const [openFriendId, setOpenFriendId] = useState<number | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  // Create invite form
-  const [inviteClearingSlug, setInviteClearingSlug] = useState<string>('');
-  const [inviteMessage, setInviteMessage] = useState('');
-  const [inviteMaxUses, setInviteMaxUses] = useState(1);
-  const [creatingInvite, setCreatingInvite] = useState(false);
-  const [latestInviteUrl, setLatestInviteUrl] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  // Add friend by username
   const [friendIdentifier, setFriendIdentifier] = useState('');
-  const [sendingRequest, setSendingRequest] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
 
-  // Send PopPop / Postcard actions on friend clearings
-  const [senderSlug, setSenderSlug] = useState<string>('');
-  const [visitComposerTarget, setVisitComposerTarget] = useState<string | null>(null);
-  const [visitGreeting, setVisitGreeting] = useState('');
-  const [visitingHandle, setVisitingHandle] = useState<string | null>(null);
-  const [lastVisitResult, setLastVisitResult] = useState<VisitSession | null>(null);
+  const [inviteClearingSlug, setInviteClearingSlug] = useState('');
+  const [inviteMessage, setInviteMessage] = useState('');
+  const [inviteMaxUses, setInviteMaxUses] = useState(5);
+  const [inviteError, setInviteError] = useState<string | null>(null);
 
-  const [postcardTarget, setPostcardTarget] = useState<string | null>(null);
-  const [postcardMsg, setPostcardMsg] = useState('');
-  const [sendingPostcardHandle, setSendingPostcardHandle] = useState<string | null>(null);
+  const showToast = useCallback((message: string) => {
+    window.clearTimeout(toastTimer.current);
+    setToast(message);
+    toastTimer.current = window.setTimeout(() => setToast(null), 2600);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
   useEffect(() => {
-    if (ownedClearings.length > 0 && !senderSlug) {
-      setSenderSlug(ownedClearings[0].slug);
-    }
-    if (ownedClearings.length > 0 && !inviteClearingSlug) {
+    if (ownedClearings.length > 0 && !ownedClearings.some((c) => c.slug === inviteClearingSlug)) {
       setInviteClearingSlug(ownedClearings[0].slug);
     }
-  }, [ownedClearings, senderSlug, inviteClearingSlug]);
+  }, [ownedClearings, inviteClearingSlug]);
 
   const reload = useCallback(() => {
     if (!user) {
       setData(null);
       setLoading(false);
-      return;
+      return Promise.resolve();
     }
-    getFriends()
+    return getFriends()
       .then((res) => {
         setData(res);
-        setLoading(false);
-        setError(null);
+        setLoadError(null);
       })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Could not load friends.');
-        setLoading(false);
-      });
+      .catch((err) => setLoadError(err instanceof Error ? err.message : 'Could not load friends.'))
+      .finally(() => setLoading(false));
   }, [user]);
+
+  const reloadAll = useCallback(async () => {
+    await reload();
+    onFriendsChanged?.();
+  }, [reload, onFriendsChanged]);
 
   useEffect(() => {
     setLoading(Boolean(user));
-    reload();
+    void reload();
     if (!user) return;
-    const timer = window.setInterval(reload, 15_000);
+    const timer = window.setInterval(() => void reload(), 15_000);
     return () => window.clearInterval(timer);
   }, [reload, user]);
 
-  const copyText = (key: string, text: string) => {
-    void navigator.clipboard?.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1800);
+  const handleAddFriend = async (event: FormEvent) => {
+    event.preventDefault();
+    const id = friendIdentifier.trim();
+    if (!id || busyKey === 'add') return;
+    setBusyKey('add');
+    setAddError(null);
+    try {
+      const result = await requestFriend(id);
+      setFriendIdentifier('');
+      showToast(
+        result.friendshipStatus === 'accepted'
+          ? `You and ${result.displayName} are friends`
+          : `Request sent to ${result.displayName}`,
+      );
+      await reloadAll();
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : 'Could not send that request.');
+    } finally {
+      setBusyKey(null);
+    }
   };
 
-  const handleCreateInvite = async (event: FormEvent) => {
-    event.preventDefault();
-    if (creatingInvite) return;
-    setCreatingInvite(true);
-    setError(null);
+  const handleRespond = async (req: FriendEntry, accept: boolean) => {
+    setBusyKey(`req-${req.userId}`);
+    try {
+      await respondFriendRequest(req.userId, accept);
+      showToast(accept ? `You and ${req.displayName} are friends` : 'Request declined');
+      await reloadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update that request.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const handleCancelRequest = async (req: FriendEntry) => {
+    setBusyKey(`req-${req.userId}`);
+    try {
+      await removeFriend(req.userId);
+      showToast('Request cancelled');
+      await reloadAll();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not cancel that request.');
+    } finally {
+      setBusyKey(null);
+    }
+  };
+
+  const askRemoveFriend = (friend: FriendEntry) => {
+    setConfirm({
+      title: `Remove ${friend.displayName}?`,
+      body: 'You’ll stop seeing each other’s PopPops here, and visits between you will end. You can add each other again later.',
+      action: 'Remove friend',
+      run: async () => {
+        await removeFriend(friend.userId);
+        setOpenFriendId(null);
+        showToast(`Removed ${friend.displayName}`);
+        await reloadAll();
+      },
+    });
+  };
+
+  const askRevokeInvite = (inv: FriendInviteRecord) => {
+    const live = !inv.expired && !inv.exhausted;
+    setConfirm({
+      title: live ? 'Turn off this link?' : 'Remove this link?',
+      body: live
+        ? 'Anyone who hasn’t joined yet won’t be able to use it. Friends who already joined stay connected.'
+        : 'It’s no longer usable. Friends who joined with it stay connected.',
+      action: live ? 'Turn off link' : 'Remove',
+      run: async () => {
+        await revokeFriendInvite(inv.id);
+        showToast(live ? 'Link turned off' : 'Link removed');
+        await reload();
+      },
+    });
+  };
+
+  const myCreatureName = ownedClearings[0]?.creatureName ?? null;
+
+  const shareInvite = async (inv: FriendInviteRecord) => {
+    const result = await shareLink({
+      title: 'Come hatch a PopPop',
+      text: inv.message || (myCreatureName ? `Come hatch a PopPop next to ${myCreatureName}!` : 'Come hatch a PopPop with me!'),
+      url: inv.inviteUrl,
+    });
+    if (result === 'copied') showToast('Invite link copied');
+    else if (result === 'failed') showToast('Press and hold the link to copy it');
+  };
+
+  const copyInvite = async (inv: FriendInviteRecord) => {
+    showToast((await copyText(inv.inviteUrl)) ? 'Invite link copied' : 'Press and hold the link to copy it');
+  };
+
+  const createInvite = async (): Promise<FriendInviteRecord | null> => {
+    if (busyKey === 'invite') return null;
+    setBusyKey('invite');
+    setInviteError(null);
     try {
       const invite = await createFriendInvite({
         clearingSlug: inviteClearingSlug || undefined,
@@ -112,591 +235,666 @@ export function FriendsPage({
         maxUses: inviteMaxUses,
         expiresInDays: 14,
       });
-      setLatestInviteUrl(invite.inviteUrl);
       setInviteMessage('');
-      copyText(`invite-${invite.id}`, invite.inviteUrl);
-      setBanner('Invite link created and copied to clipboard.');
-      reload();
+      await reload();
+      return invite;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not create invite link.');
+      setInviteError(err instanceof Error ? err.message : 'Could not create an invite link.');
+      return null;
     } finally {
-      setCreatingInvite(false);
+      setBusyKey(null);
     }
   };
 
-  const handleSendFriendRequest = async (event: FormEvent) => {
+  const handleNewLink = async (event: FormEvent) => {
     event.preventDefault();
-    const id = friendIdentifier.trim();
-    if (!id || sendingRequest) return;
-    setSendingRequest(true);
-    setError(null);
-    try {
-      const result = await requestFriend(id);
-      setFriendIdentifier('');
-      setBanner(
-        result.friendshipStatus === 'accepted'
-          ? `Connected with ${result.displayName}!`
-          : `Sent a friend request to ${result.displayName}.`,
-      );
-      reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send friend request.');
-    } finally {
-      setSendingRequest(false);
-    }
+    const invite = await createInvite();
+    if (invite) showToast('New invite link ready');
   };
 
-  const handleRespond = async (otherUserId: number, accept: boolean, name: string) => {
-    setError(null);
-    try {
-      await respondFriendRequest(otherUserId, accept);
-      setBanner(accept ? `You and ${name} are now friends.` : `Declined request from ${name}.`);
-      reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not update friend request.');
-    }
-  };
+  const invites = data?.invites ?? [];
+  const activeInvite = invites.find((inv) => !inv.expired && !inv.exhausted) ?? null;
+  const incoming = data?.incomingRequests ?? [];
+  const outgoing = data?.outgoingRequests ?? [];
+  const friends = data?.friends ?? [];
+  const onlineFriends = friends.filter((f) => f.online);
+  const offlineFriends = friends.filter((f) => !f.online);
+  const openFriend = friends.find((f) => f.userId === openFriendId) ?? null;
 
-  const handleRemoveFriend = async (friend: FriendEntry) => {
-    setError(null);
-    try {
-      await removeFriend(friend.userId);
-      setBanner(`Removed ${friend.displayName} from friends.`);
-      reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not remove friend.');
-    }
-  };
-
-  const activeSender =
-    ownedClearings.find((c) => c.slug === senderSlug) ?? ownedClearings[0] ?? null;
-
-  const handleSendVisit = async (target: FriendClearingStatus, event?: FormEvent) => {
-    event?.preventDefault();
-    if (!activeSender) {
-      setError('Hatch a PopPop first so you have one to send across The Waystone.');
-      return;
-    }
-    setVisitingHandle(target.handle);
-    setError(null);
-    setLastVisitResult(null);
-    try {
-      const session = await startSocialVisit(
-        target.handle,
-        visitGreeting.trim() || undefined,
-        activeSender.slug,
-      );
-      setVisitGreeting('');
-      setVisitComposerTarget(null);
-      setLastVisitResult(session);
-      setBanner(
-        `${activeSender.creatureName ?? activeSender.slug} visited ${target.creatureName ?? target.slug}'s neighborhood!`,
-      );
-      reload();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send your PopPop visiting right now.');
-    } finally {
-      setVisitingHandle(null);
-    }
-  };
-
-  const handleSendPostcard = async (target: FriendClearingStatus, event: FormEvent) => {
-    event.preventDefault();
-    if (!activeSender || !postcardMsg.trim()) return;
-    setSendingPostcardHandle(target.handle);
-    setError(null);
-    try {
-      await sendSocialPostcard(target.handle, postcardMsg.trim(), activeSender.slug);
-      setPostcardMsg('');
-      setPostcardTarget(null);
-      setBanner(`Postcard sent to ${target.creatureName ?? `@${target.slug}`}.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not send postcard.');
-    } finally {
-      setSendingPostcardHandle(null);
-    }
-  };
-
-  const renderFriendClearing = (c: FriendClearingStatus) => {
-    const href = c.isFlagship ? '/' : `/c/${c.slug}`;
-    const myCreatureLabel = activeSender?.creatureName ?? (activeSender ? `@${activeSender.slug}` : 'PopPop');
-    const isVisitingThis = visitingHandle === c.handle;
-    const isOwnSameClearing = activeSender?.slug === c.slug;
-
+  if (!user) {
     return (
-      <div key={c.slug} className="friend-clearing-card">
-        <div className="meadow-card-top">
-          <div className="meadow-swatches" aria-hidden="true">
-            {(c.palette.length > 0 ? c.palette : ['#8fae6b', '#f1c46b', '#3c4b3a'])
-              .slice(0, 3)
-              .map((hex, i) => (
-                <span key={i} className="swatch" style={{ backgroundColor: hex }} />
-              ))}
+      <main className="page-shell friends-shell">
+        <div className="friends-card">
+          <header className="friends-top">
+            <button type="button" className="ios-back" onClick={() => navigate('/')}>
+              <ChevronIcon className="flip" width={18} height={18} />
+              Clearing
+            </button>
+          </header>
+          <h1 className="ios-large-title">Friends</h1>
+          <div className="ios-empty">
+            <span className="ios-empty-mark">
+              <LeafMark width={30} height={30} />
+            </span>
+            <h2>See your friends’ PopPops</h2>
+            <p>Sign in to invite friends, see whose PopPop is awake, and send yours over to visit.</p>
+            <button type="button" className="btn btn-primary btn-block btn-lg" onClick={() => onOpenAuth('register')}>
+              Create an account
+            </button>
+            <button type="button" className="btn btn-quiet btn-block btn-lg" onClick={() => onOpenAuth('login')}>
+              I already have an account
+            </button>
           </div>
-          <span className={`meadow-status ${c.inVisit ? 'awake' : c.status}`}>
-            {c.inVisit
-              ? `visiting ${c.visitPeerName ?? 'a friend'}`
-              : c.paused
-                ? 'paused'
-                : c.status}
-          </span>
         </div>
+      </main>
+    );
+  }
 
-        <div className="friend-clearing-title">
-          <h3>{c.creatureName ?? 'Stirring…'}</h3>
-          <span className="friend-clearing-sub">
-            {c.creatureSpecies ? `the ${c.creatureSpecies}` : 'hatching'}
-            {c.growthLabel ? ` · ${c.growthLabel}` : ''}
-            {BIOMES[c.biome] ? ` · ${BIOMES[c.biome].label}` : ''}
-          </span>
-        </div>
+  const renderFriendRow = (friend: FriendEntry) => (
+    <button
+      key={friend.userId}
+      type="button"
+      className="ios-row ios-row-link"
+      onClick={() => setOpenFriendId(friend.userId)}
+    >
+      <Avatar name={friend.displayName} username={friend.username} online={friend.online} />
+      <span className="ios-row-text">
+        <strong>{friend.displayName}</strong>
+        <span>{friendSubtitle(friend)}</span>
+      </span>
+      <ChevronIcon className="ios-chevron" width={18} height={18} />
+    </button>
+  );
 
-        <p className="friend-clearing-activity">
-          {c.actLabel ?? (c.mood ? `feeling ${c.mood}` : 'quiet in the clearing')} ·{' '}
-          <span className="muted-inline">@{c.handle}</span>
-          {c.watchers > 0 ? ` · ${c.watchers} watching` : ''}
+  const friendsTab = (
+    <>
+      <form className="add-friend" onSubmit={(e) => void handleAddFriend(e)}>
+        <label className={`add-friend-field${addError ? ' invalid' : ''}`}>
+          <UserPlusIcon width={19} height={19} aria-hidden="true" />
+          <input
+            type="text"
+            value={friendIdentifier}
+            onChange={(e) => {
+              setFriendIdentifier(e.target.value);
+              setAddError(null);
+            }}
+            placeholder="Username or email"
+            aria-label="Friend’s username or email"
+            aria-invalid={Boolean(addError)}
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="send"
+            maxLength={120}
+          />
+        </label>
+        <button type="submit" className="btn btn-primary" disabled={!friendIdentifier.trim() || busyKey === 'add'}>
+          {busyKey === 'add' ? 'Adding…' : 'Add'}
+        </button>
+      </form>
+      {addError && (
+        <p className="field-error" role="alert">
+          {addError}
         </p>
+      )}
 
-        <div className="friend-clearing-actions">
-          {activeSender && !isOwnSameClearing ? (
+      {loadError && (
+        <p className="form-error" role="alert">
+          {loadError}{' '}
+          <button type="button" className="btn-text" onClick={() => void reload()}>
+            Try again
+          </button>
+        </p>
+      )}
+
+      {incoming.length > 0 && (
+        <Group title={`Friend requests · ${incoming.length}`}>
+          {incoming.map((req) => (
+            <div key={req.userId} className="ios-row ios-row-request">
+              <Avatar name={req.displayName} username={req.username} />
+              <div className="ios-row-text">
+                <strong>{req.displayName}</strong>
+                <span>@{req.username} wants to be friends</span>
+              </div>
+              <div className="ios-row-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={busyKey === `req-${req.userId}`}
+                  onClick={() => void handleRespond(req, true)}
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-sm"
+                  disabled={busyKey === `req-${req.userId}`}
+                  onClick={() => void handleRespond(req, false)}
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          ))}
+        </Group>
+      )}
+
+      {loading && !data ? (
+        <Group>
+          {[0, 1, 2].map((i) => (
+            <div key={i} className="ios-row skeleton-row" aria-hidden="true">
+              <span className="skeleton-circle" />
+              <span className="skeleton-lines">
+                <span />
+                <span />
+              </span>
+            </div>
+          ))}
+        </Group>
+      ) : friends.length === 0 && incoming.length === 0 ? (
+        <div className="ios-empty compact">
+          <span className="ios-empty-mark">
+            <LeafMark width={28} height={28} />
+          </span>
+          <h2>No friends here yet</h2>
+          <p>Send friends an invite link. They’ll hatch a PopPop next to yours and show up here when they join.</p>
+          <button type="button" className="btn btn-primary btn-lg" onClick={() => setTab('invite')}>
+            <ShareIcon width={18} height={18} />
+            Invite friends
+          </button>
+        </div>
+      ) : (
+        <>
+          {onlineFriends.length > 0 && <Group title="Online now">{onlineFriends.map(renderFriendRow)}</Group>}
+          {offlineFriends.length > 0 && (
+            <Group title={onlineFriends.length > 0 ? 'Everyone else' : 'Friends'}>
+              {offlineFriends.map(renderFriendRow)}
+            </Group>
+          )}
+        </>
+      )}
+
+      {outgoing.length > 0 && (
+        <Group title="Waiting for a reply">
+          {outgoing.map((req) => (
+            <div key={req.userId} className="ios-row">
+              <Avatar name={req.displayName} username={req.username} />
+              <div className="ios-row-text">
+                <strong>{req.displayName}</strong>
+                <span>@{req.username} · request sent</span>
+              </div>
+              <button
+                type="button"
+                className="btn-text"
+                disabled={busyKey === `req-${req.userId}`}
+                onClick={() => void handleCancelRequest(req)}
+              >
+                Cancel
+              </button>
+            </div>
+          ))}
+        </Group>
+      )}
+    </>
+  );
+
+  const inviteTab = (
+    <>
+      <section className="invite-share-card">
+        <span className="ios-empty-mark">
+          <LeafMark width={28} height={28} />
+        </span>
+        <h2>Invite friends to PopPop</h2>
+        <p>
+          They get their own PopPop next door to {myCreatureName ?? 'yours'}, and you become friends the moment
+          they join.
+        </p>
+        {activeInvite ? (
+          <>
             <button
               type="button"
-              className="btn btn-primary"
-              disabled={isVisitingThis || c.inVisit}
-              onClick={() => {
-                setVisitComposerTarget((cur) => (cur === c.handle ? null : c.handle));
-                setPostcardTarget(null);
-              }}
+              className="btn btn-primary btn-block btn-lg"
+              onClick={() => void shareInvite(activeInvite)}
             >
-              {isVisitingThis
-                ? `Sending ${myCreatureLabel}…`
-                : `Send ${myCreatureLabel} to visit`}
+              <ShareIcon width={19} height={19} />
+              {canNativeShare ? 'Share invite link' : 'Copy invite link'}
             </button>
-          ) : !activeSender ? (
-            <button type="button" className="btn btn-primary" onClick={() => navigate('/hatch')}>
-              Hatch a PopPop to visit
-            </button>
-          ) : null}
+            <div className="invite-url-row">
+              <span className="invite-url">{displayUrl(activeInvite.inviteUrl)}</span>
+              {canNativeShare && (
+                <button type="button" className="btn-text" onClick={() => void copyInvite(activeInvite)}>
+                  Copy
+                </button>
+              )}
+            </div>
+            <p className="invite-share-meta">{inviteStatus(activeInvite)}</p>
+          </>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary btn-block btn-lg"
+            disabled={busyKey === 'invite'}
+            onClick={() => {
+              void createInvite().then((inv) => inv && showToast('Invite link ready'));
+            }}
+          >
+            <LinkIcon width={19} height={19} />
+            {busyKey === 'invite' ? 'Creating link…' : 'Create invite link'}
+          </button>
+        )}
+      </section>
 
-          {activeSender && !isOwnSameClearing && (
-            <button
-              type="button"
-              className="btn btn-ghost"
-              onClick={() => {
-                setPostcardTarget((cur) => (cur === c.handle ? null : c.handle));
-                setVisitComposerTarget(null);
-                setPostcardMsg('');
-              }}
-            >
-              Postcard
+      <form onSubmit={(e) => void handleNewLink(e)}>
+        <Group
+          title="Make a new link"
+          footer="Links work for 14 days. Turning one off never removes friends who already joined."
+        >
+          {ownedClearings.length > 1 && (
+            <label className="ios-field">
+              <span>Show off</span>
+              <select value={inviteClearingSlug} onChange={(e) => setInviteClearingSlug(e.target.value)}>
+                {ownedClearings.map((c) => (
+                  <option key={c.slug} value={c.slug}>
+                    {c.creatureName ?? c.slug}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <div className="ios-field">
+            <span id="invite-uses-label">Who can join</span>
+            <div className="segmented small" role="radiogroup" aria-labelledby="invite-uses-label">
+              {[1, 5, 10].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  role="radio"
+                  aria-checked={inviteMaxUses === n}
+                  className={inviteMaxUses === n ? 'active' : ''}
+                  onClick={() => setInviteMaxUses(n)}
+                >
+                  {n === 1 ? '1 friend' : `${n} friends`}
+                </button>
+              ))}
+            </div>
+          </div>
+          <label className="ios-field ios-field-stack">
+            <span>
+              Personal note <em>optional</em>
+            </span>
+            <input
+              type="text"
+              value={inviteMessage}
+              onChange={(e) => setInviteMessage(e.target.value.slice(0, 240))}
+              placeholder="Come hatch one next to mine!"
+              maxLength={240}
+              enterKeyHint="done"
+            />
+          </label>
+          <div className="ios-field">
+            <button type="submit" className="btn btn-quiet btn-block" disabled={busyKey === 'invite'}>
+              {busyKey === 'invite' ? 'Creating…' : 'Create new link'}
+            </button>
+          </div>
+        </Group>
+      </form>
+      {inviteError && (
+        <p className="form-error" role="alert">
+          {inviteError}
+        </p>
+      )}
+
+      {invites.length > 0 && (
+        <Group title="Your links">
+          {invites.map((inv) => {
+            const live = !inv.expired && !inv.exhausted;
+            return (
+              <div key={inv.id} className={`ios-row${live ? '' : ' is-muted'}`}>
+                <span className="ios-row-icon">
+                  <LinkIcon width={18} height={18} />
+                </span>
+                <div className="ios-row-text">
+                  <strong>{inv.message ? `“${inv.message}”` : `Invite link · ${formatRelative(inv.createdAt)}`}</strong>
+                  <span>{inviteStatus(inv)}</span>
+                </div>
+                <div className="ios-row-actions">
+                  {live && (
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      aria-label="Share this link"
+                      onClick={() => void shareInvite(inv)}
+                    >
+                      <ShareIcon width={18} height={18} />
+                    </button>
+                  )}
+                  <button type="button" className="btn-text danger" onClick={() => askRevokeInvite(inv)}>
+                    {live ? 'Turn off' : 'Remove'}
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </Group>
+      )}
+    </>
+  );
+
+  return (
+    <main className="page-shell friends-shell">
+      <div className="friends-card">
+        <header className="friends-top">
+          <button type="button" className="ios-back" onClick={() => navigate('/')}>
+            <ChevronIcon className="flip" width={18} height={18} />
+            Clearing
+          </button>
+          {tab === 'friends' && (
+            <button type="button" className="icon-btn" aria-label="Invite friends" onClick={() => setTab('invite')}>
+              <UserPlusIcon width={22} height={22} />
             </button>
           )}
+        </header>
+        <h1 className="ios-large-title">Friends</h1>
 
-          <button type="button" className="btn btn-ghost" onClick={() => navigate(href)}>
-            Step inside
+        <div className="segmented" role="tablist" aria-label="Friends sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'friends'}
+            className={tab === 'friends' ? 'active' : ''}
+            onClick={() => setTab('friends')}
+          >
+            Friends
+            {incoming.length > 0 && <span className="seg-badge">{incoming.length}</span>}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'invite'}
+            className={tab === 'invite' ? 'active' : ''}
+            onClick={() => setTab('invite')}
+          >
+            Invite
           </button>
         </div>
 
-        {visitComposerTarget === c.handle && activeSender && (
-          <form className="friend-inline-form" onSubmit={(e) => void handleSendVisit(c, e)}>
-            {ownedClearings.length > 1 && (
-              <label className="field">
-                <span className="field-label">Send which PopPop?</span>
-                <select value={senderSlug} onChange={(e) => setSenderSlug(e.target.value)}>
-                  {ownedClearings.map((mine) => (
-                    <option key={mine.slug} value={mine.slug}>
-                      {mine.creatureName ?? mine.slug} (@{mine.slug})
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label className="field">
-              <span className="field-label">
-                Opening greeting <span className="optional">optional</span>
-              </span>
-              <input
-                type="text"
-                value={visitGreeting}
-                onChange={(e) => setVisitGreeting(e.target.value)}
-                placeholder={`Say hello to ${c.creatureName ?? c.slug}…`}
-                maxLength={260}
-              />
-            </label>
-            <div className="inline-actions">
-              <button type="submit" className="btn btn-primary" disabled={isVisitingThis}>
-                {isVisitingThis ? 'Walking through The Waystone…' : 'Send across The Waystone'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setVisitComposerTarget(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
-
-        {postcardTarget === c.handle && activeSender && (
-          <form className="friend-inline-form" onSubmit={(e) => void handleSendPostcard(c, e)}>
-            <input
-              type="text"
-              value={postcardMsg}
-              onChange={(e) => setPostcardMsg(e.target.value)}
-              placeholder={`Write a postcard to ${c.creatureName ?? c.slug}…`}
-              maxLength={400}
-              required
-            />
-            <div className="inline-actions">
-              <button
-                type="submit"
-                className="btn btn-primary"
-                disabled={sendingPostcardHandle === c.handle || !postcardMsg.trim()}
-              >
-                {sendingPostcardHandle === c.handle ? 'Sending…' : 'Send postcard'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                onClick={() => setPostcardTarget(null)}
-              >
-                Cancel
-              </button>
-            </div>
-          </form>
-        )}
+        <div className="friends-body" role="tabpanel">
+          {tab === 'friends' ? friendsTab : inviteTab}
+        </div>
       </div>
-    );
+
+      {openFriend && (
+        <FriendSheet
+          friend={openFriend}
+          ownedClearings={ownedClearings}
+          onClose={() => setOpenFriendId(null)}
+          onRemove={() => askRemoveFriend(openFriend)}
+          onToast={showToast}
+        />
+      )}
+      {confirm && <ConfirmSheet request={confirm} onClose={() => setConfirm(null)} />}
+      {toast && <Toast message={toast} />}
+    </main>
+  );
+}
+
+function Group({ title, footer, children }: { title?: string; footer?: string; children: ReactNode }) {
+  return (
+    <section className="ios-group">
+      {title && <h2 className="ios-group-title">{title}</h2>}
+      <div className="ios-list">{children}</div>
+      {footer && <p className="ios-group-footer">{footer}</p>}
+    </section>
+  );
+}
+
+function FriendSheet({
+  friend,
+  ownedClearings,
+  onClose,
+  onRemove,
+  onToast,
+}: {
+  friend: FriendEntry;
+  ownedClearings: ClearingSummary[];
+  onClose: () => void;
+  onRemove: () => void;
+  onToast: (message: string) => void;
+}) {
+  const titleId = useId();
+  const [senderSlug, setSenderSlug] = useState(ownedClearings[0]?.slug ?? '');
+  const [composer, setComposer] = useState<{ handle: string; kind: 'visit' | 'postcard' } | null>(null);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [visit, setVisit] = useState<VisitSession | null>(null);
+  const sender = ownedClearings.find((c) => c.slug === senderSlug) ?? ownedClearings[0] ?? null;
+  const senderName = sender?.creatureName ?? 'your PopPop';
+
+  const openComposer = (handle: string, kind: 'visit' | 'postcard') => {
+    setError(null);
+    setText('');
+    setComposer((cur) => (cur?.handle === handle && cur.kind === kind ? null : { handle, kind }));
+  };
+
+  const submit = async (c: FriendClearingStatus, event: FormEvent) => {
+    event.preventDefault();
+    if (!composer || !sender || busy) return;
+    const message = text.trim();
+    if (composer.kind === 'postcard' && !message) return;
+    setBusy(true);
+    setError(null);
+    try {
+      if (composer.kind === 'visit') {
+        const session = await startSocialVisit(c.handle, message || undefined, sender.slug);
+        setVisit(session);
+        onToast(`${senderName} visited ${c.creatureName ?? friend.displayName}`);
+      } else {
+        await sendSocialPostcard(c.handle, message, sender.slug);
+        onToast('Postcard sent');
+      }
+      setComposer(null);
+      setText('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That didn’t go through. Try again in a moment.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
-    <main className="page-shell">
-      <div className="page-card wide">
-        <header className="page-header">
-          <button type="button" className="back-link" onClick={() => navigate('/')}>
-            ← Back to main clearing
-          </button>
-          <div className="page-header-row">
-            <div className="page-title-row">
-              <LeafMark width={24} height={24} />
-              <div>
-                <p className="kicker">neighborhood circle</p>
-                <h1>Friends &amp; Invites</h1>
+    <Modal sheet onClose={onClose} labelledBy={titleId}>
+      <div className="friend-sheet-head">
+        <Avatar name={friend.displayName} username={friend.username} size={68} online={friend.online} />
+        <h2 id={titleId} className="modal-title">
+          {friend.displayName}
+        </h2>
+        <p>
+          @{friend.username} · {presenceLine(friend)}
+        </p>
+      </div>
+
+      {visit && (
+        <section className="visit-card">
+          <div className="visit-card-head">
+            <strong>Visit with {visit.peerName}</strong>
+            <button type="button" className="btn-text" onClick={() => setVisit(null)}>
+              Done
+            </button>
+          </div>
+          {visit.summary && <p className="visit-card-summary">{visit.summary}</p>}
+          <div className="visit-thread">
+            {visit.turns.map((turn, idx) => (
+              <div key={idx} className={`visit-turn ${turn.speaker}`}>
+                <span className="bench-speaker">{turn.name}</span>
+                <p>{turn.text}</p>
               </div>
-            </div>
-            <div className="inline-actions">
-              <button type="button" className="btn btn-ghost" onClick={() => navigate('/meadow')}>
-                Meadow
-              </button>
-              <button type="button" className="btn btn-primary" onClick={() => navigate('/hatch')}>
-                Hatch another PopPop
-              </button>
-            </div>
+            ))}
           </div>
-          <p className="page-subtitle">
-            Invite friends to hatch their own PopPop, see when friends and their creatures are awake
-            or online, and send your PopPop over to visit their neighborhoods across The Waystone.
-          </p>
-        </header>
+        </section>
+      )}
 
-        {!user ? (
-          <div className="notice-box">
-            <p>Sign in or create a caretaker account to invite friends, view online statuses, and send your PopPop visiting.</p>
-            <div className="inline-actions">
-              <button type="button" className="btn btn-primary" onClick={() => onOpenAuth('register')}>
-                Create caretaker account
-              </button>
-              <button type="button" className="btn btn-ghost" onClick={() => onOpenAuth('login')}>
-                Sign in
-              </button>
-            </div>
-          </div>
-        ) : (
-          <div className="friends-sections">
-            {banner && <div className="notice-box success-banner">{banner}</div>}
-            {error && <p className="form-error">{error}</p>}
-
-            {lastVisitResult && (
-              <section className="visit-transcript-card">
-                <div className="visit-transcript-head">
-                  <div>
-                    <p className="kicker">waystone visit finished</p>
-                    <h2>Visit with {lastVisitResult.peerName}</h2>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost"
-                    onClick={() => setLastVisitResult(null)}
-                  >
-                    Dismiss
-                  </button>
-                </div>
-                {lastVisitResult.summary && <p className="visit-summary-copy">{lastVisitResult.summary}</p>}
-                <div className="visit-thread">
-                  {lastVisitResult.turns.map((turn, idx) => (
-                    <div key={idx} className={`visit-turn ${turn.speaker}`}>
-                      <span className="bench-speaker">{turn.name}</span>
-                      <p>{turn.text}</p>
-                    </div>
+      {friend.clearings.length === 0 ? (
+        <p className="sheet-empty">{friend.displayName} hasn’t hatched a PopPop yet.</p>
+      ) : (
+        friend.clearings.map((c) => {
+          const details = [
+            c.creatureSpecies ? `the ${c.creatureSpecies}` : null,
+            c.growthLabel,
+            BIOMES[c.biome]?.label,
+          ].filter(Boolean);
+          const open = composer?.handle === c.handle ? composer.kind : null;
+          return (
+            <article key={c.slug} className="pop-card">
+              <div className="pop-card-head">
+                <span className="pop-swatches" aria-hidden="true">
+                  {(c.palette.length > 0 ? c.palette : ['#8fae6b', '#f1c46b', '#3c4b3a']).slice(0, 3).map((hex, i) => (
+                    <span key={i} style={{ backgroundColor: hex }} />
                   ))}
+                </span>
+                <div className="pop-card-title">
+                  <h3>{c.creatureName ?? 'Still hatching'}</h3>
+                  {details.length > 0 && <span>{details.join(' · ')}</span>}
                 </div>
-              </section>
-            )}
+                <span className={`status-pill ${clearingState(c).tone}`}>{clearingState(c).label}</span>
+              </div>
+              <p className="pop-card-activity">{creatureActivity(c)}</p>
+              <div className="pop-card-actions">
+                {sender ? (
+                  <>
+                    <button
+                      type="button"
+                      className={`btn ${open === 'visit' ? 'btn-quiet' : 'btn-primary'}`}
+                      disabled={c.inVisit}
+                      onClick={() => openComposer(c.handle, 'visit')}
+                    >
+                      Send {senderName} over
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn btn-quiet${open === 'postcard' ? ' is-on' : ''}`}
+                      onClick={() => openComposer(c.handle, 'postcard')}
+                    >
+                      Postcard
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn btn-primary" onClick={() => navigate('/hatch')}>
+                    Hatch a PopPop to visit
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-quiet"
+                  onClick={() => navigate(c.isFlagship ? '/' : `/c/${c.slug}`)}
+                >
+                  Step inside
+                </button>
+              </div>
 
-            <section className="form-section">
-              <h2>1. Invite a friend</h2>
-              <p className="field-hint">
-                Send a private invite link. When your friend joins and hatches their PopPop, you
-                automatically become friends and both clearings introduce themselves across The Waystone.
-              </p>
-              <form className="invite-creator" onSubmit={(e) => void handleCreateInvite(e)}>
-                <div className="field-grid">
-                  {ownedClearings.length > 0 && (
-                    <label className="field">
-                      <span className="field-label">Feature your PopPop</span>
-                      <select
-                        value={inviteClearingSlug}
-                        onChange={(e) => setInviteClearingSlug(e.target.value)}
-                      >
-                        {ownedClearings.map((c) => (
-                          <option key={c.slug} value={c.slug}>
-                            {c.creatureName ?? c.slug} (/c/{c.slug})
+              {open && sender && (
+                <form className="pop-composer" onSubmit={(e) => void submit(c, e)}>
+                  {ownedClearings.length > 1 && (
+                    <label className="pop-composer-from">
+                      <span>From</span>
+                      <select value={senderSlug} onChange={(e) => setSenderSlug(e.target.value)}>
+                        {ownedClearings.map((mine) => (
+                          <option key={mine.slug} value={mine.slug}>
+                            {mine.creatureName ?? mine.slug}
                           </option>
                         ))}
                       </select>
                     </label>
                   )}
-                  <label className="field">
-                    <span className="field-label">Link uses</span>
-                    <select
-                      value={inviteMaxUses}
-                      onChange={(e) => setInviteMaxUses(Number(e.target.value))}
-                    >
-                      <option value={1}>1 friend (single-use)</option>
-                      <option value={5}>Up to 5 friends</option>
-                      <option value={10}>Up to 10 friends</option>
-                    </select>
-                  </label>
-                </div>
-                <label className="field">
-                  <span className="field-label">
-                    Personal note <span className="optional">optional</span>
-                  </span>
                   <input
                     type="text"
-                    value={inviteMessage}
-                    onChange={(e) => setInviteMessage(e.target.value.slice(0, 240))}
-                    placeholder="Come hatch a PopPop next door to mine!"
-                    maxLength={240}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    placeholder={
+                      open === 'visit'
+                        ? `Opening line for ${c.creatureName ?? 'them'} (optional)`
+                        : `Write to ${c.creatureName ?? friend.displayName}…`
+                    }
+                    aria-label={open === 'visit' ? 'Opening greeting' : 'Postcard message'}
+                    maxLength={open === 'visit' ? 260 : 400}
+                    required={open === 'postcard'}
+                    enterKeyHint="send"
+                    autoFocus
                   />
-                </label>
-                <div className="inline-actions">
-                  <button type="submit" className="btn btn-primary" disabled={creatingInvite}>
-                    {creatingInvite ? 'Creating link…' : 'Create invite link'}
-                  </button>
-                </div>
-              </form>
-
-              {latestInviteUrl && (
-                <div className="invite-link-box">
-                  <code>{latestInviteUrl}</code>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() => copyText('latest', latestInviteUrl)}
-                  >
-                    {copiedKey === 'latest' ? 'Copied!' : 'Copy link'}
-                  </button>
-                </div>
-              )}
-
-              {data && data.invites.length > 0 && (
-                <ul className="invite-history-list">
-                  {data.invites.map((inv) => (
-                    <li key={inv.id} className="invite-history-item">
-                      <div className="invite-history-info">
-                        <code>/invite/{inv.code}</code>
-                        <span className="field-hint">
-                          {inv.usesCount}/{inv.maxUses} used
-                          {inv.expired ? ' · expired' : inv.exhausted ? ' · all used' : ' · active'}
-                          {inv.message ? ` · “${inv.message}”` : ''}
-                        </span>
-                      </div>
-                      <div className="inline-actions">
-                        {!inv.expired && !inv.exhausted && (
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            onClick={() => copyText(`inv-${inv.id}`, inv.inviteUrl)}
-                          >
-                            {copiedKey === `inv-${inv.id}` ? 'Copied!' : 'Copy'}
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          onClick={() => void revokeFriendInvite(inv.id).then(reload)}
-                        >
-                          Revoke
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-
-            <section className="form-section">
-              <div className="section-head-split">
-                <div>
-                  <h2>2. Friends &amp; their neighborhoods</h2>
-                  {ownedClearings.length > 1 && (
-                    <p className="field-hint">
-                      Sending visits from{' '}
-                      <select
-                        aria-label="Active PopPop for sending visits"
-                        className="inline-select"
-                        value={senderSlug}
-                        onChange={(e) => setSenderSlug(e.target.value)}
-                      >
-                        {ownedClearings.map((mine) => (
-                          <option key={mine.slug} value={mine.slug}>
-                            {mine.creatureName ?? mine.slug} (@{mine.slug})
-                          </option>
-                        ))}
-                      </select>
+                  {error && (
+                    <p className="field-error" role="alert">
+                      {error}
                     </p>
                   )}
-                </div>
-                <form className="friend-add-form" onSubmit={(e) => void handleSendFriendRequest(e)}>
-                  <input
-                    type="text"
-                    value={friendIdentifier}
-                    onChange={(e) => setFriendIdentifier(e.target.value)}
-                    placeholder="Add by @username"
-                    maxLength={120}
-                  />
-                  <button
-                    type="submit"
-                    className="btn btn-ghost"
-                    disabled={!friendIdentifier.trim() || sendingRequest}
-                  >
-                    {sendingRequest ? 'Sending…' : 'Add friend'}
-                  </button>
+                  <div className="pop-composer-actions">
+                    <button type="button" className="btn btn-ghost" onClick={() => setComposer(null)} disabled={busy}>
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="btn btn-primary"
+                      disabled={busy || (open === 'postcard' && !text.trim())}
+                    >
+                      {busy
+                        ? open === 'visit'
+                          ? 'Walking over…'
+                          : 'Sending…'
+                        : open === 'visit'
+                          ? `Send ${senderName}`
+                          : 'Send postcard'}
+                    </button>
+                  </div>
                 </form>
-              </div>
-
-              {data && data.incomingRequests.length > 0 && (
-                <div className="friend-requests-block">
-                  <p className="eyebrow">Incoming requests ({data.incomingRequests.length})</p>
-                  <ul className="friend-request-list">
-                    {data.incomingRequests.map((req) => (
-                      <li key={req.userId} className="friend-request-row">
-                        <div>
-                          <strong>{req.displayName}</strong>{' '}
-                          <span className="muted-inline">@{req.username}</span>
-                        </div>
-                        <div className="inline-actions">
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() => void handleRespond(req.userId, true, req.displayName)}
-                          >
-                            Accept
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost"
-                            onClick={() => void handleRespond(req.userId, false, req.displayName)}
-                          >
-                            Decline
-                          </button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
               )}
+            </article>
+          );
+        })
+      )}
 
-              {data && data.outgoingRequests.length > 0 && (
-                <div className="friend-requests-block">
-                  <p className="eyebrow">Pending sent requests</p>
-                  <ul className="friend-request-list">
-                    {data.outgoingRequests.map((req) => (
-                      <li key={req.userId} className="friend-request-row">
-                        <div>
-                          <strong>{req.displayName}</strong>{' '}
-                          <span className="muted-inline">@{req.username} · awaiting reply</span>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          onClick={() => void handleRemoveFriend(req)}
-                        >
-                          Cancel
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+      <button type="button" className="sheet-destructive" onClick={onRemove}>
+        Remove friend
+      </button>
+    </Modal>
+  );
+}
 
-              {loading ? (
-                <p className="empty-note">Checking who is awake across the meadow…</p>
-              ) : !data || data.friends.length === 0 ? (
-                <p className="empty-note">
-                  No friends connected yet. Create an invite link above or add a caretaker by
-                  @username!
-                </p>
-              ) : (
-                <div className="friends-list">
-                  {data.friends.map((friend) => (
-                    <article key={friend.userId} className="friend-card">
-                      <header className="friend-card-head">
-                        <div className="friend-identity">
-                          <span
-                            className={`presence-dot ${friend.online ? 'online' : 'offline'}`}
-                            title={friend.online ? 'Online now' : 'Offline'}
-                          />
-                          <div>
-                            <strong>{friend.displayName}</strong>
-                            <span className="friend-meta-line">
-                              @{friend.username} ·{' '}
-                              {friend.online
-                                ? 'Online now'
-                                : friend.lastSeenAt
-                                  ? `Last active ${formatRelative(friend.lastSeenAt)}`
-                                  : 'Offline'}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="btn btn-ghost"
-                          onClick={() => void handleRemoveFriend(friend)}
-                        >
-                          Unfriend
-                        </button>
-                      </header>
+function ConfirmSheet({ request, onClose }: { request: ConfirmRequest; onClose: () => void }) {
+  const titleId = useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-                      {friend.clearings.length === 0 ? (
-                        <p className="empty-note">
-                          {friend.displayName} hasn’t hatched a visible clearing yet.
-                        </p>
-                      ) : (
-                        <div className="friend-clearings-grid">
-                          {friend.clearings.map(renderFriendClearing)}
-                        </div>
-                      )}
-                    </article>
-                  ))}
-                </div>
-              )}
-            </section>
-          </div>
+  const run = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await request.run();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That didn’t work. Try again.');
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal sheet onClose={() => !busy && onClose()} labelledBy={titleId}>
+      <div className="confirm-sheet">
+        <h2 id={titleId} className="modal-title">
+          {request.title}
+        </h2>
+        <p className="modal-copy">{request.body}</p>
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
         )}
+        <button type="button" className="btn btn-danger btn-block btn-lg" disabled={busy} onClick={() => void run()}>
+          {busy ? 'Working…' : request.action}
+        </button>
+        <button type="button" className="btn btn-quiet btn-block btn-lg" disabled={busy} onClick={onClose}>
+          Cancel
+        </button>
       </div>
-    </main>
+    </Modal>
   );
 }

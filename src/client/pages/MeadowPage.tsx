@@ -3,6 +3,7 @@ import { BIOMES } from '../../shared/catalog';
 import type { ClearingExportBundle, ClearingSummary, PublicUser } from '../../shared/types';
 import { getMeadow, importClearingBundle } from '../lib/api';
 import { navigate } from '../lib/router';
+import { copyText } from '../lib/share';
 import { EyeIcon, LeafMark } from '../components/Icons';
 
 export function MeadowPage({
@@ -98,9 +99,11 @@ export function MeadowPage({
             type="button"
             className="btn btn-ghost"
             onClick={() => {
-              void navigator.clipboard?.writeText(`@${handleText}`);
-              setCopiedHandle(handleText);
-              setTimeout(() => setCopiedHandle(null), 1500);
+              void copyText(`@${handleText}`).then((ok) => {
+                if (!ok) return;
+                setCopiedHandle(handleText);
+                setTimeout(() => setCopiedHandle(null), 1500);
+              });
             }}
           >
             {copiedHandle === handleText ? 'Copied @handle' : 'Copy @handle'}

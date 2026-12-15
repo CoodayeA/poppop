@@ -482,7 +482,9 @@ function ClearingScreen({
   const clearingSlug = snapshot?.slug ?? slug;
 
   return (
-    <div className={gazeMode ? 'app gaze-mode' : 'app'}>
+    <div
+      className={`app${gazeMode ? ' gaze-mode' : ''}${!gazeMode && effectiveDeploymentMode === 'multi' ? ' has-top-nav' : ''}`}
+    >
       <WorldCanvas
         snapshot={snapshot}
         live={live}
@@ -530,7 +532,7 @@ function ClearingScreen({
             ) : null}
           </button>
           <button type="button" className="nav-pill accent" onClick={() => navigate('/hatch')}>
-            Hatch yours
+            Hatch<span className="label-full"> yours</span>
           </button>
           {snapshot?.isOwner && clearingSlug && (
             <button
@@ -548,7 +550,7 @@ function ClearingScreen({
               onClick={onLogout}
               title={`Signed in as ${user.username}. Click to sign out.`}
             >
-              {user.displayName} · Sign out
+              <span className="label-full">{user.displayName} · </span>Sign out
             </button>
           ) : (
             <button type="button" className="nav-pill" onClick={() => onOpenAuth('login')}>
@@ -927,6 +929,7 @@ export default function App() {
           user={user}
           ownedClearings={ownedClearings}
           onOpenAuth={(mode) => setAuthModalMode(mode)}
+          onFriendsChanged={refreshFriendsCounts}
         />
       )}
       {route.page === 'invite' && (

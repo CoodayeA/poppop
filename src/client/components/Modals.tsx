@@ -10,9 +10,11 @@ interface ModalProps {
   onClose: () => void;
   labelledBy: string;
   wide?: boolean;
+  /** Bottom sheet on phones, centered card on wider screens. */
+  sheet?: boolean;
 }
 
-export function Modal({ children, onClose, labelledBy, wide }: ModalProps) {
+export function Modal({ children, onClose, labelledBy, wide, sheet }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -25,6 +27,9 @@ export function Modal({ children, onClose, labelledBy, wide }: ModalProps) {
     }
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        // With stacked dialogs (a confirm over a sheet), only the top one closes.
+        const open = document.querySelectorAll('[role="dialog"]');
+        if (open[open.length - 1] !== dialogRef.current) return;
         event.stopPropagation();
         onCloseRef.current();
       }
@@ -38,14 +43,14 @@ export function Modal({ children, onClose, labelledBy, wide }: ModalProps) {
 
   return (
     <div
-      className="modal-backdrop"
+      className={`modal-backdrop${sheet ? ' sheet-backdrop' : ''}`}
       onPointerDown={(event) => {
         if (event.target === event.currentTarget) onCloseRef.current();
       }}
     >
       <div
         ref={dialogRef}
-        className={`modal${wide ? ' modal-wide' : ''}`}
+        className={`modal${wide ? ' modal-wide' : ''}${sheet ? ' modal-sheet' : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
