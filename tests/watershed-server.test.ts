@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { openMemoryDb } from '../src/server/db';
 import * as repo from '../src/server/repo';
 import { addWonder, applyMake, listParts, listWonderPages, settleWatershed, watershedView } from '../src/server/watershed';
-import { MINUTE_MS, rainDrops, totalStored } from '../src/shared/watershed';
+import { evaporates, MINUTE_MS, rainDrops, totalStored } from '../src/shared/watershed';
 import type { WeatherContext } from '../src/shared/world-clock';
 
 const ctx: WeatherContext = { seed: 3536372366, biome: 'meadow' as WeatherContext['biome'], timezone: 'UTC' };
@@ -93,5 +93,37 @@ describe('watershed settlement', () => {
     const r = applyMake(db, { action: 'install', kind: 'channel', at: 'pond', name: 'x', link_to: 77 }, start, 'Mallow');
     expect(r.ok).toBe(false);
     expect(listParts(db)).toHaveLength(4);
+  });
+});
+
+/** Start of a 36-hour stretch with no rain and regular warm drying, searched from a fixed date. */
+function dryStart(): number {
+  let m = Math.floor(Date.UTC(2026, 5, 1) / MINUTE_MS);
+  for (let tries = 0; tries < 50_000; tries++, m += 120) {
+    let rain = 0; let dry = 0;
+    for (let k = 0; k < 36 * 60; k += 1) { rain += rainDrops(ctx, m + k); if (evaporates(ctx, m + k)) dry++; }
+    if (rain === 0 && dry >= 40) return m * MINUTE_MS;
+  }
+  throw new Error('no dry spell found');
+}
+
+describe('a dry season plays out differently', () => {
+  it('parches the meadow and keeps the alarm quiet, while rain greens it and rings the bell', () => {
+    const span = 36 * 3_600_000;
+    const outcome = (startMs: number) => {
+      const db = world(startMs);
+      // A running server settles every minute; hourly is enough to stay inside the one-day catch-up limit.
+      for (let t = startMs + 3_600_000; t <= startMs + span; t += 3_600_000) settleWatershed(db, ctx, t);
+      return {
+        cover: watershedView(db, startMs).cover.meadow,
+        bells: repo.listRecentEvents(db, 200).filter(e => e.kind === 'part_bell').length,
+      };
+    };
+    const dry = outcome(dryStart());
+    const wet = outcome(rainyStart());
+    expect(dry.bells).toBe(0);
+    expect(wet.bells).toBeGreaterThan(0);
+    expect(dry.cover).toBeLessThan(60);
+    expect(wet.cover).toBeGreaterThan(dry.cover);
   });
 });

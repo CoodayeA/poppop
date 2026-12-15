@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { WaterParts } from './water-parts';
+import { PatchGrowth, WaterParts } from './water-parts';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
@@ -73,6 +73,7 @@ export class WorldScene {
   private readonly controls: OrbitControls;
   private readonly sky: Sky;
   private readonly waterParts = new WaterParts();
+  private readonly patchGrowth = new PatchGrowth();
   private env: Environment;
   private envSig = 'meadow:home';
   private readonly hemi: THREE.HemisphereLight;
@@ -215,7 +216,7 @@ export class WorldScene {
     this.scene.add(this.fillLight);
 
     this.sky = new Sky(this.scene);
-    this.scene.add(this.waterParts.root);
+    this.scene.add(this.waterParts.root, this.patchGrowth.root);
     this.env = new Environment(this.scene);
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
@@ -321,6 +322,7 @@ export class WorldScene {
     this.env.setStormGlass(finds.length > 0, !finds.some(find => find.ownerId === null));
     if (this.landscape) this.env.setPondSpecies(pondSpeciesForSky(this.landscape));
     this.waterParts.set(snapshot.watershed?.parts ?? []);
+    this.patchGrowth.set(snapshot.watershed?.cover ?? null);
     this.env.setPondPopulation(snapshot.watershed?.pondLife.visibleMoonfin ?? 5);
     if (this.creature) {
       this.creature.setAct(this.actType, snapshot.act, fishing);
@@ -1069,6 +1071,7 @@ export class WorldScene {
     this.controls.dispose();
     this.sky.dispose();
     this.waterParts.dispose();
+    this.patchGrowth.dispose();
     this.env.dispose();
     this.home.dispose();
     for (const highlight of this.highlights) highlight.dispose();

@@ -37,3 +37,16 @@ describe('pond food web', () => {
     expect(life.grazers).toBeGreaterThan(0);
   });
 });
+
+describe('reed shelter', () => {
+  it('dense reeds leave more moonfin under the same heron visits', () => {
+    const run = (reedCover: number) => {
+      let life = initialPondLife(0);
+      for (let h = 0; h < 24 * 15; h++) {
+        life = stepPondLife(life, { light: h % 24 >= 7 && h % 24 < 19 ? 1 : 0, water: 140, frozen: false, reedCover }, heronVisits(1234, h, 140));
+      }
+      return life.moonfin;
+    };
+    expect(run(90)).toBeGreaterThan(run(10) * 1.5);
+  });
+});

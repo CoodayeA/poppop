@@ -315,6 +315,8 @@ export interface WonderPage {
 
 export interface WatershedView {
   patches: Record<PatchId, number>;
+  /** 0..100 plant cover; the pond's entry is unused. */
+  cover: Record<PatchId, number>;
   ledger: { rainIn: number; evaporated: number; outflow: number };
   parts: WaterPart[];
   pondLife: { film: number; grazers: number; moonfin: number; herons: number; visibleMoonfin: number };

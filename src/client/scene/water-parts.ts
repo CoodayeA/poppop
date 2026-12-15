@@ -132,3 +132,96 @@ export class WaterParts {
     disposeObject3D(this.root);
   }
 }
+
+/**
+ * Plant cover drawn from the server's patch cover: meadow blossoms by the garden and reeds on the
+ * bank between the pond and the Waystone. Fewer, browner and shorter as a patch dries out.
+ */
+export class PatchGrowth {
+  readonly root = new THREE.Group();
+  private readonly blossoms: THREE.Group[] = [];
+  private readonly reeds: THREE.Mesh[] = [];
+  private readonly stemMat = mat('#5f8a48');
+  private readonly headMat = mat('#f0c95a');
+  private readonly reedMat = mat('#6c8f4c');
+  private sig = '';
+  private readonly meadowTint = PatchGrowth.tint();
+  private readonly bankTint = PatchGrowth.tint();
+
+  /** A soft straw-colored wash over a patch's ground, fading in as it dries, so drought reads from the wide view. */
+  private static tint(): THREE.Mesh {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 64;
+    const g = canvas.getContext('2d')!;
+    const grad = g.createRadialGradient(32, 32, 4, 32, 32, 32);
+    grad.addColorStop(0, 'rgba(255,255,255,1)');
+    grad.addColorStop(0.6, 'rgba(255,255,255,0.8)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 64, 64);
+    const mesh = new THREE.Mesh(new THREE.CircleGeometry(1, 32), new THREE.MeshStandardMaterial({
+      color: '#cdb36f', roughness: 1, transparent: true, opacity: 0, depthWrite: false,
+      alphaMap: new THREE.CanvasTexture(canvas), polygonOffset: true, polygonOffsetFactor: -2,
+    }));
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.y = 0.025;
+    mesh.receiveShadow = true;
+    return mesh;
+  }
+
+  constructor() {
+    const garden = PLACES.garden.nav;
+    this.meadowTint.scale.setScalar(5.2);
+    this.meadowTint.position.set(garden.x, 0.025, garden.z - 0.6);
+    this.bankTint.scale.setScalar(2.4);
+    this.bankTint.position.set(PLACES.pond.feature.x + 2.2, 0.025, PLACES.pond.feature.z + 2.6);
+    this.root.add(this.meadowTint, this.bankTint);
+    for (let i = 0; i < 18; i++) {
+      const side = i % 2 === 0 ? 1 : -1;
+      const g = new THREE.Group();
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.025, 0.42, 4), this.stemMat);
+      stem.position.y = 0.21;
+      const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.11, 0), this.headMat);
+      head.position.y = 0.45;
+      g.add(stem, head);
+      g.position.set(garden.x + side * (2.6 + (i % 5) * 0.35), 0, garden.z + 0.6 + Math.floor(i / 2) * 0.32 - 1.4);
+      this.blossoms.push(g);
+      this.root.add(g);
+    }
+    const bank = { x: PLACES.pond.feature.x + 2.2, z: PLACES.pond.feature.z + 2.6 };
+    for (let i = 0; i < 16; i++) {
+      const reed = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.035, 1, 4), this.reedMat);
+      reed.position.set(bank.x + Math.cos(i * 2.4) * (0.4 + (i % 4) * 0.3), 0, bank.z + Math.sin(i * 2.4) * (0.4 + (i % 4) * 0.3));
+      reed.rotation.z = Math.sin(i * 1.7) * 0.12;
+      this.reeds.push(reed);
+      this.root.add(reed);
+    }
+  }
+
+  set(cover: { meadow: number; reed_bank: number } | null): void {
+    const meadow = cover?.meadow ?? 60;
+    const reeds = cover?.reed_bank ?? 55;
+    const sig = `${Math.round(meadow / 5)}:${Math.round(reeds / 5)}`;
+    if (sig === this.sig) return;
+    this.sig = sig;
+    const shown = Math.round((meadow / 100) * this.blossoms.length);
+    this.blossoms.forEach((b, i) => { b.visible = i < shown; });
+    const dry = (c: number) => Math.max(0, Math.min(1, (45 - c) / 35));
+    this.stemMat.color.set('#5f8a48').lerp(new THREE.Color('#a08a55'), dry(meadow));
+    this.headMat.color.set('#f0c95a').lerp(new THREE.Color('#8f7a52'), dry(meadow));
+    this.reedMat.color.set('#6c8f4c').lerp(new THREE.Color('#a59060'), dry(reeds));
+    (this.meadowTint.material as THREE.MeshStandardMaterial).opacity = dry(meadow) * 0.75;
+    (this.bankTint.material as THREE.MeshStandardMaterial).opacity = dry(reeds) * 0.75;
+    const height = 0.35 + (reeds / 100) * 1.25;
+    this.reeds.forEach((r, i) => {
+      const h = height * (0.75 + (i % 3) * 0.15);
+      r.scale.y = h;
+      r.position.y = h / 2;
+      r.visible = i < Math.max(3, Math.round((reeds / 100) * this.reeds.length));
+    });
+  }
+
+  dispose(): void {
+    disposeObject3D(this.root);
+  }
+}

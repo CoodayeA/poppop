@@ -21,6 +21,8 @@ export interface PondHour {
   /** Drops stored in the pond patch; low water exposes the shallows. */
   water: number;
   frozen: boolean;
+  /** 0..100 reed cover on the bank; dense reeds hide moonfin from herons. */
+  reedCover?: number;
 }
 
 export const HOUR_MS = 3_600_000;
@@ -43,7 +45,8 @@ export function stepPondLife(prev: PondLife, env: PondHour, herons: number): Pon
   // Grazers hiding among the stones are out of reach, so a few always remain.
   const exposed = Math.max(0, grazers - 4);
   const eaten = env.frozen ? 0 : Math.min(exposed * 0.25, moonfin * 0.035 * exposed / (exposed + 15));
-  const caught = Math.min(moonfin * 0.05, herons * 0.12);
+  const shelter = 1 - 0.7 * Math.min(100, env.reedCover ?? 0) / 100;
+  const caught = Math.min(moonfin * 0.05, herons * 0.12) * shelter;
   return {
     hour: prev.hour + 1,
     film: Math.max(0.5, film + growth - grazed),

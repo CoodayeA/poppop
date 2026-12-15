@@ -10,7 +10,7 @@ import type { PlaceId } from '../shared/catalog';
 import type { MakeRequest, WatershedView, WonderPage, WonderRequest } from '../shared/types';
 import { computeSky, MAX_LANDSCAPE_CATCHUP_MS, type WeatherContext } from '../shared/world-clock';
 import {
-  evaporates, initialWatershed, MAX_PARTS, MINUTE_MS, PART_META, PATCH_IDS, PATCH_META, PLACE_PATCH,
+  evaporates, INITIAL_COVER, initialWatershed, shadedPatches, stepCover, type PatchCover, MAX_PARTS, MINUTE_MS, PART_META, PATCH_IDS, PATCH_META, PLACE_PATCH,
   rainDrops, stepWatershed, type PartKind, type PatchId, type StepEvent, type WaterPart, type WatershedState,
 } from '../shared/watershed';
 import { HOUR_MS, heronVisits, initialPondLife, stepPondLife, visibleMoonfin, type PondLife } from '../shared/pond-life';
@@ -25,18 +25,21 @@ export function listParts(db: Db): WaterPart[] {
   }));
 }
 
-function loadState(db: Db, nowMs: number): { water: WatershedState; life: PondLife } {
+function loadState(db: Db, nowMs: number): { water: WatershedState; life: PondLife; cover: PatchCover } {
   const water = repo.getMeta(db, 'watershed_state');
   const life = repo.getMeta(db, 'pond_life');
+  const cover = repo.getMeta(db, 'patch_cover');
   return {
     water: water ? JSON.parse(water) as WatershedState : initialWatershed(Math.floor(nowMs / MINUTE_MS)),
     life: life ? JSON.parse(life) as PondLife : initialPondLife(Math.floor(nowMs / HOUR_MS)),
+    cover: cover ? JSON.parse(cover) as PatchCover : { ...INITIAL_COVER },
   };
 }
 
-function saveState(db: Db, water: WatershedState, life: PondLife): void {
+function saveState(db: Db, water: WatershedState, life: PondLife, cover?: PatchCover): void {
   repo.setMeta(db, 'watershed_state', JSON.stringify(water));
   repo.setMeta(db, 'pond_life', JSON.stringify(life));
+  if (cover) repo.setMeta(db, 'patch_cover', JSON.stringify(cover));
 }
 
 function pausedUntil(db: Db, ms: number): number | null {
@@ -89,9 +92,11 @@ function resolveWonders(db: Db, water: WatershedState, parts: WaterPart[], nowMs
  * Returns true when something a viewer would notice changed.
  */
 function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
-  let { water, life } = loadState(db, nowMs);
+  let { water, life, cover } = loadState(db, nowMs);
   let parts = listParts(db);
-  const before = JSON.stringify([parts, Math.round(life.moonfin)]);
+  const coverBand = (c: PatchCover) => PATCH_IDS.map(id => Math.floor(c[id] / 10)).join();
+  const before = JSON.stringify([parts, Math.round(life.moonfin), coverBand(cover)]);
+  let shaded = shadedPatches(cover);
   const endMinute = Math.floor(nowMs / MINUTE_MS);
   const floorMinute = Math.floor((nowMs - MAX_LANDSCAPE_CATCHUP_MS) / MINUTE_MS);
   if (water.minute < floorMinute) water = { ...water, minute: floorMinute };
@@ -114,21 +119,27 @@ function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
       life = { ...life, hour: Math.max(life.hour, Math.floor(water.minute / 60)) };
       continue;
     }
-    const r = stepWatershed(water, parts, rainDrops(ctx, water.minute), evaporates(ctx, water.minute));
+    const r = stepWatershed(water, parts, rainDrops(ctx, water.minute), evaporates(ctx, water.minute), shaded);
     water = r.state; parts = r.parts; events.push(...r.events);
     while ((life.hour + 1) * 60 <= water.minute) {
       const midMs = life.hour * HOUR_MS + HOUR_MS / 2;
       const sky = computeSky(ctx, midMs);
       const light = Math.max(0, sky.bodies.sun.altitude) * (1 - sky.weather.cloudCover * 0.6);
-      life = stepPondLife(life, { light, water: water.patches.pond, frozen: sky.pondFrozen },
+      life = stepPondLife(life, { light, water: water.patches.pond, frozen: sky.pondFrozen, reedCover: cover.reed_bank },
         heronVisits(ctx.seed, life.hour, water.patches.pond));
+      cover = stepCover(cover, water.patches, light, sky.weather.temperature);
+      shaded = shadedPatches(cover);
     }
   }
   const update = db.prepare('UPDATE world_parts SET contents = ?, active = ? WHERE id = ?');
   for (const p of parts) update.run(p.contents, p.active ? 1 : 0, p.id);
-  saveState(db, water, life);
+  saveState(db, water, life, cover);
   // Record only a few notable moments per settlement so a rainy day cannot flood the history.
-  for (const e of events.filter(e => e.kind === 'bell' || e.kind === 'vessel_full').slice(-6)) {
+  const firstFull = new Map<number, StepEvent>();
+  for (const e of events) if (e.kind === 'vessel_full' && !firstFull.has(e.partId)) firstFull.set(e.partId, e);
+  const notable = [...events.filter(e => e.kind === 'bell').slice(-6), ...[...firstFull.values()].slice(0, 4)]
+    .sort((a, b) => a.minute - b.minute);
+  for (const e of notable) {
     const part = parts.find(p => p.id === e.partId);
     if (!part) continue;
     repo.addEvent(db, {
@@ -139,7 +150,7 @@ function settleInner(db: Db, ctx: WeatherContext, nowMs: number): boolean {
     });
   }
   resolved += resolveWonders(db, water, parts, nowMs);
-  return resolved > 0 || events.length > 0 || before !== JSON.stringify([parts, Math.round(life.moonfin)]);
+  return resolved > 0 || events.length > 0 || before !== JSON.stringify([parts, Math.round(life.moonfin), coverBand(cover)]);
 }
 
 export function settleWatershed(db: Db, ctx: WeatherContext, nowMs: number): boolean {
@@ -147,9 +158,10 @@ export function settleWatershed(db: Db, ctx: WeatherContext, nowMs: number): boo
 }
 
 export function watershedView(db: Db, nowMs: number): WatershedView {
-  const { water, life } = loadState(db, nowMs);
+  const { water, life, cover } = loadState(db, nowMs);
   return {
     patches: water.patches,
+    cover: Object.fromEntries(PATCH_IDS.map(id => [id, Math.round(cover[id])])) as PatchCover,
     ledger: water.ledger,
     parts: listParts(db),
     pondLife: {
@@ -214,7 +226,8 @@ export function listWonderPages(db: Db, limit = 24): WonderPage[] {
 /** Short lines the resident can perceive: water levels, its parts, open questions. */
 export function describeWatershedForWake(db: Db, nowMs: number): string {
   const view = watershedView(db, nowMs);
-  const levels = PATCH_IDS.map(id => `${PATCH_META[id].name} holds ${view.patches[id]} drops`).join('; ');
+  const growth = (c: number) => (c >= 75 ? 'lush' : c >= 45 ? 'green' : c >= 20 ? 'thin' : 'parched');
+  const levels = PATCH_IDS.map(id => `${PATCH_META[id].name} holds ${view.patches[id]} drops${id === 'pond' ? '' : ` and looks ${growth(view.cover[id])}`}`).join('; ');
   const parts = view.parts.length
     ? view.parts.map(p => `- part ${p.id}: ${p.name} (${p.kind}) on ${PATCH_META[p.patch].name}${p.linkId ? `, linked to part ${p.linkId}` : ''}${p.kind === 'vessel' ? `, holding ${p.contents}/${PART_META.vessel.capacity}` : ''}${p.active ? ', raised' : ''}`).join('\n')
     : '- (you have not installed any working parts)';

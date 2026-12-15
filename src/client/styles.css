@@ -5364,3 +5364,9 @@ textarea:focus-visible {
   background: #6f9fae;
   border-radius: inherit;
 }
+
+.water-growth {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--ink-faint);
+}

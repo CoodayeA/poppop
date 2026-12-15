@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { initialWatershed, PART_META, stepWatershed, totalStored, type WaterPart, type WatershedState } from '../src/shared/watershed';
+import { initialWatershed, PART_META, stepCover, stepWatershed, totalStored, type WaterPart, type WatershedState } from '../src/shared/watershed';
 
 const part = (p: Partial<WaterPart> & Pick<WaterPart, 'id' | 'kind' | 'patch'>): WaterPart =>
   ({ name: p.kind, linkId: null, contents: 0, active: false, ...p });
@@ -70,5 +70,28 @@ describe('watershed ledger', () => {
     const dry = run(start, parts, 13, () => 0, () => true);
     expect(dry.parts[0].contents).toBe(11);
     expect(dry.events).toContainEqual({ kind: 'float_fell', partId: 3, minute: 0 + 12 });
+  });
+});
+
+describe('plant cover', () => {
+  const water = (meadow: number) => ({ ridge: 15, meadow, reed_bank: 15, pond: 240 });
+
+  it('grows with water, wilts when dry, and holds in between', () => {
+    const start = { ridge: 50, meadow: 50, reed_bank: 50, pond: 0 };
+    expect(stepCover(start, water(14), 1, 18).meadow).toBeGreaterThan(50);
+    expect(stepCover(start, water(2), 1, 18).meadow).toBeLessThan(50);
+    expect(stepCover(start, water(8), 1, 18).meadow).toBe(50);
+    // Cold stops growth even with water.
+    expect(stepCover(start, water(14), 1, 0).meadow).toBe(50);
+  });
+
+  it('thick cover shades its soil so a dry spell drains it more slowly', () => {
+    const run = (shaded: Set<'meadow'>) => {
+      let state = { ...initialWatershed(0), patches: { ridge: 0, meadow: 18, reed_bank: 0, pond: 0 } };
+      for (let i = 0; i < 20; i++) state = stepWatershed(state, [], 0, true, shaded).state;
+      return state.patches.meadow;
+    };
+    expect(run(new Set())).toBe(0);
+    expect(run(new Set(['meadow']))).toBe(8);
   });
 });

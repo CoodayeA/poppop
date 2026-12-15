@@ -926,6 +926,8 @@ function NeighborsTab({
 
 const LINK_VERB: Record<PartKind, string> = { collector: 'pours into', channel: 'leads to', vessel: 'linked to', float: 'rides in', hinge: 'follows', bell: 'rings with' };
 
+const growthWord = (c: number) => (c >= 75 ? 'lush' : c >= 45 ? 'green' : c >= 20 ? 'thin' : 'parched');
+
 const OUTCOME_LABEL = { expected: 'It happened as guessed', surprise: 'A surprise', interrupted: 'Interrupted' } as const;
 
 function WonderBook({ snapshot, creatureName, onFocusPoint }: {
@@ -960,7 +962,7 @@ function WonderBook({ snapshot, creatureName, onFocusPoint }: {
         <div className="water-patches">
           {PATCH_IDS.map(id => (
             <button type="button" key={id} className="water-patch" onClick={() => focusPatch(id)} title={`Look at ${PATCH_META[id].name}`}>
-              <span>{PATCH_META[id].name.replace(/^the /, '')}</span>
+              <span>{PATCH_META[id].name.replace(/^the /, '')}{id !== 'pond' && <small className="water-growth">{growthWord(water.cover[id])}</small>}</span>
               <span className="water-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, (water.patches[id] / PATCH_META[id].capacity) * 100)}%` }} /></span>
               <strong>{water.patches[id]}</strong>
             </button>

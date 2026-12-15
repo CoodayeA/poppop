@@ -88,6 +88,35 @@ export interface StepEvent {
 
 export const MINUTE_MS = 60_000;
 
+/** Plant cover per patch, 0..100. The pond's value is unused. */
+export type PatchCover = Record<PatchId, number>;
+
+export const INITIAL_COVER: PatchCover = { ridge: 70, meadow: 60, reed_bank: 55, pond: 0 };
+
+/** Plants grow only with this much water underfoot, and wilt below WILT_DROPS; in between they hold. */
+export const GROW_DROPS = 12;
+export const WILT_DROPS = 4;
+
+/**
+ * One hour of plant growth. Thick cover shades its own soil (see stepWatershed's `shaded`), so a
+ * lush bank holds water through a dry spell that a thin one loses.
+ */
+export function stepCover(cover: PatchCover, patches: Record<PatchId, number>, light: number, temperature: number): PatchCover {
+  const next = { ...cover };
+  for (const id of PATCH_IDS) {
+    if (id === 'pond') continue;
+    const water = patches[id];
+    if (water < WILT_DROPS) next[id] = Math.max(2, cover[id] - (temperature > 20 ? 3 : 1.5));
+    else if (water >= GROW_DROPS && temperature > 4) next[id] = Math.min(100, cover[id] + 2.5 * light * (1 - cover[id] / 100) + 0.2);
+  }
+  return next;
+}
+
+/** Patches whose cover is thick enough to halve evaporation. */
+export function shadedPatches(cover: PatchCover): Set<PatchId> {
+  return new Set(PATCH_IDS.filter(id => id !== 'pond' && cover[id] >= 70));
+}
+
 export function initialWatershed(minute: number): WatershedState {
   return {
     minute,
@@ -129,6 +158,7 @@ export function stepWatershed(
   parts: WaterPart[],
   rain: number,
   evaporate: boolean,
+  shaded: ReadonlySet<PatchId> = new Set(),
 ): { state: WatershedState; parts: WaterPart[]; events: StepEvent[] } {
   const minute = state.minute;
   const patches = { ...state.patches };
@@ -175,6 +205,8 @@ export function stepWatershed(
   // 3. Evaporation is an explicit outflow to the air.
   if (evaporate) {
     for (const patch of PATCH_IDS) {
+      // Shade under thick cover loses water on only every other drying minute.
+      if (shaded.has(patch) && minute % 2 === 1) continue;
       if (patches[patch] > 0) { patches[patch] -= 1; ledger.evaporated += 1; }
     }
     for (const part of next) {
