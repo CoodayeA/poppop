@@ -6,6 +6,7 @@ import { navigate } from '../lib/router';
 import { CloseIcon } from './Icons';
 import { describeSky, moonPhaseName } from '../../shared/world-clock';
 import { readSightings } from '../lib/sightings';
+import { HOME_SPOT_META, HOME_SPOTS } from '../../shared/home';
 import { PART_META, PATCH_ANCHOR, PATCH_IDS, PATCH_META, type PartKind, type PatchId } from '../../shared/watershed';
 import { useWorldSky } from '../lib/world-sky';
 
@@ -930,6 +931,30 @@ const growthWord = (c: number) => (c >= 75 ? 'lush' : c >= 45 ? 'green' : c >= 2
 
 const OUTCOME_LABEL = { expected: 'It happened as guessed', surprise: 'A surprise', interrupted: 'Interrupted' } as const;
 
+function HomeNotes({ snapshot, creatureName, onFocusPoint }: {
+  snapshot: WorldSnapshot;
+  creatureName: string;
+  onFocusPoint?: (x: number, y: number, z: number) => void;
+}) {
+  const home = snapshot.home;
+  if (!home) return null;
+  const door = PLACES.hollow.nav;
+  return (
+    <div className="panel-section">
+      <h3>Home</h3>
+      {home.items.length === 0
+        ? <p className="empty-note">{creatureName} has not set anything around the Hollow yet. It may never want to.</p>
+        : HOME_SPOTS.map(spot => {
+          const here = home.items.filter(i => i.spot === spot);
+          return here.length ? <p key={spot}><span className="wonder-label">{HOME_SPOT_META[spot].label.replace(/^the /, '')}</span> {here.map(i => i.label).join(', ')}</p> : null;
+        })}
+      {home.items.some(i => i.spot === null) && <p className="empty-note">Put away indoors: {home.items.filter(i => i.spot === null).map(i => i.label).join(', ')}</p>}
+      {home.loose.length > 0 && <p className="empty-note">Kept but not set out: {home.loose.slice(0, 4).map(k => k.label).join(', ')}{home.loose.length > 4 ? ` and ${home.loose.length - 4} more` : ''}.</p>}
+      {onFocusPoint && home.items.length > 0 && <button type="button" className="btn-inline" onClick={() => onFocusPoint(door.x, 0.6, door.z)}>Look at the Hollow</button>}
+    </div>
+  );
+}
+
 function WonderBook({ snapshot, creatureName, onFocusPoint }: {
   snapshot: WorldSnapshot;
   creatureName: string;
@@ -1036,6 +1061,7 @@ function WorldTab({
             return <p key={trace.eventKey}>{find?.discoveredAt ? 'A glass branch found beneath the old tree now rests at home.' : trace.summary} {onFocusPoint && <button type="button" className="btn-inline" onClick={() => onFocusPoint(place.x, 0.4, place.z)}>Find the trace</button>}</p>;
           })}
         </div>
+        <HomeNotes snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <WonderBook snapshot={snapshot} creatureName={creatureName} onFocusPoint={onFocusPoint} />
         <div className="world-stat-row">
           <div className="world-stat-pill">

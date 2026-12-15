@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { PatchGrowth, WaterParts } from './water-parts';
+import { HomeDecor } from './home-decor';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
@@ -74,6 +75,7 @@ export class WorldScene {
   private readonly sky: Sky;
   private readonly waterParts = new WaterParts();
   private readonly patchGrowth = new PatchGrowth();
+  private readonly homeDecor = new HomeDecor();
   private env: Environment;
   private envSig = 'meadow:home';
   private readonly hemi: THREE.HemisphereLight;
@@ -216,7 +218,7 @@ export class WorldScene {
     this.scene.add(this.fillLight);
 
     this.sky = new Sky(this.scene);
-    this.scene.add(this.waterParts.root, this.patchGrowth.root);
+    this.scene.add(this.waterParts.root, this.patchGrowth.root, this.homeDecor.root);
     this.env = new Environment(this.scene);
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
@@ -323,6 +325,7 @@ export class WorldScene {
     if (this.landscape) this.env.setPondSpecies(pondSpeciesForSky(this.landscape));
     this.waterParts.set(snapshot.watershed?.parts ?? []);
     this.patchGrowth.set(snapshot.watershed?.cover ?? null);
+    this.homeDecor.set(snapshot.home?.items ?? [], snapshot.offerings);
     this.env.setPondPopulation(snapshot.watershed?.pondLife.visibleMoonfin ?? 5);
     if (this.creature) {
       this.creature.setAct(this.actType, snapshot.act, fishing);
@@ -535,7 +538,7 @@ export class WorldScene {
     // Inside the Hollow: shelves and walls that reflect the world, and the creature when it is home.
     if (snapshot.creature) this.home.setPalette(snapshot.creature.palette);
     this.home.setJournalCount(snapshot.journal.length);
-    this.home.setKeepsakes(snapshot.offerings);
+    this.home.setKeepsakes(snapshot.offerings, (snapshot.home?.items ?? []).filter(i => i.spot === 'shelf'));
     this.home.setPainting(snapshot.artifacts[0]?.imageUrl ?? null);
     const homePlace = snapshot.act?.place ?? snapshot.place;
     const atHome = this.actType !== 'walk' && homePlace === 'hollow';
@@ -809,6 +812,7 @@ export class WorldScene {
     this.sky.update(style, this.hour, this.weather, this.elapsed, dt, this.landscape);
     this.env.update(this.elapsed, style.night, this.weather, dt, worldNow);
     this.waterParts.update(worldNow, this.gentleMotion);
+    this.homeDecor.update(worldNow, style.night, this.landscape?.weather.windStrength ?? 0.2, this.gentleMotion);
     const sighting = this.env.pondSighting(worldNow);
     if (sighting && sighting.key !== this.lastPondSighting && document.visibilityState === 'visible') {
       const point = objectInView(sighting.fish, this.camera);
@@ -1072,6 +1076,7 @@ export class WorldScene {
     this.sky.dispose();
     this.waterParts.dispose();
     this.patchGrowth.dispose();
+    this.homeDecor.dispose();
     this.env.dispose();
     this.home.dispose();
     for (const highlight of this.highlights) highlight.dispose();

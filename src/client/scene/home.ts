@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { OFFERINGS, type GrowthStage } from '../../shared/catalog';
 import type { CreatureAbility, CreatureRecord, Offering } from '../../shared/types';
 import { Creature } from './creature';
+import { keepsakeColor } from './home-decor';
+import type { HomeItem } from '../../shared/home';
 import { disposeObject3D, flatStandard, mulberry32 } from './utils';
 
 /**
@@ -214,7 +216,22 @@ export class HomeInterior {
     }
   }
 
-  setKeepsakes(offerings: Offering[]): void {
+  /** Shows what the resident chose for the shelf; until it chooses anything, the most recent gifts. */
+  setKeepsakes(offerings: Offering[], shelf: HomeItem[] = []): void {
+    if (shelf.length) {
+      const sig = `chosen:${shelf.map(i => `${i.id}:${i.kind}`).join(',')}`;
+      if (sig === this.keepsakesSig) return;
+      this.keepsakesSig = sig;
+      disposeObject3D(this.keepsakes);
+      this.keepsakes.clear();
+      shelf.forEach((item, i) => {
+        const color = item.kind === 'keepsake' ? keepsakeColor(item, offerings) : item.kind === 'lamp' ? '#ffd48a' : '#b08a5c';
+        const trinket = mesh(this.keepsakes, item.kind === 'keepsake' ? new THREE.OctahedronGeometry(0.1, 0) : new THREE.CylinderGeometry(0.06, 0.08, 0.16, 7),
+          flatStandard(color, { emissive: color, emissiveIntensity: item.kind === 'lamp' ? 0.8 : 0.2 }), -0.55 + i * 0.36, 0.12, 0.02);
+        trinket.rotation.y = item.id;
+      });
+      return;
+    }
     const recent = offerings.slice(-10);
     const sig = recent.map((o) => `${o.id}:${o.item}`).join(',');
     if (sig === this.keepsakesSig) return;

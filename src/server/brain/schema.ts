@@ -1,4 +1,5 @@
 import { COLLECTOR_SHAPES, PART_KINDS } from '../../shared/watershed';
+import { FURNISHING_KINDS, HOME_SPOTS } from '../../shared/home';
 import { z } from 'zod';
 import {
   ABILITY_VISUALS,
@@ -388,6 +389,14 @@ export const wakeResponseSchema = z.object({
         shape: z.enum(COLLECTOR_SHAPES).optional(),
       }),
       z.object({ action: z.literal('remove'), part_id: z.coerce.number().int().positive() }),
+    ])
+    .nullable()
+    .optional(),
+  decorate: z
+    .discriminatedUnion('action', [
+      z.object({ action: z.literal('place'), item: z.string().trim().regex(/^(home:\d+|offering:\d+|find:[A-Za-z0-9:_.-]{1,120})$/), spot: z.enum(HOME_SPOTS) }),
+      z.object({ action: z.literal('make'), kind: z.enum(FURNISHING_KINDS), name: z.string().trim().min(1).max(40), spot: z.enum(HOME_SPOTS) }),
+      z.object({ action: z.literal('store'), item: z.string().trim().regex(/^home:\d+$/) }),
     ])
     .nullable()
     .optional(),

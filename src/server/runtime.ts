@@ -10,6 +10,7 @@ import { Hub } from './hub';
 import { Simulation, resolvePlan } from './sim';
 import { currentLandscape, landscapeContext, listLandscapeFinds, listLandscapeTraces, settleLandscape } from './landscape';
 import { settleActivity } from './activities';
+import { applyDecorate, homeView } from './home';
 import { addWonder, applyMake, describeWatershedForWake, listWonderPages, settleWatershed, watershedView } from './watershed';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
@@ -670,6 +671,7 @@ export class Runtime {
       landscapeFinds: listLandscapeFinds(this.db),
       watershed: watershedView(this.db, now.getTime()),
       wonderPages: listWonderPages(this.db),
+      home: homeView(this.db),
       timezone: this.config.worldTz,
       watchers: this.hub.count(),
       position: null,
@@ -1292,6 +1294,11 @@ export class Runtime {
         const page = addWonder(this.db, response.wonder, now.getTime());
         events.push({ kind: page.ok ? 'wonder_written' : 'wonder_refused', summary: page.summary, data: { watch: response.wonder.watch } });
         if (page.ok) skillAwards.learning = (skillAwards.learning ?? 0) + 1;
+      }
+      if (response.decorate) {
+        const decorated = applyDecorate(this.db, response.decorate, now.getTime(), creature.name);
+        events.push({ kind: decorated.ok ? 'home_changed' : 'home_refused', summary: decorated.summary, data: response.decorate });
+        if (decorated.ok) skillAwards.expression = (skillAwards.expression ?? 0) + 1;
       }
       awardSkills(this.db, creature, skillAwards, ts, events);
 

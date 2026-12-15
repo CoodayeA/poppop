@@ -476,6 +476,19 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE world_parts ADD COLUMN shape TEXT;
   `,
+  `
+  CREATE TABLE home_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    source TEXT UNIQUE,
+    label TEXT NOT NULL,
+    maker TEXT NOT NULL,
+    spot TEXT,
+    created_at TEXT NOT NULL,
+    placed_at TEXT,
+    moves INTEGER NOT NULL DEFAULT 0
+  );
+  `,
 ];
 
 export function migrate(db: Db): void {

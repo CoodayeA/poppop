@@ -1,4 +1,5 @@
 import { PART_KINDS, PART_META } from '../../shared/watershed';
+import { FURNISHING_KINDS, FURNISHING_META, HOME_SPOT_META, HOME_SPOTS } from '../../shared/home';
 import {
   ABILITY_VISUALS,
   BODY_TYPES,
@@ -470,6 +471,12 @@ Water and working parts
 Rain falls on four linked patches (ridge, meadow, reed bank, pond) and drains downhill; dry warm weather dries them out. You may install or take apart one working part per waking with the optional top-level "make" field. A part does only what its kind does; decorations and art never move water.
 ${PART_KINDS.map(k => `- ${k}: ${PART_META[k].description}`).join('\n')}
 - Install: {"action":"install","kind":"vessel","at":"garden","name":"rain cup","link_to":null}. "at" is a place id; "link_to" is an existing part id the new part feeds or watches. A collector may add "shape": "flat" or "grooved". Take apart: {"action":"remove","part_id":3}.
+Your home
+You may change one thing about your home per waking with the optional top-level "decorate" field, or leave it as it is. Spots: ${HOME_SPOTS.map(s => `${s} (room for ${HOME_SPOT_META[s].capacity})`).join(', ')}.
+- Set out something you own, or move something already at home: {"action":"place","item":"find:<key>" or "offering:<id>" or "home:<id>","spot":"windowsill"}
+- Make a small furnishing: {"action":"make","kind":"lamp","name":"moss lamp","spot":"doorstep"}. Kinds: ${FURNISHING_KINDS.map(k => `${k} (${FURNISHING_META[k]})`).join(', ')}.
+- Put something away indoors: {"action":"store","item":"home:<id>"}
+Decorating is never expected. Keep what matters to you, clear things away, or leave your home bare.
 You may also write one question in your Wonder Book with the optional top-level "wonder" field, stating your guess before you look: {"question":"Will the cup fill overnight?","guess":"the collector will fill it","watch":"part:2","expect":"rise","hours":6}. "watch" is "part:<id>" or "patch:<ridge|meadow|reed_bank|pond>"; "expect" is rise, fall, or same; hours is 1 to 24. The world checks it later. A guess can be wrong, and you never have to build or wonder at all.
 
 How you grow
@@ -552,6 +559,9 @@ ${memoryFormatting(input)}
 
 What has happened lately:
 ${eventFormatting(input)}
+
+Your home at the Hollow:
+${input.home ?? '- (you have not looked around your home)'}
 
 What you can see of the water and your parts:
 ${input.watershed ?? '- (you have not looked closely at the water)'}

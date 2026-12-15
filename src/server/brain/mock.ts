@@ -210,6 +210,16 @@ export class MockBrain implements Brain {
       ? { question: 'Will the rain cup fill before morning?', guess: 'The leaf funnel will send it rain', watch: `part:${ids[0]}`, expect: 'rise', hours: 2 }
       : null;
 
+    // Home: carry a found keepsake to the window first, then make a doorstep lamp, then set out a gift.
+    const loose = input.looseKeepsakes ?? [];
+    const kinds = input.homeKinds ?? [];
+    const decorate: WakeResponse['decorate'] = n % 3 !== 1 ? null
+      : loose.some(s => s.startsWith('find:')) ? { action: 'place', item: loose.find(s => s.startsWith('find:'))!, spot: 'windowsill' }
+      : !kinds.includes('lamp') ? { action: 'make', kind: 'lamp', name: 'moss lamp', spot: 'doorstep' }
+      : loose[0] ? { action: 'place', item: loose[0], spot: 'garden_edge' }
+      : !kinds.includes('chime') ? { action: 'make', kind: 'chime', name: 'shell chime', spot: 'windowsill' }
+      : null;
+
     return {
       data: {
         mood,
@@ -224,6 +234,7 @@ export class MockBrain implements Brain {
         social,
         make,
         wonder,
+        decorate,
       },
       usage: { inputTokens: 0, outputTokens: 0 },
     };

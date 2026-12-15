@@ -17,6 +17,7 @@ import {
 import type { BrainPrompts, ReflectionInput, WakeInput } from './types';
 import { listLandscapeFinds } from '../landscape';
 import { describeWatershedForWake, listParts } from '../watershed';
+import { describeHomeForWake, homeView } from '../home';
 
 export interface WakeState {
   place: PlaceId | null;
@@ -194,6 +195,9 @@ export function assembleWakeContext(params: {
     nearbyFinds: listLandscapeFinds(db).filter(find => find.ownerId === null && find.place === state.place).slice(0, 3),
     watershed: describeWatershedForWake(db, now.getTime()),
     partIds: listParts(db).map(p => p.id),
+    home: describeHomeForWake(db),
+    looseKeepsakes: homeView(db).loose.map(k => k.source),
+    homeKinds: homeView(db).items.map(i => i.kind),
   };
 
   const system = buildWakeSystemPrompt(input);

@@ -81,6 +81,12 @@ export interface WakeInput {
   nearbyFinds?: { eventKey: string; place: string }[];
   /** What the resident can perceive of the water, its parts and its open questions. */
   watershed?: string;
+  /** The resident's home spots, their contents and keepsakes not yet placed. */
+  home?: string;
+  /** Sources of owned keepsakes not yet placed, for the mock. */
+  looseKeepsakes?: string[];
+  /** Furnishing kinds already made, for the mock. */
+  homeKinds?: string[];
   /** Part ids the resident has installed, for the mock and validation hints. */
   partIds?: number[];
 }

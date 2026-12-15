@@ -1,4 +1,5 @@
 import type { SkyState, WeatherContext } from './world-clock';
+import type { DecorateRequest, HomeView } from './home';
 import type { CollectorShape, PartKind, PatchId, WaterPart } from './watershed';
 import type {
   AbilityVisual,
@@ -280,6 +281,7 @@ export interface WakeResponse {
   self_evolve?: SelfEvolveRequest | null;
   make?: MakeRequest | null;
   wonder?: WonderRequest | null;
+  decorate?: DecorateRequest | null;
 }
 
 /** Install or remove one functional part. Parts only do what their kind supports. */
@@ -842,6 +844,7 @@ export interface WorldSnapshot {
   landscape?: { context: WeatherContext; sky: SkyState };
   landscapeTraces?: { eventKey: string; createdAt: string; kind: string; summary: string }[];
   watershed?: WatershedView;
+  home?: HomeView;
   wonderPages?: WonderPage[];
   landscapeFinds?: { eventKey: string; createdAt: string; ownerId: number | null; place: PlaceId; discoveredAt: string | null }[];
   timezone: string;
