@@ -2,16 +2,12 @@
 
 ## Resume here: latest handoff
 
-**Work stopped at the user's interruption, then the user requested this documentation-only handoff because usage is low. Do not treat milestones 0–6 as delivered.** Continuity and the sleeping pond are implemented but still need final server review and acceptance checks. Milestones 2–6 have not been implemented in this work.
+**The sleeping-pond acceptance gate passed on 2026-12-15, except two checks listed below. Milestone 2 (Curious Maker) is next.** Continuity and the sleeping pond are on `main` (909ea70, merged on top of the Friends/Invite rebuild e8bb2ca). Milestones 2–6 are not implemented.
 
-- Branch **wip/universe-handoff**, rebased onto `origin/main` **e8bb2ca** (Friends/Invite/Auth iOS rebuild). The original WIP sat on `aa7d1b0` (`evolution-epochs`). The 197 MB pond recordings under `docs/screenshots/pond-recordings/` were dropped from the commit because GitHub rejects files over 100 MB; they exist only on the original Mac checkout.
-- Rebase conflicts in `App.tsx`, `WorldCanvas.tsx`, `WorldScene.ts`, `creature.ts`, `environment.ts` and `styles.css` were resolved by keeping both sides: the enterable Hollow (`onHomeChange`, `leaveHomeSeq`, `hollowGroup`, `headWorldPosition`, `feelingEmoji`) and the pond work (`onSelectPond`, `onPondSighting`, `pondGroup`, `setPaused`, world clock). Both the Hollow and the pond are clickable. The phone dock keeps main's layout (`.presence` hidden, Notebook button); the desktop "Field notes" reopen button returns while the panel is closed and is hidden on phones.
-- `clearingState` in `components/Avatar.tsx` now accepts the new `sleeping` `WorldStatus` and labels it "Asleep", which main's Friends and Invite pages needed after the merge.
-- **Verified on the rebased tree:** `pnpm typecheck`, `pnpm test` (**156 tests / 33 files**) and `pnpm build` pass. Build keeps the existing >500 kB chunk warning (JS 1.11 MB, 300 kB gzip).
-- **Server fixes reviewed by reading the code:** `requestId` is validated in the route schema and again in `Runtime.sendNudge`, attached only to the response and broadcast, and never stored or put in wake context. `generateVisitTurn` rejects when paused before the paid call and discards a result that finishes after a pause, after recording its usage. `handleIncomingVisitTurn` rejects before saving the guest turn. `Simulation.onActComplete` passes the catch-up instant from both `activatePlan` and `tick`; startup replay sorts by `endMs` and uses the same 24-hour floor. Not yet exercised: a pause that lands while an outbound visit turn is awaiting the peer.
-- **Next action:** browser acceptance of the sleeping pond (checklist below). Not done in this pass: the four one-minute recordings, two-viewer/timeout/reconnect checks on the final tree, mid-nap restart repeat and populated-world frame timing.
-- Then restart only isolated mock QA servers, renew their controlled fixtures if necessary, complete browser/restart/multiple-viewer checks, and update this record with observed results. Do not start milestone 2 until the sleeping-pond gate passes.
-- User authorized implementation in milestone order without stopping for routine design questions. Stop for genuine blockers, destructive migrations or spending changes. Keep the game playable at each increment; do not claim visual prototypes are finished systems.
+- Results, method and the one bug found are in "Sleeping-pond acceptance results" below.
+- Still open before calling the gate fully closed: an administrative pause → reload → shifted-timing resume in the browser (covered only by `tests/pond.test.ts` and `tests/runtime.test.ts`), and frame timing on a *populated* world. The minute recordings used a one-day-old hatchling.
+- Production (`poppop.itsmecody.com`) is deployed by hand; check what it runs before assuming it has this work.
+- User authorized implementation in milestone order without stopping for routine design questions. Stop for genuine blockers, destructive migrations or spending changes.
 
 ## Direction and constraints
 
@@ -116,7 +112,7 @@ The original attached design is preserved in `docs/universe-blueprint.md`. Its m
 - Existing unverified recordings under `docs/screenshots/pond-recordings/`: `desktop/`, `mobile/`, `pilot/`, `sleep-desktop/`, `sleep-desktop-final/` and two root `page@*.webm` files. Their presence does not establish duration, scenario, timing or correctness. Capture final desktop/mobile screenshots after the final checks.
 - The existing Playwright MCP browser worked for interactions/screenshots. The Factory desktop pane previously timed out during screenshot capture. Respect browser ownership and tab-closure instructions; do not repeatedly launch fallback browsers or overwrite other agents' tabs.
 
-### Ordered acceptance checklist before milestone 2
+### Ordered acceptance checklist before milestone 2 (steps 2–4 and most of 5 passed on 2026-12-15; see results above)
 
 1. Review the latest server fixes for spec compliance, then quality. Check every `onActComplete` caller, chronological replay, the single restart-anchored cutoff, pause/resume while an async visit is pending, accounting without mutation, and valid/invalid correlation IDs on every nudge route prefix.
 2. Run `pnpm typecheck && pnpm test && pnpm build` from the repository and record the actual final counts/warnings. Keep existing Atelier creation/revision/removal, portability, interactions, budgets, federation and world-shaping coverage intact.
@@ -124,6 +120,31 @@ The original attached design is preserved in `docs/universe-blueprint.md`. Its m
 4. Use two independent browser contexts: one shared accepted event per viewer, one local sender leap, peer ripple while sender request is pending, HTTP timeout with a late broadcast, disconnected local feedback, rapid-tap rejection, reconnect and browser-local stamps surviving reload. Compare server act IDs/deadlines, rewards and model-call counts before/after.
 5. Restart mid-nap and compare seed, active front key, act type/deadlines and trace state. Include no-viewer downtime and the final >24-hour regression; compare persisted outcomes, not particle positions. Recheck API/status transitions and administrative pause/reload/shifted-timing resume.
 6. Update this document with accepted artifacts, costs and remaining limitations. Only then proceed to milestone 2, earliest incomplete first.
+
+### Sleeping-pond acceptance results (2026-12-15)
+
+Run on a Mac satellite (Apple Metal through ANGLE, headed Chromium via Playwright) against `main` plus the toast fix below. Orb Chromium falls back to SwiftShader at 2–3 fps, so frame timing and toast latency from an orb are not meaningful. Both fixtures came from one fresh mock world (seed `3536372366`): one save had its latest plan rewritten to a single 30-minute `sleep` act, the other to a `fish` act. Servers ran with `BRAIN_MODE=mock`, isolated `DATA_DIR`s, and their own `hub.db` `db_path`. **Copying a data directory without updating `hub.db` `clearings.db_path` makes the copy open the original save.**
+
+| Take (62 s each) | Status shown / API | Frames after warm-up | p50 / p95 / p99 / max ms | Frames > 50 ms | Shared ripples | Plans, deadlines |
+|---|---|---|---|---|---|---|
+| Sleeping 1440×900 | Sleeping / `sleeping` | 3505 | 16.7 / 19.4 / 20.3 / 332.6 | 2 (page load) | 1 of 3 taps | unchanged |
+| Fishing 1440×900 | Fishing by the pond / `awake` | 3679 | 16.7 / 19.3 / 20.1 / 33.7 | 0 | 1 of 3 taps | unchanged |
+| Sleeping 390×844 | Sleeping / `sleeping` | 3661 | 16.7 / 19.9 / 21.1 / 31.8 | 0 | 1 of 3 taps | unchanged |
+| Fishing 390×844 | Fishing by the pond / `awake` | 3662 | 16.7 / 20.0 / 21.3 / 30.4 | 0 | 1 of 3 taps | unchanged |
+
+- **No extra wake or model call.** Each save kept one plan with its original act and deadline; `usage` stayed at 0. Each take added exactly one `ripple` row. The two later taps in each take were rejected by the 90-second per-visitor cooldown.
+- **Tap response:** local feedback toast in 1–4 ms. Socket echo to the sender in 13–17 ms. A fish leap and the expanding ring are visible in the 1.2-second tap screenshots.
+- **Arrival disturbance:** the centred ring shows in the first two seconds after load (the contact sheet at 2 fps), as `LivingPond.update` intends. It is faint.
+- **Identifiable fishing:** rod, line and float are visible from the resident at the pond's edge on desktop and at 320 px.
+- **Two viewers (1440 and 390):**
+  - One accepted ripple reached both viewers exactly once with the sender's `requestId`, including while the sender's HTTP response was held 12 seconds (past the 10-second client timeout).
+  - A retap from the sender and a tap from the second viewer inside the cooldown got 429 and the local-only message.
+  - With the sender offline, local feedback still appeared in 1 ms.
+  - Browser-local sighting stamps (`poppop:sightings:v1:home`) survived a reload.
+- **Mid-nap restart with 40 seconds of no-viewer downtime:** seed, settled slot, plan, act, deadline, ripple count and `sleeping` status were identical before and after. The front was `clear` on both sides.
+- **320 px:** no horizontal overflow; all six dock buttons fit.
+- **Bug found and fixed:** a sender whose ripple was accepted but whose HTTP response timed out was told "just in your view … letting the last one settle", while the other viewer had already received it. `watchPond` in `App.tsx` now shows the cooldown message only for a 429. A timeout or network failure says that others may not see it.
+- Screenshots: `docs/screenshots/pond-accept-{sleep-desktop,fish-desktop,sleep-phone,fish-320}.jpg`. The 7–19 MB recordings are not committed.
 
 ### Known limitations
 

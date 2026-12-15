@@ -396,9 +396,12 @@ function ClearingScreen({
     void postNudge('ripple', user?.displayName, slug, requestId).then(event => {
       finish(event);
       notify('Your ripple reached the other visitors. The resident can keep sleeping.');
-    }).catch(() => {
+    }).catch((err: { status?: number }) => {
       finish();
-      notify('A quiet ripple, just in your view. The shared pond is letting the last one settle.');
+      // Only a 429 proves the ripple stayed local; a timeout may still have reached everyone.
+      notify(err.status === 429
+        ? 'A quiet ripple, just in your view. The shared pond is letting the last one settle.'
+        : 'A ripple crosses your view. The connection is slow, so others may not see it.');
     });
   }, [live, notify, slug, user?.displayName]);
 
