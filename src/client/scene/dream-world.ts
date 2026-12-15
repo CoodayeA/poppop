@@ -94,22 +94,31 @@ export class DreamWorldView {
     );
     this.root.add(this.starfield);
 
-    // Sweeping visible aurora curtains arched across the background sky
-    const makeAuroraTex = (topColor: string, midColor: string) =>
-      canvasTexture(256, 128, (ctx) => {
-        const vGrad = ctx.createLinearGradient(0, 0, 0, 128);
-        vGrad.addColorStop(0.0, 'rgba(0,0,0,0)');
-        vGrad.addColorStop(0.35, topColor);
-        vGrad.addColorStop(0.68, midColor);
-        vGrad.addColorStop(1.0, 'rgba(0,0,0,0)');
-        ctx.fillStyle = vGrad;
-        ctx.fillRect(0, 0, 256, 128);
-        // Subtle vertical light streaks
-        for (let x = 0; x < 256; x += 6) {
-          const alpha = 0.08 + Math.sin(x * 0.14) * 0.06;
-          ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
-          ctx.fillRect(x, 18, 2, 92);
+    // Sweeping silky aurora curtains arched across the background sky
+    const makeAuroraTex = (colorA: string, colorB: string) =>
+      canvasTexture(512, 128, (ctx) => {
+        ctx.clearRect(0, 0, 512, 128);
+        // Smooth organic horizontal wave ribbons (no hard vertical bars)
+        for (let i = 0; i < 6; i += 1) {
+          const cx = (i + 0.5) * (512 / 6);
+          const rX = 75 + (i % 2) * 35;
+          const grad = ctx.createRadialGradient(cx, 72 + Math.sin(i * 1.4) * 14, 6, cx, 64, rX);
+          grad.addColorStop(0.0, i % 2 === 0 ? colorA : colorB);
+          grad.addColorStop(0.55, colorB.replace(/[\d.]+\)$/, '0.12)'));
+          grad.addColorStop(1.0, 'rgba(0,0,0,0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, 512, 128);
         }
+        // Soft vertical fade mask at top & bottom edges
+        ctx.globalCompositeOperation = 'destination-in';
+        const mask = ctx.createLinearGradient(0, 0, 0, 128);
+        mask.addColorStop(0.0, 'rgba(0,0,0,0)');
+        mask.addColorStop(0.28, 'rgba(0,0,0,0.85)');
+        mask.addColorStop(0.72, 'rgba(0,0,0,0.85)');
+        mask.addColorStop(1.0, 'rgba(0,0,0,0)');
+        ctx.fillStyle = mask;
+        ctx.fillRect(0, 0, 512, 128);
+        ctx.globalCompositeOperation = 'source-over';
       });
 
     const curtainGeo = new THREE.CylinderGeometry(16, 16, 5.2, 40, 1, true, Math.PI * 0.65, Math.PI * 0.7);
