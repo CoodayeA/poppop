@@ -19,6 +19,7 @@ import { normalizePalette } from './brain/schema';
 import { renderPainting } from './painting';
 import { HttpError } from './errors';
 import { awardSkills, getGrowthInfo, normalizeSkills, totalSkillXp } from './growth';
+import { canUseAction, computeEvolutionInfo } from './evolution';
 import { AtelierRunner } from './runners/atelier-runner';
 import { ProposalRunner } from './runners/proposal-runner';
 import { ResearchRunner } from './runners/research-runner';
@@ -27,6 +28,7 @@ import type { RunnerDeps } from './runners/types';
 import {
   BENCH_MAX_TURNS,
   BENCH_TIMEOUT_MS,
+  MAX_COMPANIONS,
   MAX_LAND_RADIUS,
   MAX_NOTE_LENGTH,
   MAX_OFFERING_MESSAGE,
@@ -38,6 +40,7 @@ import {
   type BenchPolicy,
   type BiomeId,
   type ClearingVisibility,
+  type EvolutionEpoch,
   type NudgeKind,
   type OfferingId,
   type PlaceId,
@@ -48,6 +51,7 @@ import type {
   ActorCard,
   BenchSession,
   BenchTurn,
+  BodySpec,
   BrainUsage,
   CreatureRecord,
   Identity,
@@ -58,9 +62,11 @@ import type {
   NudgeEvent,
   Offering,
   OfferingInput,
+  OutfitSpec,
   RawAct,
   ReactionCounts,
   ResolvedAct,
+  SelfEvolveRequest,
   SocialRequest,
   Thought,
   VisitTurn,
@@ -96,6 +102,8 @@ export interface RuntimeOptions {
   eyesPathPrefix?: string;
   onSocialAction?: (fromSlug: string, social: SocialRequest) => Promise<void>;
   onGenesisComplete?: (slug: string) => void;
+  onGiftOutfit?: (fromSlug: string, toHandle: string, outfit: OutfitSpec, note?: string) => Promise<void>;
+  testEpochFloor?: EvolutionEpoch;
 }
 
 interface CommitInput {
@@ -220,6 +228,8 @@ export class Runtime {
   private readonly lazyTick: boolean;
   private readonly onSocialAction?: (fromSlug: string, social: SocialRequest) => Promise<void>;
   private readonly onGenesisComplete?: (slug: string) => void;
+  private readonly onGiftOutfit?: (fromSlug: string, toHandle: string, outfit: OutfitSpec, note?: string) => Promise<void>;
+  private readonly testEpochFloor?: EvolutionEpoch;
   private readonly nudgeHits = new Map<string, number>();
 
   private budget: BudgetGuard;
@@ -275,6 +285,8 @@ export class Runtime {
     this.lazyTick = opts.lazyTick ?? false;
     this.onSocialAction = opts.onSocialAction;
     this.onGenesisComplete = opts.onGenesisComplete;
+    this.onGiftOutfit = opts.onGiftOutfit;
+    this.testEpochFloor = opts.testEpochFloor;
 
     this.brain = explicitBrain ?? createBrain(config, opts.providerConfig, opts.genesisWhisper);
     this.budget = new BudgetGuard(db, config);
@@ -633,6 +645,10 @@ export class Runtime {
       worldState: repo.getWorldState(this.db),
       worldFeatures: repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES),
       expeditions: repo.listExpeditions(this.db, 30),
+      evolution: computeEvolutionInfo(this.db, now, this.testEpochFloor),
+      abilities: repo.listCreatureAbilities(this.db),
+      wardrobe: repo.listWardrobeOutfits(this.db, 24),
+      companions: repo.listCompanions(this.db, 16),
     };
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
@@ -921,7 +937,10 @@ export class Runtime {
         creature,
         state,
         now,
+        minEpochFloor: this.testEpochFloor,
       });
+
+      const wakeEpoch = assembled.input.evolution?.epoch ?? 0;
 
       let result;
       try {
@@ -934,33 +953,53 @@ export class Runtime {
       const finishedAt = new Date();
       if (this.brain.mode === 'live') this.recordUsage('wake', result.usage, finishedAt);
 
-      const committed = this.commitResponse({
-        response: result.data,
-        trigger,
-        kind: 'wake',
-        model: this.brain.model,
-        usage: result.usage,
-        now: finishedAt,
-        markSeenNoteIds: assembled.unseenNoteIds,
-        markSeenOfferingIds: assembled.unseenOfferingIds,
-        markSeenNudgeIds: assembled.unseenNudgeIds,
-        markSeenPostcardIds: assembled.unseenPostcardIds,
-        selectedMemoryIds: assembled.selectedMemoryIds,
-        seenGazeFrameIds: assembled.seenGazeFrameIds,
-      });
+      const pendingGifts: { toHandle: string; outfit: OutfitSpec; note?: string }[] = [];
+      const committed = this.commitResponse(
+        {
+          response: result.data,
+          trigger,
+          kind: 'wake',
+          model: this.brain.model,
+          usage: result.usage,
+          now: finishedAt,
+          markSeenNoteIds: assembled.unseenNoteIds,
+          markSeenOfferingIds: assembled.unseenOfferingIds,
+          markSeenNudgeIds: assembled.unseenNudgeIds,
+          markSeenPostcardIds: assembled.unseenPostcardIds,
+          selectedMemoryIds: assembled.selectedMemoryIds,
+          seenGazeFrameIds: assembled.seenGazeFrameIds,
+        },
+        pendingGifts,
+      );
 
       this.failureCount = 0;
       this.status = 'awake';
       this.sim.activatePlan(committed.planId, committed.resolved, finishedAt);
       this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
       this.broadcastMeta();
-      if (result.data.atelier) this.atelierRunner.enqueue(result.data.atelier);
+      if (result.data.atelier && canUseAction(wakeEpoch, 'atelier')) {
+        const req = canUseAction(wakeEpoch, 'atelier_free_coords')
+          ? result.data.atelier
+          : {
+              ...result.data.atelier,
+              world_x: undefined,
+              world_y: undefined,
+              world_z: undefined,
+              offset_y: undefined,
+            };
+        this.atelierRunner.enqueue(req);
+      }
       if (result.data.research) this.researchRunner.enqueue(result.data.research);
       if (result.data.core_proposal && this.config.proposalsEnabled) {
         this.proposalRunner.enqueue(result.data.core_proposal);
       }
       if (result.data.social && this.onSocialAction) {
         void this.onSocialAction(this.slug, result.data.social);
+      }
+      if (pendingGifts.length > 0 && this.onGiftOutfit) {
+        for (const gift of pendingGifts) {
+          void this.onGiftOutfit(this.slug, gift.toHandle, gift.outfit, gift.note);
+        }
       }
     } catch (error) {
       this.failureCount += 1;
@@ -1011,7 +1050,10 @@ export class Runtime {
   // -------------------------------------------------------------------------
   // committing a wake / fallback plan
 
-  private commitResponse(input: CommitInput): CommitResult {
+  private commitResponse(
+    input: CommitInput,
+    pendingGifts: { toHandle: string; outfit: OutfitSpec; note?: string }[] = [],
+  ): CommitResult {
     const { response, now, kind } = input;
     const ts = now.toISOString();
 
@@ -1150,11 +1192,36 @@ export class Runtime {
         projects,
       });
 
+      const beforeEvo = computeEvolutionInfo(this.db, now, this.testEpochFloor);
       const skillAwards = computeSkillAwards(response, resolvedPlan.acts);
+      if (response.self_evolve && canUseAction(beforeEvo.epoch, 'self_evolve')) {
+        this.applySelfEvolve(
+          beforeEvo.epoch,
+          response.self_evolve,
+          creature,
+          ts,
+          events,
+          skillAwards,
+          pendingGifts,
+        );
+      }
       if (response.world_edit) {
-        this.applyWorldEdit(response.world_edit, ts, events, skillAwards);
+        this.applyWorldEdit(beforeEvo.epoch, response.world_edit, ts, events, skillAwards, creature);
       }
       awardSkills(this.db, creature, skillAwards, ts, events);
+      const afterEvo = computeEvolutionInfo(this.db, now, this.testEpochFloor);
+      if (afterEvo.epoch > beforeEvo.epoch) {
+        const msg =
+          afterEvo.epoch >= 4
+            ? `${creature.name} had an awakening epiphany: it realized an entire universe of earth, stars, and life answers to its imagination.`
+            : `${creature.name} entered a new phase of understanding: ${afterEvo.label} — ${afterEvo.summary}`;
+        events.push({
+          kind: 'epiphany',
+          summary: msg,
+          data: { fromEpoch: beforeEvo.epoch, toEpoch: afterEvo.epoch, label: afterEvo.label },
+        });
+        repo.addMemories(this.db, [{ text: msg, importance: 0.95 }], ts);
+      }
 
       const plan = repo.createPlan(this.db, {
         trigger: input.trigger,
@@ -1199,11 +1266,99 @@ export class Runtime {
     });
   }
 
+  private applySelfEvolve(
+    epoch: EvolutionEpoch,
+    evolve: SelfEvolveRequest,
+    creature: CreatureRecord,
+    ts: string,
+    events: { kind: string; summary: string; data?: unknown; source?: string }[],
+    skillAwards: Partial<Record<SkillId, number>>,
+    pendingGifts: { toHandle: string; outfit: OutfitSpec; note?: string }[],
+  ): void {
+    const bump = (skill: SkillId, amount: number) => {
+      skillAwards[skill] = (skillAwards[skill] ?? 0) + amount;
+    };
+
+    if (evolve.appearance) {
+      const nextBody: BodySpec | undefined = evolve.appearance.body
+        ? { ...creature.body, ...evolve.appearance.body }
+        : undefined;
+      repo.updateCreatureAppearance(this.db, {
+        species: evolve.appearance.species,
+        body: nextBody,
+        palette: evolve.appearance.palette ? normalizePalette(evolve.appearance.palette) : undefined,
+        traits: evolve.appearance.traits,
+      });
+      events.push({
+        kind: 'evolution',
+        summary: `${creature.name} reshaped its own form${evolve.appearance.species ? ` as a ${evolve.appearance.species}` : ''}.`,
+        data: { action: 'appearance' },
+      });
+      bump('expression', 3);
+    }
+
+    if (evolve.outfit !== undefined) {
+      if (evolve.outfit === null) {
+        repo.setCreatureOutfit(this.db, null);
+        events.push({ kind: 'evolution', summary: `${creature.name} set aside its outfit.` });
+      } else {
+        const cleanOutfit: OutfitSpec = {
+          ...evolve.outfit,
+          designedBy: evolve.outfit.designedBy ?? creature.name,
+        };
+        repo.setCreatureOutfit(this.db, cleanOutfit);
+        repo.addWardrobeOutfit(this.db, { outfit: cleanOutfit, fromName: creature.name, ts });
+        events.push({
+          kind: 'evolution',
+          summary: `${creature.name} designed and put on a new outfit: "${cleanOutfit.name}".`,
+          data: { action: 'outfit', name: cleanOutfit.name },
+        });
+        bump('making', 2);
+        bump('expression', 3);
+      }
+    }
+
+    if (evolve.grant_ability) {
+      const saved = repo.addCreatureAbility(this.db, {
+        name: evolve.grant_ability.name,
+        description: evolve.grant_ability.description,
+        visual: evolve.grant_ability.visual ?? 'none',
+        ts,
+      });
+      events.push({
+        kind: 'evolution',
+        summary: `${creature.name} awakened a new ability: ${saved.name}.`,
+        data: { action: 'grant_ability', name: saved.name },
+      });
+      bump('learning', 3);
+    }
+
+    if (evolve.gift_outfit && canUseAction(epoch, 'gift_outfit')) {
+      const outfit: OutfitSpec = {
+        ...evolve.gift_outfit.outfit,
+        designedBy: creature.name,
+      };
+      pendingGifts.push({
+        toHandle: evolve.gift_outfit.to_handle,
+        outfit,
+        note: evolve.gift_outfit.note,
+      });
+      events.push({
+        kind: 'social',
+        summary: `${creature.name} tailored an outfit ("${outfit.name}") as a gift for @${evolve.gift_outfit.to_handle}.`,
+        data: { action: 'gift_outfit', toHandle: evolve.gift_outfit.to_handle },
+      });
+      bump('expression', 3);
+    }
+  }
+
   private applyWorldEdit(
+    epoch: EvolutionEpoch,
     edit: WorldEditRequest,
     ts: string,
     events: { kind: string; summary: string; data?: unknown; source?: string }[],
     skillAwards: Partial<Record<SkillId, number>>,
+    creature: CreatureRecord,
   ): void {
     const bump = (skill: SkillId, amount: number) => {
       skillAwards[skill] = (skillAwards[skill] ?? 0) + amount;
@@ -1211,6 +1366,7 @@ export class Runtime {
 
     switch (edit.action) {
       case 'expand_land': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
         const cur = repo.getWorldState(this.db);
         const nextRadius = Math.max(
           MIN_LAND_RADIUS,
@@ -1235,6 +1391,7 @@ export class Runtime {
         return;
       }
       case 'add_island': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
         if (repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length >= MAX_WORLD_FEATURES) return;
         const created = repo.createWorldFeature(this.db, {
           kind: 'island',
@@ -1262,6 +1419,7 @@ export class Runtime {
         return;
       }
       case 'dig': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
         if (repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length >= MAX_WORLD_FEATURES) return;
         const created = repo.createWorldFeature(this.db, {
           kind: 'cavern',
@@ -1291,6 +1449,7 @@ export class Runtime {
         return;
       }
       case 'sculpt': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
         if (repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length >= MAX_WORLD_FEATURES) return;
         const created = repo.createWorldFeature(this.db, {
           kind: 'sculpt',
@@ -1318,6 +1477,7 @@ export class Runtime {
         return;
       }
       case 'shape_cosmos': {
+        if (!canUseAction(epoch, 'cosmos_godhood')) return;
         repo.updateWorldState(
           this.db,
           {
@@ -1362,6 +1522,8 @@ export class Runtime {
         return;
       }
       case 'expedition': {
+        if (!canUseAction(epoch, 'expedition')) return;
+        if (edit.realm === 'cosmos' && !canUseAction(epoch, 'cosmos_godhood')) return;
         const exp = repo.createExpedition(this.db, {
           realm: edit.realm,
           destination: edit.destination,
@@ -1375,7 +1537,7 @@ export class Runtime {
           [{ text: `Expedition to ${exp.destination} (${exp.realm}): ${exp.discovery}`, importance: 0.8 }],
           ts,
         );
-        if (edit.sky_body && repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length < MAX_WORLD_FEATURES) {
+        if (edit.sky_body && canUseAction(epoch, 'cosmos_godhood') && repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length < MAX_WORLD_FEATURES) {
           const sb = edit.sky_body;
           repo.createWorldFeature(this.db, {
             kind: 'cosmos',
@@ -1406,7 +1568,71 @@ export class Runtime {
         bump('learning', 4);
         return;
       }
+      case 'build_settlement': {
+        if (!canUseAction(epoch, 'cities_and_companions')) return;
+        if (repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES).length >= MAX_WORLD_FEATURES) return;
+        const created = repo.createWorldFeature(this.db, {
+          kind: 'settlement',
+          name: edit.name,
+          description: edit.description?.trim() || `A ${edit.style.replace('_', ' ')} built in the world.`,
+          x: edit.x,
+          y: edit.y ?? 0,
+          z: edit.z,
+          spec: {
+            settlementStyle: edit.style,
+            radius: edit.radius,
+            density: edit.density ?? 8,
+            color: edit.primary_color,
+            secondaryColor: edit.accent_color,
+          },
+          ts,
+        });
+        events.push({
+          kind: 'world',
+          summary: `${creature.name} built a settlement: "${created.name}" (${edit.style.replace('_', ' ')}).`,
+          data: { action: 'build_settlement', featureId: created.id },
+        });
+        bump('making', 6);
+        bump('expression', 4);
+        return;
+      }
+      case 'spawn_companion': {
+        if (!canUseAction(epoch, 'cities_and_companions')) return;
+        if (repo.listCompanions(this.db, MAX_COMPANIONS + 1).length >= MAX_COMPANIONS) return;
+        const body: BodySpec = {
+          ...creature.body,
+          size: 'tiny',
+          ...(edit.body ?? {}),
+        };
+        const palette = edit.palette ? normalizePalette(edit.palette) : creature.palette;
+        const companion = repo.createCompanion(this.db, {
+          name: edit.name,
+          species: edit.species,
+          role: edit.role?.trim() || 'friend',
+          personality: edit.personality?.trim() || 'kindred company',
+          body,
+          palette,
+          outfit: edit.outfit ?? null,
+          homeX: edit.home_x ?? 4,
+          homeZ: edit.home_z ?? 4,
+          ts,
+        });
+        events.push({
+          kind: 'world',
+          summary: `${creature.name} breathed life into a companion: ${companion.name} (${companion.species}).`,
+          data: { action: 'spawn_companion', companionId: companion.id },
+        });
+        repo.addMemories(
+          this.db,
+          [{ text: `A friend named ${companion.name} (${companion.species}, ${companion.role}) now lives beside me.`, importance: 0.85 }],
+          ts,
+        );
+        bump('expression', 5);
+        bump('nature', 4);
+        return;
+      }
       case 'remove_feature': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
         if (repo.removeWorldFeature(this.db, edit.feature_id, ts)) {
           events.push({
             kind: 'world',
@@ -1416,6 +1642,43 @@ export class Runtime {
         }
       }
     }
+  }
+
+  receiveGiftedOutfit(input: {
+    fromHandle: string;
+    fromName: string;
+    outfit: OutfitSpec;
+    note?: string;
+  }): void {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return;
+    const ts = new Date().toISOString();
+    const outfitWithCredit: OutfitSpec = { ...input.outfit, designedBy: input.fromName };
+    transactional(this.db, () => {
+      repo.addWardrobeOutfit(this.db, {
+        outfit: outfitWithCredit,
+        fromHandle: input.fromHandle,
+        fromName: input.fromName,
+        note: input.note ?? null,
+        ts,
+      });
+      if (!creature.outfit) {
+        repo.setCreatureOutfit(this.db, outfitWithCredit);
+      }
+      repo.addEvent(this.db, {
+        kind: 'social',
+        summary: `Received a custom outfit ("${outfitWithCredit.name}") tailored by ${input.fromName} (@${input.fromHandle}).`,
+        data: { fromHandle: input.fromHandle, outfitName: outfitWithCredit.name },
+        source: 'visitor',
+        ts,
+      });
+      repo.addMemories(
+        this.db,
+        [{ text: `${input.fromName} tailored me an outfit called "${outfitWithCredit.name}".`, importance: 0.72 }],
+        ts,
+      );
+    });
+    this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
   }
 
   // -------------------------------------------------------------------------

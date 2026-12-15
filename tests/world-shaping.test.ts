@@ -160,7 +160,7 @@ describe('Unbounded world-shaping, underground caverns, cosmos, and expanded Ate
     ];
 
     const brain = new ScriptedWorldBrain(wakes);
-    const { runtime, db } = makeRuntime({}, brain);
+    const { runtime, db } = makeRuntime({}, brain, { testEpochFloor: 4 });
 
     try {
       await (runtime as unknown as { runGenesis: () => Promise<void> }).runGenesis();
@@ -201,8 +201,9 @@ describe('Unbounded world-shaping, underground caverns, cosmos, and expanded Ate
         config: runtime.config,
         creature: snap.creature!,
         state: { place: 'hollow', mood: 'bold', weather: 'clear', watchers: 0 },
+        minEpochFloor: 4,
       });
-      expect(assembled.prompts.user).toContain('Clearing land radius: 22m');
+      expect(assembled.prompts.user).toContain('Landmass radius: 22m');
       expect(assembled.prompts.user).toContain('Lantern Islet');
       expect(assembled.prompts.user).toContain('The Amber Nebula');
       expect(assembled.prompts.user).toContain(`up to ${MAX_LAND_RADIUS}m`);

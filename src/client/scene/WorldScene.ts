@@ -18,6 +18,7 @@ export interface WorldSceneCallbacks {
   onSelectBench?: () => void;
   onSelectCreature?: () => void;
   onSelectGuest?: () => void;
+  onSelectCompanion?: (id: number) => void;
   onTapHatchPod?: () => void;
 }
 
@@ -32,7 +33,7 @@ interface PointerDown {
 function creatureSignature(snapshot: WorldSnapshot): string {
   if (!snapshot.creature) return '';
   const c = snapshot.creature;
-  return JSON.stringify([c.name, c.species, c.body, c.palette, c.favoritePlace]);
+  return JSON.stringify([c.name, c.species, c.body, c.palette, c.favoritePlace, c.outfit ?? null, snapshot.abilities ?? []]);
 }
 
 export class WorldScene {
@@ -54,6 +55,8 @@ export class WorldScene {
   private creatureSig = '';
   private guestCreature: Creature | null = null;
   private guestSig = '';
+  private companionCreatures: { creature: Creature; homeX: number; homeZ: number; phase: number }[] = [];
+  private companionsSig = '';
   private nest: THREE.Group | null = null;
   private notesGroup: THREE.Group | null = null;
   private notesSig = '';
@@ -223,7 +226,7 @@ export class WorldScene {
         this.nest = null;
       }
       if (snapshot.creature) {
-        this.creature = new Creature(snapshot.creature);
+        this.creature = new Creature(snapshot.creature, { abilities: snapshot.abilities });
         this.creature.root.userData = { kind: 'creature', id: 1 };
         this.scene.add(this.creature.root);
         this.creature.root.position.set(this.current.x, 0, this.current.z);
@@ -381,6 +384,46 @@ export class WorldScene {
       this.scene.add(this.worldFeaturesGroup);
     }
 
+    // Companion creatures spawned by the PopPop
+    const companions = snapshot.companions ?? [];
+    const nextCompSig = JSON.stringify(
+      companions.map((c) => [c.id, c.name, c.species, c.body, c.palette, c.outfit, c.homeX, c.homeZ]),
+    );
+    if (nextCompSig !== this.companionsSig) {
+      this.companionsSig = nextCompSig;
+      for (const entry of this.companionCreatures) {
+        this.scene.remove(entry.creature.root);
+        disposeObject3D(entry.creature.root);
+      }
+      this.companionCreatures = [];
+      for (const comp of companions) {
+        const companion = new Creature({
+          id: comp.id,
+          name: comp.name,
+          species: comp.species,
+          body: comp.body,
+          palette: comp.palette,
+          traits: ['friendly', 'loyal', 'alive'],
+          longing: '',
+          fear: '',
+          favoritePlace: 'hollow',
+          birthNote: '',
+          outfit: comp.outfit,
+          createdAt: comp.createdAt,
+        });
+        companion.root.userData = { kind: 'companion', id: comp.id };
+        companion.root.position.set(comp.homeX, 0, comp.homeZ);
+        this.scene.add(companion.root);
+        this.companionCreatures.push({
+          creature: companion,
+          homeX: comp.homeX,
+          homeZ: comp.homeZ,
+          phase: comp.id * 1.45,
+        });
+      }
+      this.rebuildClickables();
+    }
+
     // The latest painting lives on the easel.
     const latestArtifactId = snapshot.artifacts[0]?.id ?? null;
     if (latestArtifactId !== this.lastArtifactId) {
@@ -525,6 +568,17 @@ export class WorldScene {
     }
     this.creature?.update(this.elapsed, dt);
     this.guestCreature?.update(this.elapsed, dt);
+    for (const entry of this.companionCreatures) {
+      const ang = this.elapsed * 0.25 + entry.phase;
+      const wx = entry.homeX + Math.cos(ang) * 0.9;
+      const wz = entry.homeZ + Math.sin(ang * 0.7) * 0.9;
+      entry.creature.root.position.set(wx, 0, wz);
+      entry.creature.root.rotation.y = Math.atan2(
+        -Math.sin(ang) * 0.25,
+        Math.cos(ang * 0.7) * 0.25 * 0.7,
+      );
+      entry.creature.update(this.elapsed + entry.phase, dt);
+    }
 
     if (this.gazeMode === 'creature' && this.creature) {
       this.tmpVecA.set(this.current.x, 1.1, this.current.z);
@@ -569,6 +623,7 @@ export class WorldScene {
     const list: THREE.Object3D[] = [this.env.benchGroup, this.env.hatchPodGroup];
     if (this.creature) list.push(this.creature.root);
     if (this.guestCreature) list.push(this.guestCreature.root);
+    for (const entry of this.companionCreatures) list.push(entry.creature.root);
     if (this.notesGroup) list.push(this.notesGroup);
     if (this.offeringsGroup) list.push(this.offeringsGroup);
     if (this.creationsGroup) list.push(this.creationsGroup);
@@ -586,6 +641,7 @@ export class WorldScene {
           data.kind === 'bench' ||
           data.kind === 'creature' ||
           data.kind === 'guest' ||
+          data.kind === 'companion' ||
           data.kind === 'hatch_pod') &&
         typeof data.id === 'number'
       ) {
@@ -616,6 +672,7 @@ export class WorldScene {
         this.env.triggerPulseAt(this.current.x, this.current.z, '#f1c46b');
         this.callbacks.onSelectCreature?.();
       } else if (interactive.kind === 'guest') this.callbacks.onSelectGuest?.();
+      else if (interactive.kind === 'companion') this.callbacks.onSelectCompanion?.(interactive.id);
       else if (interactive.kind === 'hatch_pod') {
         if (this.env.hatchPodGroup.visible) {
           this.env.triggerHatchPulse();

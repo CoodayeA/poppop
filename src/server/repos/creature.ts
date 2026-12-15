@@ -1,6 +1,22 @@
 import type { Db } from '../db';
-import type { PlaceId, SkillId } from '../../shared/catalog';
-import type { Belief, BodySpec, CreatureRecord, Identity, ReflectionResponse } from '../../shared/types';
+import {
+  MAX_ABILITIES,
+  MAX_WARDROBE,
+  type AbilityVisual,
+  type PlaceId,
+  type SkillId,
+} from '../../shared/catalog';
+import type {
+  Belief,
+  BodySpec,
+  CreatureAbility,
+  CreatureRecord,
+  Identity,
+  OutfitSpec,
+  ReflectionResponse,
+  WardrobeItem,
+} from '../../shared/types';
+import { idOf } from './utils';
 
 // ---------------------------------------------------------------------------
 // meta & mood
@@ -44,10 +60,19 @@ type CreatureRow = {
   fear: string;
   favorite_place: string;
   birth_note: string;
+  outfit_json?: string | null;
   created_at: string;
 };
 
 function mapCreature(row: CreatureRow): CreatureRecord {
+  let outfit: OutfitSpec | null = null;
+  if (row.outfit_json) {
+    try {
+      outfit = JSON.parse(row.outfit_json) as OutfitSpec;
+    } catch {
+      outfit = null;
+    }
+  }
   return {
     id: row.id,
     name: row.name,
@@ -59,6 +84,7 @@ function mapCreature(row: CreatureRow): CreatureRecord {
     fear: row.fear,
     favoritePlace: row.favorite_place as PlaceId,
     birthNote: row.birth_note,
+    outfit,
     createdAt: row.created_at,
   };
 }
@@ -156,6 +182,150 @@ export function getCreatureSkills(db: Db): Partial<Record<SkillId, number>> {
 
 export function saveCreatureSkills(db: Db, skills: Partial<Record<SkillId, number>>): void {
   db.prepare('UPDATE creature SET skills_json = ? WHERE id = 1').run(JSON.stringify(skills));
+}
+
+export function updateCreatureAppearance(
+  db: Db,
+  patch: { species?: string; body?: BodySpec; palette?: string[]; traits?: string[] },
+): CreatureRecord | null {
+  const current = getCreature(db);
+  if (!current) return null;
+  const nextSpecies = patch.species?.trim() ? patch.species.trim().slice(0, 40) : current.species;
+  const nextBody = patch.body ?? current.body;
+  const nextPalette = patch.palette && patch.palette.length >= 1 ? patch.palette : current.palette;
+  const nextTraits = patch.traits && patch.traits.length >= 1 ? patch.traits.slice(0, 4) : current.traits;
+  db.prepare(
+    'UPDATE creature SET species = ?, body_json = ?, palette_json = ?, traits_json = ? WHERE id = 1',
+  ).run(nextSpecies, JSON.stringify(nextBody), JSON.stringify(nextPalette), JSON.stringify(nextTraits));
+  return getCreature(db);
+}
+
+export function setCreatureOutfit(db: Db, outfit: OutfitSpec | null): CreatureRecord | null {
+  db.prepare('UPDATE creature SET outfit_json = ? WHERE id = 1').run(outfit ? JSON.stringify(outfit) : null);
+  return getCreature(db);
+}
+
+export function addCreatureAbility(
+  db: Db,
+  input: { name: string; description: string; visual?: AbilityVisual; ts?: string },
+): CreatureAbility {
+  const ts = input.ts ?? new Date().toISOString();
+  const cleanName = input.name.trim().slice(0, 60);
+  const cleanDesc = input.description.trim().slice(0, 240);
+  const visual = input.visual ?? 'none';
+
+  const countRow = db.prepare('SELECT COUNT(*) AS count FROM creature_abilities').get() as { count: number };
+  const existing = db.prepare('SELECT id FROM creature_abilities WHERE name = ?').get(cleanName) as
+    | { id: number }
+    | undefined;
+  if (!existing && Number(countRow.count) >= MAX_ABILITIES) {
+    db.prepare('DELETE FROM creature_abilities WHERE id = (SELECT id FROM creature_abilities ORDER BY id ASC LIMIT 1)').run();
+  }
+
+  db.prepare(
+    `INSERT INTO creature_abilities (name, description, visual, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(name) DO UPDATE SET description = excluded.description, visual = excluded.visual`,
+  ).run(cleanName, cleanDesc, visual, ts);
+  const row = db.prepare('SELECT * FROM creature_abilities WHERE name = ?').get(cleanName) as {
+    id: number;
+    name: string;
+    description: string;
+    visual: string;
+    created_at: string;
+  };
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    visual: row.visual as AbilityVisual,
+    createdAt: row.created_at,
+  };
+}
+
+export function listCreatureAbilities(db: Db): CreatureAbility[] {
+  const rows = db.prepare('SELECT * FROM creature_abilities ORDER BY id ASC').all() as unknown as {
+    id: number;
+    name: string;
+    description: string;
+    visual: string;
+    created_at: string;
+  }[];
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    description: r.description,
+    visual: r.visual as AbilityVisual,
+    createdAt: r.created_at,
+  }));
+}
+
+export function addWardrobeOutfit(
+  db: Db,
+  input: {
+    outfit: OutfitSpec;
+    fromHandle?: string | null;
+    fromName?: string | null;
+    note?: string | null;
+    ts?: string;
+  },
+): WardrobeItem {
+  const ts = input.ts ?? new Date().toISOString();
+  const result = db
+    .prepare(
+      `INSERT INTO wardrobe_outfits (outfit_json, from_handle, from_name, note, created_at)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(
+      JSON.stringify(input.outfit),
+      input.fromHandle ?? null,
+      input.fromName ?? null,
+      input.note ? input.note.slice(0, 240) : null,
+      ts,
+    );
+  const total = db.prepare('SELECT COUNT(*) AS count FROM wardrobe_outfits').get() as { count: number };
+  if (Number(total.count) > MAX_WARDROBE) {
+    db.prepare(
+      `DELETE FROM wardrobe_outfits WHERE id IN (SELECT id FROM wardrobe_outfits ORDER BY id ASC LIMIT ?)`,
+    ).run(Number(total.count) - MAX_WARDROBE);
+  }
+  const row = db.prepare('SELECT * FROM wardrobe_outfits WHERE id = ?').get(idOf(result)) as {
+    id: number;
+    outfit_json: string;
+    from_handle: string | null;
+    from_name: string | null;
+    note: string | null;
+    created_at: string;
+  };
+  return {
+    id: row.id,
+    outfit: JSON.parse(row.outfit_json) as OutfitSpec,
+    fromHandle: row.from_handle,
+    fromName: row.from_name,
+    note: row.note,
+    createdAt: row.created_at,
+  };
+}
+
+export function listWardrobeOutfits(db: Db, limit = 24): WardrobeItem[] {
+  const rows = db
+    .prepare('SELECT * FROM wardrobe_outfits ORDER BY id DESC LIMIT ?')
+    .all(Math.max(1, Math.min(40, limit))) as unknown as {
+      id: number;
+      outfit_json: string;
+      from_handle: string | null;
+      from_name: string | null;
+      note: string | null;
+      created_at: string;
+    }[];
+  return rows.map((r) => ({
+    id: r.id,
+    outfit: JSON.parse(r.outfit_json) as OutfitSpec,
+    fromHandle: r.from_handle,
+    fromName: r.from_name,
+    note: r.note,
+    createdAt: r.created_at,
+  }));
 }
 
 export const _typeGuard = {

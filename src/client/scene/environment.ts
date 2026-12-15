@@ -513,6 +513,22 @@ export class Environment {
       }
     }
 
+    // Small fallen sticks and twigs scattered across the grass for early curiosity.
+    const stickRand = mulberry32(311 + this.seedOffset);
+    const stickMat = flatStandard(this.theme.bark);
+    for (let i = 0; i < 14; i += 1) {
+      const ang = stickRand() * Math.PI * 2;
+      const rad = 2.4 + stickRand() * (R - 4.0);
+      const sx = Math.cos(ang) * rad;
+      const sz = Math.sin(ang) * rad;
+      if (avoid.some((a) => Math.hypot(sx - a.x, sz - a.z) < a.r + 0.2)) continue;
+      cylinder(this.root, 0.032, 0.044, 0.55 + stickRand() * 0.55, stickMat, sx, 0.04, sz, 5, {
+        rx: Math.PI / 2,
+        rz: stickRand() * Math.PI,
+        cast: false,
+      });
+    }
+
     // Tiny drifting rocks below/beside the island for a floating-island feel.
     const floaters = [
       { x: -17, y: -2.2, z: -8, s: 1.1 },

@@ -1,7 +1,7 @@
 import { loadConfig, type Config } from '../src/server/config';
 import { openMemoryDb, type Db } from '../src/server/db';
 import { Hub } from '../src/server/hub';
-import { Runtime } from '../src/server/runtime';
+import { Runtime, type RuntimeOptions } from '../src/server/runtime';
 import type { Brain } from '../src/server/brain/types';
 import type { Identity } from '../src/shared/types';
 
@@ -19,11 +19,11 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
   return { ...base, eyesEnabled: false, proposalTestsEnabled: false, ...overrides };
 }
 
-export function makeRuntime(overrides: Partial<Config> = {}, brain?: Brain) {
+export function makeRuntime(overrides: Partial<Config> = {}, brain?: Brain, options?: RuntimeOptions) {
   const config = testConfig(overrides);
   const db: Db = openMemoryDb();
   const hub = new Hub();
-  const runtime = new Runtime(config, db, hub, brain);
+  const runtime = brain ? new Runtime(config, db, hub, brain, options) : new Runtime(config, db, hub, options);
   return { config, db, hub, runtime };
 }
 

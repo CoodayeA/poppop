@@ -487,6 +487,12 @@ function ClearingScreen({
           setActiveTab('neighbors');
           setPanelOpen(true);
         }}
+        onSelectCompanion={(id) => {
+          const comp = snapshot?.companions?.find((c) => c.id === id);
+          if (comp) {
+            notify(`${comp.name} (${comp.species} · ${comp.role}): ${comp.personality}`);
+          }
+        }}
         onTapHatchPod={() => setHatchTapCount((c) => c + 1)}
       />
       <div className="scene-vignette" aria-hidden="true" />

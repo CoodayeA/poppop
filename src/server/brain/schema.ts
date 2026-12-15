@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  ABILITY_VISUALS,
   BODY_TYPES,
   COSMOS_BODY_KINDS,
   CREATION_ACTIONS,
@@ -15,12 +16,16 @@ import {
   MAX_WORLD_COORD,
   MAX_WORLD_Y,
   MIN_WORLD_Y,
+  OUTFIT_ACCESSORIES,
+  OUTFIT_CLOAKS,
+  OUTFIT_HATS,
   PAINTING_MOTIFS,
   PAINTING_STYLES,
   PATTERN_TYPES,
   PLACE_IDS,
   PROJECT_KIND_IDS,
   SCULPT_SUBKINDS,
+  SETTLEMENT_STYLES,
   SIZE_TYPES,
   SKETCH_COLORS,
   TAIL_TYPES,
@@ -239,10 +244,86 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
     }).optional(),
   }),
   z.object({
+    action: z.literal('build_settlement'),
+    name: z.string().trim().min(1).max(80),
+    style: z.enum(SETTLEMENT_STYLES),
+    description: z.string().trim().max(300).optional(),
+    x: z.number().min(-48).max(48),
+    y: z.number().min(-10).max(28).optional(),
+    z: z.number().min(-48).max(48),
+    radius: z.number().min(3).max(16),
+    density: z.number().int().min(3).max(24).optional(),
+    primary_color: hexColor.optional(),
+    accent_color: hexColor.optional(),
+  }),
+  z.object({
+    action: z.literal('spawn_companion'),
+    name: z.string().trim().min(1).max(32),
+    species: z.string().trim().min(2).max(48),
+    role: z.string().trim().max(48).optional(),
+    personality: z.string().trim().max(240).optional(),
+    body: bodySpecSchema.partial().optional(),
+    palette: paletteSchema.optional(),
+    outfit: z
+      .object({
+        name: z.string().trim().min(1).max(48),
+        description: z.string().trim().max(200).optional(),
+        hat: z.enum(OUTFIT_HATS).optional(),
+        cloak: z.enum(OUTFIT_CLOAKS).optional(),
+        accessory: z.enum(OUTFIT_ACCESSORIES).optional(),
+        primaryColor: hexColor,
+        secondaryColor: hexColor,
+        accentColor: hexColor,
+        designedBy: z.string().trim().max(48).optional(),
+      })
+      .nullable()
+      .optional(),
+    home_x: z.number().min(-35).max(35).optional(),
+    home_z: z.number().min(-35).max(35).optional(),
+  }),
+  z.object({
     action: z.literal('remove_feature'),
     feature_id: z.coerce.number().int().positive(),
   }),
 ]);
+
+export const outfitSpecSchema = z.object({
+  name: z.string().trim().min(1).max(48),
+  description: z.string().trim().max(200).optional(),
+  hat: z.enum(OUTFIT_HATS).optional(),
+  cloak: z.enum(OUTFIT_CLOAKS).optional(),
+  accessory: z.enum(OUTFIT_ACCESSORIES).optional(),
+  primaryColor: hexColor,
+  secondaryColor: hexColor,
+  accentColor: hexColor,
+  designedBy: z.string().trim().max(48).optional(),
+});
+
+export const selfEvolveSchema = z.object({
+  appearance: z
+    .object({
+      species: z.string().trim().min(2).max(40).optional(),
+      body: bodySpecSchema.partial().optional(),
+      palette: paletteSchema.optional(),
+      traits: z.array(z.string().trim().min(1).max(30)).min(1).max(4).optional(),
+    })
+    .optional(),
+  outfit: outfitSpecSchema.nullable().optional(),
+  grant_ability: z
+    .object({
+      name: z.string().trim().min(1).max(60),
+      description: z.string().trim().min(1).max(240),
+      visual: z.enum(ABILITY_VISUALS).optional(),
+    })
+    .optional(),
+  gift_outfit: z
+    .object({
+      to_handle: z.string().trim().min(1).max(160),
+      outfit: outfitSpecSchema,
+      note: z.string().trim().max(240).optional(),
+    })
+    .optional(),
+});
 
 const coreProposalRequestSchema = z.object({
   title: z.string().trim().min(1).max(100),
@@ -291,6 +372,7 @@ export const wakeResponseSchema = z.object({
     .nullable()
     .optional(),
   world_edit: worldEditRequestSchema.nullable().optional(),
+  self_evolve: selfEvolveSchema.nullable().optional(),
 });
 
 export const reflectionResponseSchema = z.object({

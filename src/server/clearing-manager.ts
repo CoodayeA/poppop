@@ -517,6 +517,32 @@ export class ClearingManager {
       genesisWhisper,
       eyesPathPrefix: record.isFlagship ? '' : `/c/${record.slug}`,
       onSocialAction: (fromSlug, social) => this.social.handleCreatureSocialAction(fromSlug, social),
+      onGiftOutfit: async (fromSlug, toHandle, outfit, note) => {
+        const clean = toHandle.trim().replace(/^@+/, '').toLowerCase().split('@')[0];
+        const target = this.getClearing(clean);
+        const senderCard = this.getLocalActorCard(fromSlug);
+        if (target && senderCard) {
+          target.runtime.receiveGiftedOutfit({
+            fromHandle: senderCard.handle,
+            fromName: senderCard.name,
+            outfit,
+            note,
+          });
+        }
+        try {
+          await this.social.sendPostcard(
+            fromSlug,
+            toHandle,
+            note?.trim()
+              ? `Sent you an outfit I made ("${outfit.name}"): ${note.trim()}`
+              : `I tailored an outfit for you called "${outfit.name}"!`,
+            null,
+            'creature',
+          );
+        } catch {
+          // Ignore postcard errors if neighbor is unreachable.
+        }
+      },
       onGenesisComplete: () => {
         this.relayClient?.refreshRegistrations();
         void this.introduceNewClearingToFriends(record.slug);

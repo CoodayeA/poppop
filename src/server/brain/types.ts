@@ -5,7 +5,10 @@ import type {
   BenchTurn,
   CoreProposal,
   CoreProposalRequest,
+  CompanionCreature,
   Creation,
+  CreatureAbility,
+  EvolutionInfo,
   ExpeditionRecord,
   GrowthInfo,
   JournalEntry,
@@ -19,6 +22,7 @@ import type {
   VisitorTie,
   VisitTurn,
   VisitTurnResult,
+  WardrobeItem,
   WorldFeature,
   WorldState,
 } from '../../shared/types';
@@ -68,6 +72,10 @@ export interface WakeInput {
   worldState?: WorldState;
   worldFeatures?: WorldFeature[];
   expeditions?: ExpeditionRecord[];
+  evolution?: EvolutionInfo;
+  abilities?: CreatureAbility[];
+  wardrobe?: WardrobeItem[];
+  companions?: CompanionCreature[];
 }
 
 export interface ReflectionInput {

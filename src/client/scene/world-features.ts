@@ -456,6 +456,112 @@ function buildCosmosFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.
   return group;
 }
 
+function buildSettlementFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(feature.x, feature.y, feature.z);
+  const style = feature.spec.settlementStyle ?? 'village';
+  const radius = Math.max(3, Math.min(16, feature.spec.radius ?? 7));
+  const density = Math.max(3, Math.min(20, feature.spec.density ?? 8));
+  const primary = feature.spec.color ?? '#e8dcc4';
+  const accent = feature.spec.secondaryColor ?? '#c98a3c';
+  const wallMat = flatStandard(primary);
+  const roofMat = flatStandard(accent);
+  const stoneMat = flatStandard('#756f64');
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#c4edf5',
+    transparent: true,
+    opacity: 0.42,
+    roughness: 0.18,
+    metalness: 0.25,
+  });
+  const rand = mulberry32(feature.id * 131 + 7);
+
+  if (style === 'sky_city') {
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius * 0.65, 1.2, 16), wallMat);
+    base.position.y = -0.6;
+    base.castShadow = true;
+    group.add(base);
+    anims.push({
+      update: (elapsed) => {
+        group.position.y = feature.y + Math.sin(elapsed * 0.55 + feature.id) * 0.35;
+      },
+    });
+  } else {
+    const plaza = new THREE.Mesh(new THREE.CylinderGeometry(radius * 0.95, radius, 0.22, 16), stoneMat);
+    plaza.position.y = 0.11;
+    plaza.receiveShadow = true;
+    group.add(plaza);
+  }
+
+  for (let i = 0; i < density; i += 1) {
+    const ang = (i / density) * Math.PI * 2 + rand() * 0.35;
+    const dist = i === 0 ? 0 : radius * (0.3 + rand() * 0.52);
+    const bx = Math.cos(ang) * dist;
+    const bz = Math.sin(ang) * dist;
+
+    if (style === 'colony_dome') {
+      const r = i === 0 ? radius * 0.36 : 0.85 + rand() * 0.75;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), glassMat);
+      dome.position.set(bx, 0.2, bz);
+      group.add(dome);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(r, 0.08, 6, 16), roofMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.set(bx, 0.22, bz);
+      group.add(ring);
+      const plant = new THREE.Mesh(new THREE.IcosahedronGeometry(r * 0.38, 0), flatStandard('#6e9d59'));
+      plant.position.set(bx, r * 0.32, bz);
+      group.add(plant);
+    } else if (style === 'crystal_spire') {
+      const h = i === 0 ? radius * 1.15 : 1.8 + rand() * 3.8;
+      const w = i === 0 ? 0.95 : 0.45 + rand() * 0.4;
+      const cMat = new THREE.MeshStandardMaterial({
+        color: primary,
+        emissive: new THREE.Color(accent),
+        emissiveIntensity: 0.45,
+        roughness: 0.2,
+        flatShading: true,
+      });
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(w, h, 6), cMat);
+      spire.position.set(bx, h * 0.5 + 0.15, bz);
+      spire.castShadow = true;
+      group.add(spire);
+    } else if (style === 'citadel' || style === 'sky_city') {
+      const h = i === 0 ? 3.8 : 1.4 + rand() * 2.2;
+      const w = i === 0 ? 1.8 : 0.75 + rand() * 0.5;
+      const tower = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.85, w, h, 8), wallMat);
+      tower.position.set(bx, h * 0.5 + 0.18, bz);
+      tower.castShadow = true;
+      tower.receiveShadow = true;
+      group.add(tower);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(w * 1.08, 1.1, 8), roofMat);
+      cap.position.set(bx, h + 0.7, bz);
+      cap.castShadow = true;
+      group.add(cap);
+    } else {
+      // village / harbor_town cottages
+      const w = 0.8 + rand() * 0.65;
+      const h = 0.75 + rand() * 0.65;
+      const d = 0.8 + rand() * 0.65;
+      const house = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+      house.position.set(bx, h * 0.5 + 0.2, bz);
+      house.rotation.y = rand() * Math.PI;
+      house.castShadow = true;
+      house.receiveShadow = true;
+      group.add(house);
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(Math.max(w, d) * 0.85, 0.75, 4), roofMat);
+      roof.position.set(bx, h + 0.55, bz);
+      roof.rotation.y = house.rotation.y + Math.PI / 4;
+      roof.castShadow = true;
+      group.add(roof);
+    }
+  }
+
+  const cityGlow = new THREE.PointLight(accent, 1.8, Math.max(10, radius * 2.5), 1.8);
+  cityGlow.position.set(0, 2.2, 0);
+  group.add(cityGlow);
+  return group;
+}
+
 export function buildWorldFeaturesGroup(
   features: WorldFeature[],
   worldState?: WorldState,
@@ -471,6 +577,7 @@ export function buildWorldFeaturesGroup(
     else if (feature.kind === 'cavern') group.add(buildCavernFeature(feature, anims));
     else if (feature.kind === 'sculpt') group.add(buildSculptFeature(feature));
     else if (feature.kind === 'cosmos') group.add(buildCosmosFeature(feature, anims));
+    else if (feature.kind === 'settlement') group.add(buildSettlementFeature(feature, anims));
   }
 
   if (worldState?.auroraColor) {
