@@ -109,7 +109,13 @@ export class WaterParts {
         const pivot = new THREE.Group();
         pivot.add(gate);
         pivot.rotation.y = part.active ? -1.2 : 0;
-        g.add(pivot);
+        // Water runs out through the open sluice; nothing shows while the gate is shut.
+        const run = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.02, 0.7), new THREE.MeshStandardMaterial({
+          color: WATER, roughness: 0.3, transparent: true, opacity: 0.6, depthWrite: false,
+        }));
+        run.position.set(0.25, 0.02, 0.3);
+        run.visible = part.active;
+        g.add(pivot, run);
         break;
       }
       case 'bell': {

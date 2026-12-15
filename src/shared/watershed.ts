@@ -52,9 +52,12 @@ export const PART_META: Record<PartKind, { label: string; capacity: number; desc
   channel: { label: 'channel', capacity: 0, description: 'carries water from its patch to a linked part or patch that is not uphill' },
   vessel: { label: 'vessel', capacity: 24, description: 'stores up to 24 drops; extra water spills onto its patch' },
   float: { label: 'float', capacity: 0, description: 'rises when a linked vessel is at least half full' },
-  hinge: { label: 'hinge', capacity: 0, description: 'swings open while a linked float is raised' },
+  hinge: { label: 'hinge', capacity: 0, description: 'a sluice gate that swings open while a linked float is raised; from the minute after it opens, it lets up to 2 drops a minute out of its patch to the patch downhill (or out of the clearing from the pond)' },
   bell: { label: 'bell', capacity: 0, description: 'rings once each time a linked float or hinge rises' },
 };
+
+/** Drops an open hinge lets out of its patch each minute. */
+export const HINGE_RELEASE = 2;
 
 /** At most this many parts per clearing for the pilot. */
 export const MAX_PARTS = 16;
@@ -250,6 +253,19 @@ export function stepWatershed(
     if (part.kind !== 'hinge') continue;
     const source = part.linkId === null ? undefined : byId.get(part.linkId);
     part.active = source?.kind === 'float' && source.active;
+  }
+  // 6. Sluice: a hinge that was open at the start of the step and is still open after this minute's
+  // float check lets up to 2 drops out of its patch, reading the level left after drainage. Requiring
+  // both means a gate never opens and drains in the same instant, and a gate whose float fell or was
+  // removed shuts at once. Released water lands downstream (or in outflow from the pond) and moves no further.
+  for (const part of next) {
+    if (part.kind !== 'hinge' || !part.active || !parts.find(p => p.id === part.id)?.active) continue;
+    const released = Math.min(HINGE_RELEASE, patches[part.patch]);
+    if (released <= 0) continue;
+    patches[part.patch] -= released;
+    const down = PATCH_DOWNSTREAM[part.patch];
+    if (down === 'outflow') ledger.outflow += released;
+    else patches[down] += released;
   }
   for (const part of next) {
     if (part.kind !== 'bell' || part.linkId === null) continue;

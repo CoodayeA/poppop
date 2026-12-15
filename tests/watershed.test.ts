@@ -73,6 +73,112 @@ describe('watershed ledger', () => {
   });
 });
 
+describe('hinge sluice gate', () => {
+  const dry = { ridge: 0, meadow: 0, reed_bank: 0, pond: 0 };
+  // A full vessel holds its float up, so the hinge stays open without rain.
+  const gate = (patch: WaterPart['patch'], hingeOpen: boolean) => [
+    part({ id: 1, kind: 'vessel', patch, contents: PART_META.vessel.capacity }),
+    part({ id: 2, kind: 'float', patch, linkId: 1, active: true }),
+    part({ id: 3, kind: 'hinge', patch, linkId: 2, active: hingeOpen }),
+  ];
+
+  it('conserves every drop while an open gate drains over many minutes', () => {
+    let state = initialWatershed(0);
+    let parts = [
+      part({ id: 1, kind: 'collector', patch: 'meadow', linkId: 2, shape: 'grooved' }),
+      part({ id: 2, kind: 'vessel', patch: 'meadow' }),
+      part({ id: 3, kind: 'float', patch: 'meadow', linkId: 2 }),
+      part({ id: 4, kind: 'hinge', patch: 'meadow', linkId: 3 }),
+      ...gate('pond', true).map(p => ({ ...p, id: p.id + 10, linkId: p.linkId && p.linkId + 10 })),
+    ];
+    const initial = totalStored(state, parts);
+    let draining = 0;
+    for (let i = 0; i < 600; i++) {
+      const r = stepWatershed(state, parts, i % 50 < 20 ? 4 : 0, i % 4 === 0);
+      if (parts[3].active && r.parts[3].active) draining++;
+      state = r.state; parts = r.parts;
+      const { rainIn, evaporated, outflow } = state.ledger;
+      expect(totalStored(state, parts)).toBe(initial + rainIn - evaporated - outflow);
+      expect(Object.values(state.patches).every(v => v >= 0)).toBe(true);
+    }
+    expect(draining).toBeGreaterThan(20);
+  });
+
+  it('drains a rain-filled patch faster once the float has lifted the gate', () => {
+    const start = { ...initialWatershed(0), patches: { ...dry } };
+    const alarm = [
+      part({ id: 1, kind: 'collector', patch: 'meadow', linkId: 2 }),
+      part({ id: 2, kind: 'vessel', patch: 'meadow' }),
+      part({ id: 3, kind: 'float', patch: 'meadow', linkId: 2 }),
+      part({ id: 4, kind: 'hinge', patch: 'meadow', linkId: 3 }),
+    ];
+    // Rain 5: the flat leaf sends 3 to the vessel and 2 soak into the meadow each minute. The ridge
+    // reaches 20 at minute 3 and drains 1 a minute into the meadow from then on, so without a gate the
+    // meadow reads 2, 4, 6, 9, 12, 15. The vessel hits 12 at minute 3, the float rises and the gate
+    // opens; it releases 2 at minutes 4 and 5 only, so the meadow reads 2, 4, 6, 9, 10, 11.
+    const meadowLevels = (parts: WaterPart[]) => {
+      let state: WatershedState = start;
+      const levels: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        const r = stepWatershed(state, parts, 5, false);
+        state = r.state; parts = r.parts; levels.push(state.patches.meadow);
+      }
+      return { levels, state, parts };
+    };
+    const without = meadowLevels(alarm.filter(p => p.id !== 4));
+    const withGate = meadowLevels(alarm);
+    expect(without.levels).toEqual([2, 4, 6, 9, 12, 15]);
+    expect(withGate.levels).toEqual([2, 4, 6, 9, 10, 11]);
+    expect(withGate.parts[3].active).toBe(true);
+    expect(totalStored(withGate.state, withGate.parts)).toBe(totalStored(without.state, without.parts));
+  });
+
+  it('never takes more than the patch holds, even with two gates on it', () => {
+    const start = { ...initialWatershed(0), patches: { ...dry, meadow: 5 } };
+    const parts = [...gate('meadow', true), part({ id: 4, kind: 'hinge', patch: 'meadow', linkId: 2, active: true })];
+    const one = stepWatershed(start, parts, 0, false);
+    // Two open gates each want 2: 4 of the 5 drops leave.
+    expect(one.state.patches).toEqual({ ...dry, meadow: 1, reed_bank: 4 });
+    const two = stepWatershed(one.state, one.parts, 0, false);
+    expect(two.state.patches).toEqual({ ...dry, meadow: 0, reed_bank: 5 });
+    const three = stepWatershed(two.state, two.parts, 0, false);
+    expect(three.state.patches).toEqual({ ...dry, meadow: 0, reed_bank: 5 });
+  });
+
+  it('opens one minute, then drains 2 a minute down to empty', () => {
+    const start = { ...initialWatershed(0), patches: { ...dry, meadow: 5 } };
+    let state: WatershedState = start;
+    let parts = gate('meadow', false);
+    const levels: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const r = stepWatershed(state, parts, 0, false);
+      state = r.state; parts = r.parts; levels.push(state.patches.meadow);
+    }
+    expect(levels).toEqual([5, 3, 1, 0, 0]);
+    expect(state.patches.reed_bank).toBe(5);
+  });
+
+  it('stops releasing as soon as its float is removed or a gate has none', () => {
+    const start = { ...initialWatershed(0), patches: { ...dry, meadow: 10 } };
+    const noFloat = gate('meadow', true).filter(p => p.kind !== 'float');
+    const r = run(start, noFloat, 3, () => 0);
+    expect(r.parts.find(p => p.kind === 'hinge')!.active).toBe(false);
+    expect(r.state.patches).toEqual({ ...dry, meadow: 10 });
+    const unlinked = [part({ id: 3, kind: 'hinge', patch: 'meadow', active: true })];
+    expect(run(start, unlinked, 3, () => 0).state.patches).toEqual({ ...dry, meadow: 10 });
+    // A float that is down keeps the gate shut too.
+    const lowered = gate('meadow', true).map(p => (p.kind === 'vessel' ? { ...p, contents: 0 } : p));
+    expect(run(start, lowered, 3, () => 0).state.patches).toEqual({ ...dry, meadow: 10 });
+  });
+
+  it('lets the pond out of the clearing through outflow', () => {
+    const start = { ...initialWatershed(0), patches: { ...dry, pond: 240 } };
+    const r = run(start, gate('pond', true), 3, () => 0);
+    expect(r.state.patches.pond).toBe(234);
+    expect(r.state.ledger.outflow).toBe(6);
+  });
+});
+
 describe('plant cover', () => {
   const water = (meadow: number) => ({ ridge: 15, meadow, reed_bank: 15, pond: 240 });
 
