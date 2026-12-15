@@ -170,6 +170,7 @@ export class Creature {
   private readonly rig = new THREE.Group();
   private readonly head = new THREE.Group();
   private readonly eyes: THREE.Mesh[] = [];
+  private readonly eyeGlints: THREE.Mesh[] = [];
   private readonly legPivots: { pivot: THREE.Group; phase: number }[] = [];
   private tailPivot: THREE.Group | null = null;
   private readonly wingPivots: { pivot: THREE.Group; side: number; baseRotY: number }[] = [];
@@ -408,9 +409,11 @@ export class Creature {
       const eye = addMesh(this.head, new THREE.SphereGeometry(0.092, 16, 12), darkMat, side * 0.175, 0.06, 0.39, false);
       eye.scale.set(0.96, this.eyeBaseScaleY, 0.82);
       this.eyes.push(eye);
-      // Primary & secondary specular catchlights
-      addMesh(this.head, new THREE.SphereGeometry(0.029, 10, 8), whiteMat, side * 0.175 - 0.028, 0.102, 0.455, false);
-      addMesh(this.head, new THREE.SphereGeometry(0.014, 8, 6), whiteMat, side * 0.175 + 0.026, 0.035, 0.455, false);
+      // Primary & secondary specular catchlights (hidden when eyes close/sleep)
+      this.eyeGlints.push(
+        addMesh(this.head, new THREE.SphereGeometry(0.029, 10, 8), whiteMat, side * 0.175 - 0.028, 0.102, 0.455, false),
+        addMesh(this.head, new THREE.SphereGeometry(0.014, 8, 6), whiteMat, side * 0.175 + 0.026, 0.035, 0.455, false),
+      );
     }
     // Cute rounded nose + smile
     addMesh(this.head, new THREE.SphereGeometry(0.042, 12, 8), darkMat, 0, -0.025, 0.455, false);
@@ -931,6 +934,10 @@ export class Creature {
     }
     for (const eye of this.eyes) {
       eye.scale.y = this.eyeBaseScaleY * eyeScale;
+    }
+    const showGlints = eyeScale > 0.25;
+    for (const glint of this.eyeGlints) {
+      glint.visible = showGlints;
     }
   }
 
