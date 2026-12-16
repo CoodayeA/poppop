@@ -234,7 +234,13 @@ export class WorldScene {
     private readonly container: HTMLElement,
     private readonly callbacks: WorldSceneCallbacks,
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    // Gaze captures read the canvas back directly (compositor screenshots starve under swiftshader).
+    const gazeCapture = new URLSearchParams(window.location.search).has('gaze');
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: gazeCapture,
+    });
     this.renderer.setPixelRatio(this.basePixelRatio);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;

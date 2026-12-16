@@ -99,32 +99,18 @@ async function handleCaptureIsolated(body: Record<string, unknown>) {
       // is the reliable readiness signal — visibility checks flake under swiftshader layout churn.
       await page.waitForSelector('.world-wrap[data-ready="true"]', { state: 'attached', timeout: 90_000 });
       await page.waitForTimeout(2_000);
-      // A live RAF loop under software GL starves screenshot capture (it never sees a stable
-      // frame). Freeze future frames, let one present, then shoot; fall back to CDP capture.
-      let image: Buffer | null = null;
-      await page
-        .evaluate(() => {
-          window.requestAnimationFrame = () => 0;
-        })
-        .catch(() => undefined);
-      await page.waitForTimeout(300);
-      try {
-        const cdp = await page.context().newCDPSession(page);
-        try {
-          const shot = (await Promise.race([
-            cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 82, fromSurface: false }),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error('cdp capture timeout')), 60_000)),
-          ])) as { data: string };
-          image = Buffer.from(shot.data, 'base64');
-        } finally {
-          await cdp.detach().catch(() => undefined);
-        }
-      } catch {
-        image = null;
+      // Read the WebGL canvas back directly: compositor screenshots starve under swiftshader's
+      // continuous RAF loop, while preserveDrawingBuffer (gaze mode) makes toDataURL reliable.
+      page.setDefaultTimeout(120_000);
+      const dataUrl = await page.evaluate(async () => {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        const canvas = document.querySelector<HTMLCanvasElement>('canvas.world-canvas');
+        return canvas ? canvas.toDataURL('image/jpeg', 0.82) : null;
+      });
+      if (!dataUrl || !dataUrl.startsWith('data:image/jpeg')) {
+        throw new Error('canvas readback returned no frame');
       }
-      if (!image) {
-        image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 60_000, animations: 'disabled' });
-      }
+      const image = Buffer.from(dataUrl.split(',', 2)[1] ?? '', 'base64');
       captures.push({
         angle,
         caption: DEFAULT_CAPTIONS[angle] ?? 'A look at the clearing.',
