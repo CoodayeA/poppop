@@ -59,6 +59,32 @@ export function disposeObject3D(root: THREE.Object3D): void {
   });
 }
 
+/**
+ * Near-white luminance noise used as a tiling detail map under theme colors,
+ * so flat-shaded ground gains texture without losing biome/override tinting.
+ */
+export function luminanceNoiseTexture(seed = 1234, repeat = 7): THREE.CanvasTexture {
+  const tex = canvasTexture(256, 256, (ctx) => {
+    const rand = mulberry32(seed);
+    ctx.fillStyle = '#f2f2f2';
+    ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 9000; i += 1) {
+      const v = 198 + Math.floor(rand() * 57);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(rand() * 256, rand() * 256, 1 + rand() * 2, 1 + rand() * 3);
+    }
+    for (let i = 0; i < 700; i += 1) {
+      const v = 150 + Math.floor(rand() * 40);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(rand() * 256, rand() * 256, 1, 2 + rand() * 4);
+    }
+  });
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  return tex;
+}
+
 export function wrappedLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number, maxLines: number): string[] {
   const words = text.split(/\s+/).filter(Boolean);
   const lines: string[] = [];

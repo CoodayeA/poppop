@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   CREATION_ANIMATIONS,
+  MAX_MESH_CREATION_BYTES,
   MAX_OBJECT_SHAPES,
   MAX_WEB_CREATION_BYTES,
   OBJECT_SHAPES,
@@ -99,7 +100,9 @@ Return ONLY one valid JSON object (no markdown fences, no comments, no text outs
 Rules:
 - 1 to ${MAX_OBJECT_SHAPES} shapes. All shapes are positioned relative to the creation's anchor, in the local frame: x and z are horizontal, y is up, ground at the anchor is y = 0. Anchor: ${input.placeName}.
 - position components are between -24 and 24 horizontally, and y between -20 (underground rooms/basements) and 36 (towers, spires, sky-ships); scale components are between 0.05 and 20; rotations are in radians (optional).
-- Shapes are unit primitives scaled by "scale": box/wedge/plane are 1×1×1, sphere/icosa/octa/dodeca/torus/ring have radius 0.5, cone/cylinder/capsule are 1 unit tall with radius 0.5. "wedge" is a pitched triangular prism roof/gable.
+- Shapes are CENTER-origin (their position is their middle, not their base): a box at position y=1.6 with scale y=3.2 spans y=0 to 3.2. Author pieces from the ground up — walls sit on y=0, roofs above them — unless the piece is meant to float, fly, or hang.
+- Keep the whole piece's span under ~40 units: a garden trinket is usually 1-3 units tall, a cottage 6-12. Oversized pieces get scaled down when hung.
+- Shapes are unit primitives scaled by "scale": box/wedge/plane are 1×1×1, sphere/icosa/octa/dodeca/torus/ring have radius 0.5, cone/cylinder are 1 unit tall with radius 0.5, capsule is 1 unit tall with radius 0.28. "wedge" is a pitched triangular prism roof/gable.
 - Compose architectural structures cleanly (walls, doorways, windowpanes with warm emissive glow, beams, wedge roofs, chimneys, porches, staircases) or intricate sculptures/ships. Use your palette (${input.palette.join(', ')}) and the accent ${input.accent} as inspiration, plus natural timber/stone/starlight tones.
 - Up to 4 warm or atmospheric "lights" (optional) to illuminate interiors, lanterns, or celestial engines.
 - "animation" ("spin", "bob", "pulse", "orbit", "sway", "float") and "speed" are optional; use them to bring sails, planets, lanterns, waterwheels, or floating stones to life.
@@ -164,8 +167,50 @@ export function validateObjectCreation(
   return { ok: true, data: JSON.stringify(spec), spec };
 }
 
+const HEARTBEAT_SNIPPET =
+  '<script>(function(){try{window.parent.postMessage({poppopCreation:"alive"},"*");' +
+  'var report=function(m){try{window.parent.postMessage({poppopCreation:"error",message:String(m).slice(0,200)},"*");}catch(_){}};' +
+  'window.addEventListener("error",function(e){report(e.message||"script error");});' +
+  'window.addEventListener("unhandledrejection",function(e){report(e.reason&&e.reason.message?e.reason.message:"unhandled rejection");});' +
+  '}catch(_){}})();</script>';
+
+/**
+ * Injects a tiny health heartbeat into a served web creation so the parent page can tell
+ * "script ran" from "blank/broken" and report failures back to the creature. Idempotent.
+ */
+export function injectCreationHeartbeat(html: string): string {
+  if (html.includes('poppopCreation')) return html;
+  const bodyIdx = html.toLowerCase().lastIndexOf('</body>');
+  if (bodyIdx >= 0) return html.slice(0, bodyIdx) + HEARTBEAT_SNIPPET + html.slice(bodyIdx);
+  const htmlIdx = html.toLowerCase().lastIndexOf('</html>');
+  if (htmlIdx >= 0) return html.slice(0, htmlIdx) + HEARTBEAT_SNIPPET + html.slice(htmlIdx);
+  return html + HEARTBEAT_SNIPPET;
+}
+
+/** Validate a base64 GLB mesh. Returns compact base64 (whitespace stripped). */
+export function validateMeshCreation(
+  raw: string,
+): { ok: true; data: string } | { ok: false; error: string } {
+  const clean = raw.replace(/\s/g, '');
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(clean, 'base64');
+  } catch {
+    return { ok: false, error: 'Generated mesh was not valid base64.' };
+  }
+  if (bytes.length < 20 || bytes.subarray(0, 4).toString('utf8') !== 'glTF') {
+    return { ok: false, error: 'Generated mesh was not a GLB model.' };
+  }
+  if (bytes.length > MAX_MESH_CREATION_BYTES) {
+    return { ok: false, error: 'Generated mesh was too large.' };
+  }
+  return { ok: true, data: clean };
+}
+
 export function validateCreation(kind: CreationKind, raw: string) {
-  return kind === 'web' ? validateWebCreation(raw) : validateObjectCreation(raw);
+  if (kind === 'web') return validateWebCreation(raw);
+  if (kind === 'mesh') return validateMeshCreation(raw);
+  return validateObjectCreation(raw);
 }
 
 export function placeDisplayName(place: PlaceId): string {

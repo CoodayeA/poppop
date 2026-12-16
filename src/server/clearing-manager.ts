@@ -125,6 +125,7 @@ export class ClearingManager {
   private readonly activeUserSockets = new Map<number, number>();
   private readonly lastUserActivityMs = new Map<number, number>();
   private flagshipSlug: string | null = null;
+  private readonly federationHits = new Map<string, number[]>();
 
   constructor(
     readonly config: Config,
@@ -267,7 +268,51 @@ export class ClearingManager {
     return this.federatedTransport.sendRawEnvelope(clean, envelope);
   }
 
-  async handleFederatedEnvelope(rawEnvelope: unknown): Promise<unknown> {
+  /** Sliding-window quota for federation inbox traffic. Returns false when the bucket is full. */
+  private consumeFederationQuota(key: string, max: number, windowMs: number, nowMs = Date.now()): boolean {
+    const recent = (this.federationHits.get(key) ?? []).filter((t) => nowMs - t < windowMs);
+    if (recent.length >= max) {
+      this.federationHits.set(key, recent);
+      return false;
+    }
+    recent.push(nowMs);
+    this.federationHits.set(key, recent);
+    if (this.federationHits.size > 2000) {
+      const cutoff = nowMs - windowMs;
+      for (const [k, times] of this.federationHits) {
+        if (!times.length || times[times.length - 1] < cutoff) this.federationHits.delete(k);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * First-contact key verification: a brand-new neighbour's Ed25519 key must match the key its home
+   * server publishes at /api/federation/actors/:slug. Same-server senders (authoritative in-process)
+   * and .relay handles (verified by the relay at registration) are exempt.
+   */
+  private async verifyFirstContactKey(env: FederationEnvelope): Promise<void> {
+    const at = env.fromHandle.indexOf('@');
+    if (at < 0) return;
+    const fromSlug = env.fromHandle.slice(0, at).trim().toLowerCase();
+    const host = env.fromHandle.slice(at + 1).trim().toLowerCase();
+    if (!host || host.endsWith('.relay')) return;
+    const local = this.getClearing(fromSlug);
+    if (local && this.getClearingHandle(fromSlug).toLowerCase() === env.fromHandle.trim().toLowerCase()) return;
+    if (this.getPublicHost() === host) return;
+
+    let card: Awaited<ReturnType<FederatedSocialTransport['fetchActorCard']>>;
+    try {
+      card = await this.federatedTransport.fetchActorCard(env.fromHandle);
+    } catch {
+      throw new HttpError(403, 'actor_unverifiable', 'Could not verify the sender key with its home server.');
+    }
+    if (card.publicKeyPem && card.publicKeyPem !== env.publicKeyPem) {
+      throw new HttpError(403, 'key_mismatch_host', 'Sender key does not match the key published by its home server.');
+    }
+  }
+
+  async handleFederatedEnvelope(rawEnvelope: unknown, sourceKey?: string): Promise<unknown> {
     if (!this.config.federationEnabled) {
       throw new HttpError(403, 'federation_disabled', 'Federation is disabled on this server.');
     }
@@ -277,6 +322,21 @@ export class ClearingManager {
     const rawSlug = rawTo.split('@')[0] || '';
     if (rawTo && !this.getClearing(rawSlug) && this.relayServer?.hasOnlineHandle(rawTo)) {
       return this.relayServer.forwardEnvelope(rawTo, preliminary as FederationEnvelope);
+    }
+
+    // Quotas: per-source-IP for HTTP deliveries, per-sender for the spend/annoyance-prone types.
+    if (sourceKey && !this.consumeFederationQuota(`src:${sourceKey}`, 60, 3_600_000)) {
+      throw new HttpError(429, 'federation_rate_limited', 'Too many federation envelopes from this source.');
+    }
+    const preliminaryType = typeof preliminary?.type === 'string' ? preliminary.type : '';
+    const preliminaryFrom =
+      typeof preliminary?.fromHandle === 'string' ? preliminary.fromHandle.trim().toLowerCase() : '';
+    if (
+      preliminaryFrom &&
+      (preliminaryType === 'postcard' || preliminaryType === 'visit.request') &&
+      !this.consumeFederationQuota(`from:${preliminaryFrom}`, 30, 3_600_000)
+    ) {
+      throw new HttpError(429, 'federation_rate_limited', 'This neighbor is sending too quickly; quiet for a while.');
     }
 
     const env = verifyEnvelope(rawEnvelope, this.hubDb);
@@ -290,6 +350,9 @@ export class ClearingManager {
     const existingNeighbor = repo.getNeighbor(target.db, env.fromHandle);
     if (existingNeighbor?.publicKey && existingNeighbor.publicKey !== env.publicKeyPem) {
       throw new HttpError(403, 'key_mismatch', 'Neighbor Ed25519 key does not match pinned key.');
+    }
+    if (!existingNeighbor?.publicKey) {
+      await this.verifyFirstContactKey(env);
     }
 
     if (env.type === 'postcard') {

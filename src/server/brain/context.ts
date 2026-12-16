@@ -37,6 +37,8 @@ export interface WakeState {
 export interface AssembledWake {
   input: WakeInput;
   prompts: BrainPrompts;
+  /** True when even the trimmed floor exceeds CONTEXT_TOKEN_BUDGET (system prompt + describe blocks). */
+  contextOverBudget: boolean;
   unseenNoteIds: number[];
   unseenOfferingIds: number[];
   unseenNudgeIds: number[];
@@ -58,6 +60,21 @@ export function worldPhase(hour: number): WakeInput['phase'] {
   if (hour < 17) return 'afternoon';
   if (hour < 20) return 'dusk';
   return 'night';
+}
+
+export function calendarNoteFor(createdAt: string, now: Date): string | undefined {
+  const created = Date.parse(createdAt);
+  if (Number.isFinite(created)) {
+    const days = Math.floor((now.getTime() - created) / 86_400_000);
+    if (days > 0 && days % 30 === 0) {
+      return `Today marks ${days} days since you first woke — a small hatch-day milestone worth noticing in your own way.`;
+    }
+  }
+  const month = now.getUTCMonth() + 1;
+  const day = now.getUTCDate();
+  if (month === 6 && day === 21) return 'Today is the summer solstice, the longest turning of the year.';
+  if (month === 12 && day === 21) return 'Today is the winter solstice, the longest night of the year.';
+  return undefined;
 }
 
 export function localMoment(now: Date, timezone: string): { label: string; phase: WakeInput['phase'] } {
@@ -181,6 +198,7 @@ export function assembleWakeContext(params: {
     phase: moment.phase,
     weather: state.weather,
     skyDescription: state.skyDescription,
+    calendarNote: calendarNoteFor(creature.createdAt, now),
     watchers: state.watchers,
     place: state.place,
     mood: state.mood,
@@ -248,6 +266,14 @@ export function assembleWakeContext(params: {
       input.library = input.library.slice(0, input.library.length - 1);
     } else if (input.journal.length > 1) {
       input.journal = input.journal.slice(0, input.journal.length - 1);
+    } else if (input.creations.length > 3) {
+      input.creations = input.creations.slice(0, input.creations.length - 1);
+    } else if (input.expeditions && input.expeditions.length > 0) {
+      input.expeditions = input.expeditions.slice(1);
+    } else if (input.worldFeatures && input.worldFeatures.length > 10) {
+      input.worldFeatures = input.worldFeatures.slice(0, input.worldFeatures.length - 1);
+    } else if (input.companions && input.companions.length > 4) {
+      input.companions = input.companions.slice(0, input.companions.length - 1);
     } else {
       break;
     }
@@ -257,6 +283,7 @@ export function assembleWakeContext(params: {
   return {
     input,
     prompts: { system, user },
+    contextOverBudget: estimateTokens(system, user) > config.contextTokenBudget,
     unseenNoteIds: unseenNotes.map((n) => n.id),
     unseenOfferingIds: unseenOfferings.map((o) => o.id),
     unseenNudgeIds: unseenNudges.map((n) => n.id),

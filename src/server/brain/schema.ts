@@ -127,6 +127,11 @@ export const rawActSchema = z.discriminatedUnion('type', [
     stage_note: z.string().trim().max(300).optional(),
     duration: durationSchema,
   }),
+  z.object({
+    type: z.literal('wander_to'),
+    x: z.number().finite().min(-40).max(40),
+    z: z.number().finite().min(-40).max(40),
+  }),
 ]);
 
 const memoryDraftSchema = z.object({
@@ -291,6 +296,42 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('remove_feature'),
     feature_id: z.coerce.number().int().positive(),
+  }),
+  z
+    .object({
+      action: z.literal('move_feature'),
+      feature_id: z.coerce.number().int().positive(),
+      x: z.number().min(-50).max(50).optional(),
+      y: z.number().min(-14).max(32).optional(),
+      z: z.number().min(-50).max(50).optional(),
+    })
+    .refine((v) => v.x !== undefined || v.y !== undefined || v.z !== undefined, {
+      message: 'move_feature needs at least one of x, y, z',
+    }),
+  z
+    .object({
+      action: z.literal('resize_feature'),
+      feature_id: z.coerce.number().int().positive(),
+      radius: z.number().min(0.5).max(16).optional(),
+      height: z.number().min(0.2).max(14).optional(),
+    })
+    .refine((v) => v.radius !== undefined || v.height !== undefined, {
+      message: 'resize_feature needs at least one of radius, height',
+    }),
+  z
+    .object({
+      action: z.literal('recolor_feature'),
+      feature_id: z.coerce.number().int().positive(),
+      color: hexColor.optional(),
+      secondary_color: hexColor.optional(),
+    })
+    .refine((v) => v.color !== undefined || v.secondary_color !== undefined, {
+      message: 'recolor_feature needs at least one of color, secondary_color',
+    }),
+  z.object({
+    action: z.literal('rename_feature'),
+    feature_id: z.coerce.number().int().positive(),
+    name: z.string().trim().min(1).max(80),
   }),
 ]);
 

@@ -48,4 +48,20 @@ describe('budget guard', () => {
     if (result.allowed) throw new Error('expected blocked');
     expect(result.reason).toBe('daily-calls');
   });
+
+  it('counts in-flight reservations against the hourly cap', () => {
+    const db = openMemoryDb();
+    const budget = new BudgetGuard(db, testConfig({ maxCallsPerHour: 2, maxCallsPerDay: 10, worldTz: 'UTC' }));
+    const now = new Date('2026-01-01T12:00:00Z');
+    expect(budget.beginCall(now)).toBe(true);
+    expect(budget.beginCall(now)).toBe(true);
+    expect(budget.beginCall(now)).toBe(false);
+    expect(budget.check(now).allowed).toBe(false);
+    budget.endCall();
+    expect(budget.check(now).allowed).toBe(true);
+    budget.endCall();
+    expect(budget.beginCall(now)).toBe(true);
+    budget.endCall();
+    db.close();
+  });
 });

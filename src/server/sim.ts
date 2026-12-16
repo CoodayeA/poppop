@@ -103,6 +103,8 @@ export interface ResolveOptions {
   maxPlanSeconds: number;
   maxSleepSeconds: number;
   projects: Project[];
+  /** Current land radius (m); wander_to destinations clamp inside it. Defaults to 14. */
+  landRadius?: number;
 }
 
 export interface ResolvedPlan {
@@ -130,6 +132,30 @@ export function resolvePlan(rawActs: RawAct[], opts: ResolveOptions): ResolvedPl
 
   for (const raw of rawActs) {
     if (acts.length >= 24) break;
+    if (raw.type === 'wander_to') {
+      const maxR = Math.max(4, (opts.landRadius ?? 14) * 0.92);
+      const mag = Math.hypot(raw.x, raw.z);
+      const scale = mag > maxR && mag > 0 ? maxR / mag : 1;
+      const dest = { x: raw.x * scale, z: raw.z * scale };
+      const from = NAV_NODES[place];
+      const path = [{ x: from.x, z: from.z }, dest];
+      const remainingW = maxAwakeMs - awakeMs;
+      if (remainingW <= 0) break;
+      const walkWanted = Math.max(1000, Math.round((pathLength(path) / WALK_SPEED_UNITS_PER_SECOND) * 1000));
+      const walkMsW = Math.min(walkWanted, remainingW);
+      let nearest: PlaceId = place;
+      let best = Infinity;
+      for (const id of Object.keys(NAV_NODES) as PlaceId[]) {
+        const n = NAV_NODES[id];
+        const d = Math.hypot(n.x - dest.x, n.z - dest.z);
+        if (d < best) { best = d; nearest = id; }
+      }
+      push({ type: 'walk', startMs: cursor, endMs: cursor + walkMsW, place: nearest, path, thought: null });
+      cursor += walkMsW;
+      awakeMs += walkMsW;
+      place = nearest;
+      continue;
+    }
     const isGoTo = raw.type === 'go_to';
     const target = targetPlaceFor(raw, place, opts.projects);
     if (raw.type === 'go_to' && !target) continue;

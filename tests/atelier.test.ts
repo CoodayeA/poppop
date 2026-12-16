@@ -4,11 +4,12 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { openMemoryDb } from '../src/server/db';
 import * as repo from '../src/server/repo';
-import { validateCreation, validateObjectCreation, validateWebCreation } from '../src/server/atelier';
+import { injectCreationHeartbeat, validateCreation, validateObjectCreation, validateWebCreation } from '../src/server/atelier';
 import { getGrowthInfo, normalizeSkills, awardSkills, stageForXp } from '../src/server/growth';
 import type { Brain, BrainPrompts, CoreProposalBuildInput, ReflectionInput, WakeInput } from '../src/server/brain/types';
 import type { Identity, ReflectionResponse, WakeResponse } from '../src/shared/types';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
+import { buildApp } from '../src/server/server';
 import { makeRuntime } from './helpers';
 
 const html = '<!doctype html><html lang="en"><body><h1>Hello</h1><script>document.title="hi"</script></body></html>';
@@ -41,6 +42,24 @@ describe('atelier validation', () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(JSON.parse(result.data)).toMatchObject({ shapes: expect.any(Array) });
+  });
+
+  it('injects a heartbeat script before </body> exactly once', () => {
+    const injected = injectCreationHeartbeat(html);
+    expect(injected).toContain('poppopCreation');
+    expect(injected.indexOf('poppopCreation')).toBeLessThan(injected.toLowerCase().indexOf('</body>'));
+    expect(injectCreationHeartbeat(injected)).toBe(injected);
+    const noBody = injectCreationHeartbeat('<!doctype html><html><head></head></html>');
+    expect(noBody.trim().endsWith('</html>')).toBe(true);
+    expect(noBody).toContain('poppopCreation');
+  });
+
+  it('validates GLB mesh data and rejects non-GLB payloads', () => {
+    const glb = Buffer.concat([Buffer.from('glTF'), Buffer.from([2, 0, 0, 0]), Buffer.alloc(16)]);
+    const ok = validateCreation('mesh', glb.toString('base64'));
+    expect(ok.ok).toBe(true);
+    expect(validateCreation('mesh', Buffer.from('not a glb at all....').toString('base64')).ok).toBe(false);
+    expect(validateCreation('mesh', '!!!not-base64!!!').ok).toBe(false);
   });
 
   it('rejects invalid object specs', () => {
@@ -286,5 +305,62 @@ describe('runtime atelier integration', () => {
       db.close();
     }
   });
+});
 
+describe('creation error reporting', () => {
+  it('records a web-window failure once per hour so the creature can revise it', () => {
+    const { runtime, db } = makeRuntime();
+    try {
+      const creation = repo.createCreationRecord(db, {
+        kind: 'web',
+        title: 'Broken window',
+        description: 'A window whose script throws.',
+        accent: '#88ccff',
+        anchor: { place: 'workshop', offsetX: 0, offsetZ: 0 },
+        data: html,
+      });
+
+      const first = runtime.reportCreationProblem(creation.id, 'ReferenceError: oops is not defined', '198.51.100.7');
+      expect(first.recorded).toBe(true);
+      const events = repo.listRecentEvents(db, 10);
+      expect(events.some((e) => e.summary.includes('Broken window'))).toBe(true);
+
+      const second = runtime.reportCreationProblem(creation.id, 'oops again', '198.51.100.8');
+      expect(second.recorded).toBe(false);
+    } finally {
+      runtime.stop();
+      db.close();
+    }
+  });
+});
+
+describe('mesh creation serving', () => {
+  it('serves stored GLB bytes at the mesh endpoint with a versioned etag', async () => {
+    const { runtime, db } = makeRuntime();
+    const app = await buildApp(runtime);
+    try {
+      const glb = Buffer.concat([Buffer.from('glTF'), Buffer.from([2, 0, 0, 0]), Buffer.alloc(24, 7)]);
+      const creation = repo.createCreationRecord(db, {
+        kind: 'mesh',
+        title: 'A dragon',
+        description: 'Sculpted to order.',
+        accent: '#88cc66',
+        anchor: { place: 'garden', offsetX: 1, offsetZ: 0 },
+        data: glb.toString('base64'),
+      });
+      const pub = repo.toPublicCreation(creation);
+      expect(pub.meshUrl).toBe(`/api/creations/${creation.id}/mesh`);
+      expect(pub.renderUrl).toBeNull();
+
+      const res = await app.inject({ method: 'GET', url: pub.meshUrl! });
+      expect(res.statusCode).toBe(200);
+      expect(res.headers['content-type']).toContain('model/gltf-binary');
+      expect(res.headers.etag).toBe(`"${creation.id}-v1"`);
+      expect(Buffer.from(res.rawPayload).subarray(0, 4).toString()).toBe('glTF');
+    } finally {
+      await app.close();
+      runtime.stop();
+      db.close();
+    }
+  });
 });

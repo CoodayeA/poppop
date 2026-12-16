@@ -44,6 +44,13 @@ export interface Config {
   federationRelayUrl: string;
   federationDirectoryUrl: string;
   federationAllowLocalhost: boolean;
+  /** Operator opt-in for /api/dev/* agent control endpoints (state, wake trigger, wake injection). */
+  devApiEnabled: boolean;
+  /** Text-to-3D generation provider for creature "mesh" creations. 'off' falls back to primitives. */
+  ai3dProvider: 'off' | 'meshy' | 'tripo';
+  ai3dApiKey: string;
+  ai3dBaseUrl: string;
+  ai3dModel: string;
 }
 
 const envSchema = z.object({
@@ -86,6 +93,11 @@ const envSchema = z.object({
   FEDERATION_RELAY_URL: z.string().default(''),
   FEDERATION_DIRECTORY_URL: z.string().default(''),
   FEDERATION_ALLOW_LOCALHOST: z.enum(['0', '1', 'true', 'false']).default('0'),
+  DEV_API_ENABLED: z.enum(['0', '1', 'true', 'false']).default('0'),
+  AI3D_PROVIDER: z.enum(['off', 'meshy', 'tripo']).default('off'),
+  AI3D_API_KEY: z.string().default(''),
+  AI3D_BASE_URL: z.string().default(''),
+  AI3D_MODEL: z.string().default(''),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -155,5 +167,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     federationRelayUrl: e.FEDERATION_RELAY_URL.trim().replace(/\/$/, ''),
     federationDirectoryUrl: e.FEDERATION_DIRECTORY_URL.trim().replace(/\/$/, ''),
     federationAllowLocalhost: e.FEDERATION_ALLOW_LOCALHOST === '1' || e.FEDERATION_ALLOW_LOCALHOST === 'true',
+    devApiEnabled: e.DEV_API_ENABLED === '1' || e.DEV_API_ENABLED === 'true',
+    ai3dProvider: e.AI3D_PROVIDER,
+    ai3dApiKey: e.AI3D_API_KEY.trim(),
+    ai3dBaseUrl: e.AI3D_BASE_URL.trim().replace(/\/$/, ''),
+    ai3dModel: e.AI3D_MODEL.trim(),
   };
 }

@@ -5953,3 +5953,40 @@ textarea:focus-visible {
   gap: 6px;
   margin-top: 6px;
 }
+
+.walk-stick {
+  position: fixed;
+  left: 22px;
+  bottom: 96px;
+  z-index: 20;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(56, 46, 34, 0.35);
+  background: rgba(251, 246, 234, 0.35);
+  touch-action: none;
+}
+
+.walk-stick-nub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(251, 246, 234, 0.9);
+  border: 1.5px solid rgba(56, 46, 34, 0.4);
+  box-shadow: 0 6px 14px rgba(8, 14, 11, 0.2);
+  pointer-events: none;
+}
+
+.tie-chip {
+  margin-left: 8px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(143, 174, 107, 0.18);
+  border: 1px solid rgba(82, 69, 50, 0.3);
+  font-size: 0.68rem;
+  font-weight: 600;
+  white-space: nowrap;
+}

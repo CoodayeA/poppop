@@ -38,6 +38,9 @@ interface WorldCanvasProps {
   onSelectPet?: () => void;
   onMinimapUpdate?: (state: MinimapState) => void;
   onWhistle?: () => void;
+  touchMove?: { x: number; y: number } | null;
+  spawnPicking?: boolean;
+  onSpawnPoint?: (point: { x: number; z: number }) => void;
 }
 
 export function WorldCanvas({
@@ -73,6 +76,9 @@ export function WorldCanvas({
   onSelectPet,
   onMinimapUpdate,
   onWhistle,
+  touchMove = null,
+  spawnPicking = false,
+  onSpawnPoint,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
@@ -93,6 +99,7 @@ export function WorldCanvas({
     onSelectPet,
     onMinimapUpdate,
     onWhistle,
+    onSpawnPoint,
   });
   callbacksRef.current = {
     onSelectNote,
@@ -111,6 +118,7 @@ export function WorldCanvas({
     onSelectPet,
     onMinimapUpdate,
     onWhistle,
+    onSpawnPoint,
   };
   const [failed, setFailed] = useState(false);
   const gazeRef = useRef<GazeMode | null>(gaze);
@@ -140,6 +148,7 @@ export function WorldCanvas({
         onSelectPet: () => callbacksRef.current.onSelectPet?.(),
         onMinimapUpdate: (state) => callbacksRef.current.onMinimapUpdate?.(state),
         onWhistle: () => callbacksRef.current.onWhistle?.(),
+        onSpawnPoint: (point) => callbacksRef.current.onSpawnPoint?.(point),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -208,6 +217,14 @@ export function WorldCanvas({
   useEffect(() => {
     if (whistleSeq > 0) sceneRef.current?.whistle();
   }, [whistleSeq]);
+
+  useEffect(() => {
+    sceneRef.current?.setTouchMove(touchMove);
+  }, [touchMove]);
+
+  useEffect(() => {
+    sceneRef.current?.setSpawnPicking(spawnPicking);
+  }, [spawnPicking]);
 
   useEffect(() => {
     sceneRef.current?.setVisitors(visitors);

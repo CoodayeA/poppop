@@ -139,4 +139,30 @@ describe('simulation', () => {
     expect(toPublicAct(walk).label).toContain('Still Pond');
     expect(positions.length).toBeGreaterThan(0);
   });
+
+  it('resolves wander_to as a direct walk clamped to the land radius', () => {
+    const now = new Date('2026-12-14T12:00:00.000Z');
+    const resolved = resolvePlan(
+      [
+        { type: 'wander_to', x: 4, z: 3 },
+        { type: 'idle', duration: 30 },
+      ],
+      { now, currentPlace: 'hollow', maxPlanSeconds: 1200, maxSleepSeconds: 28800, projects: [], landRadius: 14 },
+    );
+    const walk = resolved.acts[0];
+    expect(walk.type).toBe('walk');
+    expect(walk.path?.[walk.path.length - 1]).toEqual({ x: 4, z: 3 });
+    expect(resolved.acts[1].type).toBe('idle');
+
+    const far = resolvePlan([{ type: 'wander_to', x: 500, z: 500 }], {
+      now,
+      currentPlace: 'hollow',
+      maxPlanSeconds: 1200,
+      maxSleepSeconds: 28800,
+      projects: [],
+      landRadius: 14,
+    });
+    const end = far.acts[0].path![far.acts[0].path!.length - 1];
+    expect(Math.hypot(end.x, end.z)).toBeLessThanOrEqual(14 * 0.92 + 0.01);
+  });
 });

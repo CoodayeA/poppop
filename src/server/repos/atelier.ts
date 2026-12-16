@@ -217,6 +217,7 @@ export function toPublicCreation(record: CreationRecord): Creation {
     version: record.version,
     spec,
     renderUrl: record.kind === 'web' ? `/api/creations/${record.id}/render` : null,
+    meshUrl: record.kind === 'mesh' ? `/api/creations/${record.id}/mesh` : null,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };

@@ -7,7 +7,7 @@ import { Hub } from '../src/server/hub';
 import * as repo from '../src/server/repo';
 import { Runtime } from '../src/server/runtime';
 import { buildApp } from '../src/server/server';
-import { SKETCH_COLORS } from '../src/shared/catalog';
+import { PLACES, SKETCH_COLORS } from '../src/shared/catalog';
 import { makeRuntime, testConfig } from './helpers';
 
 describe('Phase 3 rich interactions (sketches, nudges, reactions, bench talk)', () => {
@@ -61,6 +61,9 @@ describe('Phase 3 rich interactions (sketches, nudges, reactions, bench talk)', 
       expect(first.statusCode).toBe(201);
       expect(first.json().kind).toBe('chime');
 
+      const whistle = runtime.sendNudge({ kind: 'whistle', visitorName: 'Leo', actorKey: 'whistle-actor' });
+      expect(whistle.kind).toBe('whistle');
+
       const second = await app.inject({
         method: 'POST',
         url: '/api/nudges',
@@ -74,8 +77,8 @@ describe('Phase 3 rich interactions (sketches, nudges, reactions, bench talk)', 
         creature,
         state: { place: creature.favoritePlace, mood: 'calm', weather: 'clear', watchers: 1 },
       });
-      expect(wake.input.unseenNudges).toHaveLength(1);
-      expect(wake.unseenNudgeIds).toEqual([first.json().id]);
+      expect(wake.input.unseenNudges).toHaveLength(2);
+      expect(wake.unseenNudgeIds).toEqual([first.json().id, whistle.id]);
 
       repo.markNudgesSeen(db, wake.unseenNudgeIds);
       const wake2 = assembleWakeContext({
@@ -214,6 +217,28 @@ describe('nudge request correlation route', () => {
       expect(wake.prompts.user).not.toContain('req-42_x');
     } finally {
       await app.close();
+      runtime.stop();
+      db.close();
+    }
+  });
+
+  it('places conjured objects at requested offsets and nudges collisions aside', () => {
+    const { runtime, db } = makeRuntime();
+    try {
+      const first = runtime.spawnPromptObject(
+        { prompt: 'a small stone lantern', place: 'garden', offsetX: 2, offsetZ: 1 },
+        '198.51.100.9',
+      );
+      expect(first.x).toBeCloseTo(PLACES.garden.feature.x + 2, 1);
+      expect(first.z).toBeCloseTo(PLACES.garden.feature.z + 1, 1);
+
+      const second = runtime.spawnPromptObject(
+        { prompt: 'a tiny wooden boat', place: 'garden', offsetX: 2, offsetZ: 1 },
+        '198.51.100.10',
+      );
+      const moved = Math.hypot(second.x - first.x, second.z - first.z);
+      expect(moved).toBeGreaterThan(0.8);
+    } finally {
       runtime.stop();
       db.close();
     }

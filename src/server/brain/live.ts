@@ -4,6 +4,7 @@ import type { Config } from '../config';
 import type { AtelierBuildInput, BenchReplyInput, BrainResult, Brain, BrainPrompts, CoreProposalBuildInput, CoreProposalDraft, ReflectionInput, VisitTurnInput, WakeInput } from './types';
 import type { BenchReplyResult, BrainUsage, VisitTurnResult } from '../../shared/types';
 import { LlmClient, type ChatMessage } from './llm';
+import { Ai3dClient } from '../ai3d';
 import { providerConfigFromAppConfig, type ResolvedProviderConfig } from './providers';
 import {
   benchReplySchema,
@@ -23,6 +24,7 @@ import { BrainValidationError, errorMessage } from './errors';
 export class LiveBrain implements Brain {
   readonly mode = 'live' as const;
   readonly model: string;
+  generateMesh?: Brain['generateMesh'];
   private readonly llm: LlmClient;
   private readonly provider: ResolvedProviderConfig;
 
@@ -34,6 +36,22 @@ export class LiveBrain implements Brain {
     this.provider = providerOverride ?? providerConfigFromAppConfig(config);
     this.model = this.provider.model;
     this.llm = new LlmClient(this.provider);
+    if (config.ai3dProvider !== 'off' && config.ai3dApiKey) {
+      const client = new Ai3dClient({
+        provider: config.ai3dProvider,
+        apiKey: config.ai3dApiKey,
+        baseUrl: config.ai3dBaseUrl || undefined,
+        model: config.ai3dModel || undefined,
+      });
+      this.generateMesh = async ({ prompt }) => {
+        const glb = await client.generate(prompt);
+        return {
+          data: glb.toString('base64'),
+          usage: { inputTokens: Math.ceil(prompt.length / 4), outputTokens: 1000 },
+          raw: '',
+        };
+      };
+    }
   }
 
   async genesis(): Promise<BrainResult<import('../../shared/types').Identity>> {

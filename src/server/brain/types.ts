@@ -44,6 +44,8 @@ export interface WakeInput {
   phase: 'night' | 'dawn' | 'morning' | 'afternoon' | 'dusk';
   weather: Weather;
   skyDescription?: string;
+  /** Occasion note (hatch-day milestone, solstice) when today is one; otherwise undefined. */
+  calendarNote?: string;
   watchers: number;
   place: string | null;
   mood: string | null;
@@ -190,6 +192,8 @@ export interface Brain {
   reflect(input: ReflectionInput, prompts: BrainPrompts): Promise<BrainResult<import('../../shared/types').ReflectionResponse>>;
   /** Build or revise an atelier creation, streaming raw content chunks when possible. */
   streamBuild?(input: AtelierBuildInput, onDelta: (delta: string) => void): Promise<BrainResult<string>>;
+  /** Generate a real 3D mesh (GLB, base64) from a text idea. Present only when AI3D is configured. */
+  generateMesh?(input: { prompt: string; title: string }): Promise<BrainResult<string>>;
   /** Draft a proposed full-file replacement for a core app file. Never applied automatically. */
   proposeCore?(input: CoreProposalBuildInput): Promise<BrainResult<CoreProposalDraft>>;
   /** Respond briefly while sitting at The Tea Bench with a visitor. */

@@ -317,7 +317,7 @@ export const MAX_NOTES_DISPLAYED = 16;
 // ---------------------------------------------------------------------------
 // Atelier, growth, and learning
 
-export const CREATION_KINDS = ['web', 'object'] as const;
+export const CREATION_KINDS = ['web', 'object', 'mesh'] as const;
 export type CreationKind = (typeof CREATION_KINDS)[number];
 
 export const CREATION_ACTIONS = ['create', 'revise', 'remove'] as const;
@@ -344,6 +344,7 @@ export type CreationAnimation = (typeof CREATION_ANIMATIONS)[number];
 
 export const MAX_OBJECT_SHAPES = 120;
 export const MAX_WEB_CREATION_BYTES = 96_000;
+export const MAX_MESH_CREATION_BYTES = 12 * 1024 * 1024;
 export const MAX_CREATION_OFFSET = 18;
 export const MAX_ACTIVE_CREATIONS = 80;
 export const MAX_LIBRARY_ENTRIES = 80;
@@ -592,7 +593,7 @@ export const REACTION_META: Record<ReactionKind, { label: string; glyph: string 
   spark: { label: 'Spark', glyph: '✨' },
 };
 
-export const NUDGE_KINDS = ['chime', 'lantern', 'ripple'] as const;
+export const NUDGE_KINDS = ['chime', 'lantern', 'ripple', 'whistle'] as const;
 export const NUDGE_REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export type NudgeKind = (typeof NUDGE_KINDS)[number];
 
@@ -600,6 +601,7 @@ export const NUDGE_META: Record<NudgeKind, { label: string; description: string 
   chime: { label: 'Ring the wind chime', description: 'a soft metallic shimmer under the old tree' },
   lantern: { label: 'Warm the lantern', description: 'a golden flare at the tea bench' },
   ripple: { label: 'Skip a pond ripple', description: 'a ring of light across still water' },
+  whistle: { label: 'Whistle softly', description: 'a hopeful little trill, hoping to be noticed' },
 };
 
 export const SKETCH_COLORS = ['#26231c', '#5f7d57', '#b4613e'] as const;

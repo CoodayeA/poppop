@@ -61,6 +61,19 @@ export class ResearchRunner {
       return;
     }
 
+    const researchReserved =
+      this.deps.brain.mode === 'live' && usesRemoteApi ? this.deps.budget.beginCall() : false;
+    if (this.deps.brain.mode === 'live' && usesRemoteApi && !researchReserved) {
+      repo.addEvent(this.deps.db, {
+        kind: 'research',
+        summary: 'Skipped reading for now because the hourly or daily budget is resting.',
+        source: 'tools',
+        ts: new Date().toISOString(),
+      });
+      this.deps.broadcastSnapshot();
+      return;
+    }
+
     try {
       const entries = await runResearch(this.deps.config, request);
       const finishedAt = new Date();
@@ -114,6 +127,8 @@ export class ResearchRunner {
         ts: new Date().toISOString(),
       });
       this.deps.broadcastSnapshot();
+    } finally {
+      if (researchReserved) this.deps.budget.endCall();
     }
   }
 }

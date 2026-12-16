@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { NAV_EDGES, NAV_NODES, distance } from '../../shared/nav';
 import { PLACES, type BiomeId, type NudgeKind, type PlaceId } from '../../shared/catalog';
 import type { WorldState } from '../../shared/types';
-import { canvasTexture, disposeObject3D, flatStandard, mulberry32, pick } from './utils';
+import { canvasTexture, disposeObject3D, flatStandard, luminanceNoiseTexture, mulberry32, pick } from './utils';
 import { LivingPond } from './living-pond';
 import type { SkyState } from '../../shared/world-clock';
 
@@ -272,6 +272,7 @@ export class Environment {
   readonly pondGroup = new THREE.Group();
   private readonly livingPond: LivingPond;
   private readonly seasonalMaterials: { material: THREE.MeshStandardMaterial; color: THREE.Color; roughness: number }[] = [];
+  private tuftTimeUniform: { value: number } | null = null;
   private pondMaterial: THREE.MeshStandardMaterial | null = null;
   private readonly stormGlass = new THREE.Group();
   private readonly theme: BiomeTheme;
@@ -345,8 +346,12 @@ export class Environment {
 
   private buildIsland(): void {
     const R = this.landRadius;
-    const grass = flatStandard(this.turfOverride ?? this.theme.turfTop);
-    const earth = flatStandard(this.earthOverride ?? this.theme.earth);
+    const grass = flatStandard(this.turfOverride ?? this.theme.turfTop, {
+      map: luminanceNoiseTexture(41 + this.seedOffset, 7),
+    });
+    const earth = flatStandard(this.earthOverride ?? this.theme.earth, {
+      map: luminanceNoiseTexture(97 + this.seedOffset, 4),
+    });
     const earthDark = flatStandard(this.theme.earthDark);
     const rock = flatStandard(this.theme.rock);
 
@@ -494,6 +499,28 @@ export class Environment {
     const tuftGeo = new THREE.ConeGeometry(0.1, 0.32, 4);
     tuftGeo.translate(0, 0.16, 0);
     const tuftMat = flatStandard(this.theme.tuft);
+    // Wind sway: bend tips by instance world position so neighbouring tufts don't move in lockstep.
+    const tuftTime = { value: 0 };
+    this.tuftTimeUniform = tuftTime;
+    tuftMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTime = tuftTime;
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float uTime;')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+          #ifdef USE_INSTANCING
+            vec3 iPos = vec3(instanceMatrix[3][0], instanceMatrix[3][1], instanceMatrix[3][2]);
+          #else
+            vec3 iPos = vec3(0.0);
+          #endif
+          float swayAmt = smoothstep(0.04, 0.32, transformed.y);
+          float swayPhase = iPos.x * 1.7 + iPos.z * 2.3;
+          transformed.x += sin(uTime * 1.6 + swayPhase) * 0.045 * swayAmt;
+          transformed.z += cos(uTime * 1.25 + swayPhase) * 0.03 * swayAmt;`,
+        );
+    };
+    tuftMat.customProgramCacheKey = () => 'poppop-tuft-sway';
     const tuftCount = Math.min(540, Math.round(260 * (R / 14)));
     const tufts = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftCount);
     let placed = 0;
@@ -535,6 +562,12 @@ export class Environment {
     let fGuard = 0;
     const baseAccent = this.theme.accentStyle === 'autumn_leaves' || this.theme.accentStyle === 'sakura' ? 36 : 26;
     const accentTarget = Math.min(72, Math.round(baseAccent * (R / 14)));
+    const flowerSpots: { x: number; z: number; color: string; scale: number }[] = [];
+    const flakeSpots: { x: number; z: number; color: string; scale: number; rot: number }[] = [];
+    const coneSpots: {
+      x: number; y: number; z: number; color: string;
+      sx: number; sy: number; sz: number; rx: number; ry: number; rz: number;
+    }[] = [];
     while (accentCount < accentTarget && fGuard < 2600) {
       fGuard += 1;
       const angle = flowerRand() * Math.PI * 2;
@@ -545,14 +578,7 @@ export class Environment {
       const color = pick(flowerRand, this.theme.flowerColors);
 
       if (this.theme.accentStyle === 'autumn_leaves' || this.theme.accentStyle === 'sakura') {
-        const flake = new THREE.Mesh(
-          new THREE.CircleGeometry(0.14 + flowerRand() * 0.1, 5),
-          flatStandard(color, { side: THREE.DoubleSide }),
-        );
-        flake.rotation.x = -Math.PI / 2;
-        flake.rotation.z = flowerRand() * Math.PI * 2;
-        flake.position.set(x, 0.028, z);
-        this.root.add(flake);
+        flakeSpots.push({ x, z, color, scale: 0.14 + flowerRand() * 0.1, rot: flowerRand() * Math.PI * 2 });
       } else if (this.theme.accentStyle === 'glow_mushrooms') {
         const gMat = new THREE.MeshStandardMaterial({
           color,
@@ -567,29 +593,79 @@ export class Environment {
         cap.position.set(x, 0.18, z);
         this.root.add(cap);
       } else if (this.theme.accentStyle === 'coastal') {
-        const shell = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.22, 6), flatStandard(color));
-        shell.position.set(x, 0.07, z);
-        shell.rotation.set(Math.PI / 2.2, flowerRand() * Math.PI * 2, 0);
-        this.root.add(shell);
+        coneSpots.push({
+          x, y: 0.07, z, color, sx: 1.1, sy: 0.22, sz: 1,
+          rx: Math.PI / 2.2, ry: flowerRand() * Math.PI * 2, rz: 0,
+        });
       } else if (this.theme.accentStyle === 'alpine') {
-        const shard = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.34 + flowerRand() * 0.16, 5), flatStandard(color));
-        shard.position.set(x, 0.16, z);
-        shard.rotation.z = (flowerRand() - 0.5) * 0.35;
-        this.root.add(shard);
+        coneSpots.push({
+          x, y: 0, z, color, sx: 1, sy: 0.34 + flowerRand() * 0.16, sz: 1,
+          rx: 0, ry: 0, rz: (flowerRand() - 0.5) * 0.35,
+        });
       } else {
-        const flowerGroup = new THREE.Group();
-        flowerGroup.position.set(x, 0, z);
-        const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.35, 4), flatStandard('#5f8548'));
-        stem.position.y = 0.17;
-        stem.castShadow = false;
-        flowerGroup.add(stem);
-        const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.1, 0), flatStandard(color));
-        head.position.y = 0.38;
-        head.castShadow = false;
-        flowerGroup.add(head);
-        this.root.add(flowerGroup);
+        flowerSpots.push({ x, z, color, scale: 0.85 + flowerRand() * 0.3 });
       }
       accentCount += 1;
+    }
+
+    // Ground accents as instanced meshes (one draw call per kind instead of per item).
+    const accentDummy = new THREE.Object3D();
+    if (flowerSpots.length > 0) {
+      const stemGeo = new THREE.CylinderGeometry(0.018, 0.025, 0.35, 4);
+      stemGeo.translate(0, 0.17, 0);
+      const stems = new THREE.InstancedMesh(stemGeo, flatStandard('#5f8548'), flowerSpots.length);
+      const headGeo = new THREE.IcosahedronGeometry(0.1, 0);
+      headGeo.translate(0, 0.38, 0);
+      const heads = new THREE.InstancedMesh(headGeo, flatStandard('#ffffff'), flowerSpots.length);
+      flowerSpots.forEach((spot, i) => {
+        accentDummy.position.set(spot.x, 0, spot.z);
+        accentDummy.rotation.set(0, 0, 0);
+        accentDummy.scale.setScalar(spot.scale);
+        accentDummy.updateMatrix();
+        stems.setMatrixAt(i, accentDummy.matrix);
+        heads.setMatrixAt(i, accentDummy.matrix);
+        heads.setColorAt(i, new THREE.Color(spot.color));
+      });
+      stems.instanceMatrix.needsUpdate = true;
+      heads.instanceMatrix.needsUpdate = true;
+      if (heads.instanceColor) heads.instanceColor.needsUpdate = true;
+      this.root.add(stems, heads);
+    }
+    if (flakeSpots.length > 0) {
+      const flakes = new THREE.InstancedMesh(
+        new THREE.CircleGeometry(1, 5),
+        flatStandard('#ffffff', { side: THREE.DoubleSide }),
+        flakeSpots.length,
+      );
+      flakeSpots.forEach((spot, i) => {
+        accentDummy.position.set(spot.x, 0.028, spot.z);
+        accentDummy.rotation.set(-Math.PI / 2, 0, spot.rot);
+        accentDummy.scale.setScalar(spot.scale);
+        accentDummy.updateMatrix();
+        flakes.setMatrixAt(i, accentDummy.matrix);
+        flakes.setColorAt(i, new THREE.Color(spot.color));
+      });
+      flakes.instanceMatrix.needsUpdate = true;
+      if (flakes.instanceColor) flakes.instanceColor.needsUpdate = true;
+      flakes.receiveShadow = true;
+      this.root.add(flakes);
+    }
+    if (coneSpots.length > 0) {
+      const coneGeo = new THREE.ConeGeometry(0.11, 1, 5);
+      coneGeo.translate(0, 0.5, 0);
+      const cones = new THREE.InstancedMesh(coneGeo, flatStandard('#ffffff'), coneSpots.length);
+      coneSpots.forEach((spot, i) => {
+        accentDummy.position.set(spot.x, spot.y, spot.z);
+        accentDummy.rotation.set(spot.rx, spot.ry, spot.rz);
+        accentDummy.scale.set(spot.sx, spot.sy, spot.sz);
+        accentDummy.updateMatrix();
+        cones.setMatrixAt(i, accentDummy.matrix);
+        cones.setColorAt(i, new THREE.Color(spot.color));
+      });
+      cones.instanceMatrix.needsUpdate = true;
+      if (cones.instanceColor) cones.instanceColor.needsUpdate = true;
+      cones.receiveShadow = true;
+      this.root.add(cones);
     }
 
     // Scattered rocks (coastal adds driftwood logs).
@@ -676,6 +752,7 @@ export class Environment {
         transparent: true,
         opacity: 0.88,
         flatShading: true,
+        envMapIntensity: 1.4,
       }),
     );
     water.position.y = 0.04;
@@ -692,6 +769,7 @@ export class Environment {
         metalness: 0.35,
         transparent: true,
         opacity: 0.55,
+        envMapIntensity: 1.6,
       }),
     );
     innerWater.rotation.x = -Math.PI / 2;
@@ -1381,9 +1459,11 @@ export class Environment {
   }
 
   triggerNudge(kind: NudgeKind): void {
-    const place: PlaceId = kind === 'chime' ? 'old_tree' : kind === 'lantern' ? 'bench' : 'pond';
+    const place: PlaceId =
+      kind === 'chime' ? 'old_tree' : kind === 'lantern' ? 'bench' : kind === 'whistle' ? 'hollow' : 'pond';
     const target = PLACES[place].feature;
-    const color = kind === 'chime' ? '#f5df9c' : kind === 'lantern' ? '#ffb75e' : '#8ed0dc';
+    const color =
+      kind === 'chime' ? '#f5df9c' : kind === 'lantern' ? '#ffb75e' : kind === 'whistle' ? '#f4cf7a' : '#8ed0dc';
     this.triggerPulseAt(target.x, target.z, color);
   }
 
@@ -1447,6 +1527,7 @@ export class Environment {
   leapPond(nowMs: number, key: string, species?: import('../../shared/pond').PondSpecies | null): void { this.livingPond.leap(nowMs, key, species); }
 
   update(elapsed: number, night: number, weather: 'clear' | 'rain', dt = 0.016, nowMs = Date.now()): void {
+    if (this.tuftTimeUniform) this.tuftTimeUniform.value = elapsed;
     this.livingPond.update(nowMs);
     const lightFactor = 0.12 + Math.max(0, night) * 0.95;
     for (const { light, base } of this.nightLights) {

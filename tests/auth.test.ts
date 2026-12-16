@@ -95,4 +95,32 @@ describe('local accounts & session cookies', () => {
       rmSync(dataDir, { recursive: true, force: true });
     }
   });
+
+  it('promotes only one of two concurrent first registrations to admin', async () => {
+    const dataDir = mkdtempSync(path.join(tmpdir(), 'poppop-auth-race-'));
+    const config = testConfig({
+      dataDir,
+      deploymentMode: 'multi',
+      masterEncryptionKey: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+    });
+    const manager = new ClearingManager(config);
+    manager.start();
+    const app = await buildApp(manager);
+    try {
+      const payload = (name: string) => ({
+        method: 'POST' as const,
+        url: '/api/auth/register',
+        payload: { username: name, email: `${name}@example.com`, password: 'password123' },
+      });
+      const [a, b] = await Promise.all([app.inject(payload('first_a')), app.inject(payload('first_b'))]);
+      expect(a.statusCode).toBe(201);
+      expect(b.statusCode).toBe(201);
+      const roles = [a.json().user.role, b.json().user.role].sort();
+      expect(roles).toEqual(['admin', 'user']);
+    } finally {
+      await app.close();
+      manager.stop();
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
 });

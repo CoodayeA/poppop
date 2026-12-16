@@ -224,6 +224,7 @@ export async function testProviderConnection(
         stream: false,
       }),
       signal: controller.signal,
+      redirect: 'manual',
     });
     const latencyMs = Date.now() - startedAt;
     if (!response.ok) {

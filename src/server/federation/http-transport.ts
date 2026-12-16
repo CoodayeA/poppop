@@ -83,6 +83,7 @@ export class FederatedSocialTransport implements SocialTransport {
       const res = await fetch(`${origin}/api/federation/actors/${encodeURIComponent(slug)}`, {
         headers: { accept: 'application/json' },
         signal: AbortSignal.timeout(10_000),
+        redirect: 'manual',
       });
       if (!res.ok) {
         throw new HttpError(res.status, 'neighbor_not_found', `Remote neighbor "@${clean}" unavailable.`);
@@ -111,6 +112,7 @@ export class FederatedSocialTransport implements SocialTransport {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(envelope),
           signal: AbortSignal.timeout(15_000),
+          redirect: 'manual',
         });
         const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
         if (!res.ok) {
@@ -163,6 +165,7 @@ export class FederatedSocialTransport implements SocialTransport {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify(envelope),
           signal: AbortSignal.timeout(15_000),
+          redirect: 'manual',
         });
         const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
         if (!res.ok) {

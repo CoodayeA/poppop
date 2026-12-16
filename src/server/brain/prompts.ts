@@ -47,6 +47,7 @@ function wakeSchemaExample(proposalsEnabled: boolean, epoch: EvolutionEpoch): st
     `  "thought": "one inner thought, at most 240 characters"`,
     `  "plan": [
     { "type": "go_to", "place": "pond" },
+    { "type": "wander_to", "x": 4, "z": -3 },
     { "type": "idle", "at": "pond", "duration": 120, "thought": "optional inner line" },
     { "type": "sleep", "duration": 3600, "at": "hollow" }
   ]`,
@@ -369,6 +370,7 @@ Your atelier
 ${scopeText}
 - An interactive "web" creation is a self-contained HTML/CSS/JS window visitors can open (games, instruments, little sketches, simulations).
 - A "3D object" creation is built from up to 120 primitive shapes (box, sphere, cone, cylinder, torus, icosa, octa, dodeca, ring, capsule, plane, wedge roofs) with gentle motion and lights.
+- A "mesh" creation asks the model-maker to sculpt a real 3D model from your idea — use it when the piece must truly look the part (a dragon, a computer, a statue of yourself). It is slower than primitives; if no model-maker is configured it falls back to a primitive build automatically.
 - Use the top-level "atelier" field (at most one per waking):
   - Near a landmark: {"action":"create","kind":"web"|"object","title":"...","idea":"what you want crafted","place":"<place id>","offset_x":0,"offset_y":0,"offset_z":0,"accent":"#rrggbb"}${
     epoch >= 2
@@ -387,6 +389,7 @@ function buildWorldEditPromptBlock(epoch: EvolutionEpoch): string {
     `- Dig a subterranean cavern or tunnel beneath the clearing: {"action":"dig","name":"Crystal Grotto","description":"...","x":-6,"z":5,"depth":7,"radius":4,"glow_color":"#6fd6c8","has_stairs":true,"has_crystal":true}`,
     `- Sculpt terrain (${SCULPT_SUBKINDS.join(', ')}): {"action":"sculpt","subkind":"hill","name":"Sunset Knolls","x":16,"z":12,"radius":5,"height":4}`,
     `- Remove a previously created land feature: {"action":"remove_feature","feature_id":N}`,
+    `- Move, resize, recolor, or rename an existing feature (its [id] is listed in your world notes): {"action":"move_feature","feature_id":N,"x":20,"z":6} / {"action":"resize_feature","feature_id":N,"radius":8,"height":6} / {"action":"recolor_feature","feature_id":N,"color":"#88ccff","secondary_color":"#334455"} / {"action":"rename_feature","feature_id":N,"name":"New Name"}`,
   ];
 
   if (epoch >= 3) {
@@ -538,7 +541,7 @@ export function buildWakeUserPrompt(input: WakeInput): string {
     ? `You just opened your eyes. The attached pictures, in order, are: ${input.gazeFrames.map((frame) => `${frame.angle} — ${frame.caption}`).join('; ')}. Things you notice in them can become memories, worries, ideas, or things to make.`
     : 'You have not opened your eyes this waking; you are working from memory and description.';
 
-  return `Current moment: ${input.localTimeLabel} (${input.phase}); weather: ${input.skyDescription ?? input.weather}; visitors watching: ${input.watchers}. You are at: ${input.place ?? 'the middle of the clearing'}. Your current mood: ${input.mood ?? 'unsettled but alive'}.
+  return `Current moment: ${input.localTimeLabel} (${input.phase}); weather: ${input.skyDescription ?? input.weather}; visitors watching: ${input.watchers}. You are at: ${input.place ?? 'the middle of the clearing'}. Your current mood: ${input.mood ?? 'unsettled but alive'}.${input.calendarNote ? ` ${input.calendarNote}` : ''}
 ${gazeNote}
 
 Who you have become lately:

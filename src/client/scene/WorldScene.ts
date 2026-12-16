@@ -10,6 +10,7 @@ import { VisitorWispsMesh } from './visitors';
 import { clearingAudio } from '../lib/audio';
 import type { DreamScene } from '../../shared/dreams';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
 import type { Creation, NudgeEvent, Vec2, VisitorWisp, Weather, WorldFeature, WorldSnapshot } from '../../shared/types';
@@ -46,6 +47,7 @@ export interface WorldSceneCallbacks {
   onSelectPet?: () => void;
   onMinimapUpdate?: (state: MinimapState) => void;
   onWhistle?: () => void;
+  onSpawnPoint?: (point: { x: number; z: number }) => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -181,6 +183,22 @@ export class WorldScene {
   private walkLandRadius = 14;
   private readonly keysDown = new Set<string>();
   private walkDragLast: { x: number; y: number } | null = null;
+  private touchMove: { x: number; y: number } | null = null;
+
+  /** Virtual joystick vector from the touch UI (x: strafe, y: forward/back). */
+  setTouchMove(move: { x: number; y: number } | null): void {
+    this.touchMove = move;
+  }
+
+  private spawnPicking = false;
+  private creationPopId: number | null = null;
+  private creationPopT = 1;
+
+  /** When active, the next ground click reports a conjure placement point instead of selecting. */
+  setSpawnPicking(picking: boolean): void {
+    this.spawnPicking = picking;
+    this.renderer.domElement.style.cursor = picking ? 'crosshair' : '';
+  }
   private savedOrbitCam: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
   private minimapAcc = 0;
 
@@ -203,6 +221,11 @@ export class WorldScene {
   private elapsed = 0;
   private raf = 0;
   private disposed = false;
+  private readonly basePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  private baseShadowSize = 2048;
+  private qualityTier = 0;
+  private frameEmaMs = 16;
+  private qualityFrames = 0;
   private pointerDown: PointerDown | null = null;
   private lastPondSighting = '';
   private hoverQueued = false;
@@ -212,7 +235,7 @@ export class WorldScene {
     private readonly callbacks: WorldSceneCallbacks,
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(this.basePixelRatio);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -222,6 +245,17 @@ export class WorldScene {
     this.container.appendChild(this.renderer.domElement);
 
     this.scene.fog = new THREE.Fog(0xcfdde0, 52, 240);
+
+    // Soft image-based lighting so water/glass/metal accents have something to reflect.
+    // Kept subtle: the flat-shaded toy look goes muddy at full intensity.
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.scene.environmentIntensity = 0.32;
+      pmrem.dispose();
+    } catch (error) {
+      console.warn('[poppop] environment lighting unavailable:', error);
+    }
 
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 700);
     this.camera.position.set(2.2, 14.2, 25.4);
@@ -249,7 +283,10 @@ export class WorldScene {
     this.sunLight = new THREE.DirectionalLight(0xfff1cf, 2.4);
     this.sunLight.position.set(-12, 21, 14);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const lowCores = (navigator.hardwareConcurrency ?? 8) <= 4;
+    this.baseShadowSize = coarsePointer || lowCores ? 1024 : 2048;
+    this.sunLight.shadow.mapSize.set(this.baseShadowSize, this.baseShadowSize);
     this.sunLight.shadow.camera.left = -17;
     this.sunLight.shadow.camera.right = 17;
     this.sunLight.shadow.camera.top = 17;
@@ -580,7 +617,7 @@ export class WorldScene {
         creation.title,
         creation.accent,
         creation.anchor,
-        creation.spec,
+        // spec is excluded: creation.version bumps on every content change.
       ]),
     );
     if (creationsSig !== this.creationsSig) {
@@ -903,11 +940,14 @@ export class WorldScene {
   }
 
   private emitMinimap(): void {
+    const orbit = this.cameraMode !== 'walk';
     this.callbacks.onMinimapUpdate?.({
       mode: this.cameraMode,
-      playerX: this.walkPos.x,
-      playerZ: this.walkPos.z,
-      playerYaw: this.walkYaw,
+      playerX: orbit ? this.controls.target.x : this.walkPos.x,
+      playerZ: orbit ? this.controls.target.z : this.walkPos.z,
+      playerYaw: orbit
+        ? Math.atan2(this.camera.position.x - this.controls.target.x, this.camera.position.z - this.controls.target.z)
+        : this.walkYaw,
       creatureX: this.current.x,
       creatureZ: this.current.z,
       creatureName: this.creature?.record.name ?? 'PopPop',
@@ -969,6 +1009,10 @@ export class WorldScene {
 
   triggerNudge(kind: NudgeKind, event?: NudgeEvent): void {
     this.env.triggerNudge(kind);
+    if (kind === 'whistle') {
+      this.creature?.triggerWave();
+      this.env.triggerPulseAt(this.current.x, this.current.z, '#f4cf7a');
+    }
     if (kind === 'ripple') this.env.leapPond(event ? Date.parse(event.createdAt) : Date.now() + this.serverClockOffset,
       event ? `nudge:${event.id}` : `local:${Date.now()}`, event?.pondSpecies);
   }
@@ -1118,6 +1162,16 @@ export class WorldScene {
       }
       this.creature.update(this.elapsed, dt, worldNow);
     }
+    if (this.creationPopId !== null && this.creationsGroup) {
+      this.creationPopT = Math.min(1, this.creationPopT + dt * 1.8);
+      const popScale = 1 + Math.sin(this.creationPopT * Math.PI) * 0.16;
+      for (const child of this.creationsGroup.children) {
+        if (child.userData?.kind === 'creation' && child.userData?.id === this.creationPopId) {
+          child.scale.setScalar(popScale);
+        }
+      }
+      if (this.creationPopT >= 1) this.creationPopId = null;
+    }
     this.guestCreature?.update(this.elapsed, dt);
     if (this.dreamWorld.isOpen()) {
       this.dreamWorld.update(this.elapsed, dt);
@@ -1181,6 +1235,11 @@ export class WorldScene {
       if (this.keysDown.has('a')) move.sub(right);
       if (this.keysDown.has('arrowleft')) this.walkYaw += 1.9 * dt;
       if (this.keysDown.has('arrowright')) this.walkYaw -= 1.9 * dt;
+      if (this.touchMove) {
+        move.addScaledVector(forward, -this.touchMove.y);
+        move.addScaledVector(right, this.touchMove.x);
+        if (Math.abs(this.touchMove.x) > 0.55) this.walkYaw -= this.touchMove.x * 1.6 * dt;
+      }
       if (move.lengthSq() > 0.0001) {
         move.normalize().multiplyScalar(speed);
         const nx = this.walkPos.x + move.x;
@@ -1230,6 +1289,7 @@ export class WorldScene {
     }
     if (this.cameraMode !== 'walk') this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.updateAdaptiveQuality(dt);
     this.updateOverheads(dt);
     this.minimapAcc += dt;
     if (this.minimapAcc >= 0.12) {
@@ -1237,6 +1297,35 @@ export class WorldScene {
       this.emitMinimap();
     }
   };
+
+  /** Steps pixel ratio / shadow resolution down on slow frames, back up when headroom returns. */
+  private updateAdaptiveQuality(dt: number): void {
+    this.frameEmaMs = this.frameEmaMs * 0.95 + dt * 1000 * 0.05;
+    this.qualityFrames += 1;
+    if (this.qualityFrames < 90) return;
+    this.qualityFrames = 0;
+    const ratios = [
+      this.basePixelRatio,
+      Math.min(this.basePixelRatio, 1.5),
+      Math.min(this.basePixelRatio, 1.25),
+      1,
+    ];
+    const shadows = [this.baseShadowSize, Math.min(this.baseShadowSize, 1024), 1024, 512];
+    let next = this.qualityTier;
+    if (this.frameEmaMs > 26 && next < 3) next += 1;
+    else if (this.frameEmaMs < 12.5 && next > 0) next -= 1;
+    if (next === this.qualityTier) return;
+    this.qualityTier = next;
+    this.renderer.setPixelRatio(ratios[next]);
+    const size = shadows[next];
+    if (this.sunLight.shadow.mapSize.x !== size) {
+      this.sunLight.shadow.mapSize.set(size, size);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+  }
 
   private updateOverheads(dt: number): void {
     for (let i = this.highlights.length - 1; i >= 0; i -= 1) {
@@ -1391,6 +1480,19 @@ export class WorldScene {
       this.callbacks.onDreamChime?.(count);
       return;
     }
+    if (this.spawnPicking) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((clientX - rect.left) / rect.width) * 2 - 1,
+        -((clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const hitPt = new THREE.Vector3();
+      if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hitPt)) {
+        this.callbacks.onSpawnPoint?.({ x: hitPt.x, z: hitPt.z });
+      }
+      return;
+    }
     const clickables = this.currentClickables();
     if (clickables.length === 0) return;
     const rect = this.renderer.domElement.getBoundingClientRect();
@@ -1405,7 +1507,11 @@ export class WorldScene {
       if (!interactive) continue;
       if (interactive.kind === 'note') this.callbacks.onSelectNote(interactive.id);
       else if (interactive.kind === 'offering') this.callbacks.onSelectOffering(interactive.id);
-      else if (interactive.kind === 'creation') this.callbacks.onSelectCreation(interactive.id);
+      else if (interactive.kind === 'creation') {
+        this.creationPopId = interactive.id;
+        this.creationPopT = 0;
+        this.callbacks.onSelectCreation(interactive.id);
+      }
       else if (interactive.kind === 'bench') this.callbacks.onSelectBench?.();
       else if (interactive.kind === 'home') this.enterHome();
       else if (interactive.kind === 'pond') {

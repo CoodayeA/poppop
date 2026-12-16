@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { ClearingManager } from '../src/server/clearing-manager';
+import { generateEd25519Keypair } from '../src/server/crypto';
 import { FEDERATION_PROTOCOL, signEnvelope } from '../src/server/federation/protocol';
 import * as repo from '../src/server/repo';
 import { buildApp } from '../src/server/server';
@@ -163,6 +164,88 @@ describe('Phase 5 Open Ed25519 federation', () => {
       expect(visitRes.json().status).toBe('ended');
       expect(visitRes.json().turns.length).toBeGreaterThanOrEqual(4);
       expect(repo.getNeighbor(nodeB.manager.getClearing('beta')!.db, actorA.handle)?.visitsCount).toBe(1);
+    } finally {
+      await nodeA.app.close();
+      await nodeB.app.close();
+      nodeA.manager.stop();
+      nodeB.manager.stop();
+      rmSync(nodeA.dataDir, { recursive: true, force: true });
+      rmSync(nodeB.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects a first-contact envelope whose key does not match the claimed host actor', async () => {
+    const nodeA = await startNode('alpha', 0);
+    const nodeB = await startNode('beta', 0);
+    try {
+      const actorA = nodeA.manager.getLocalActorCard('alpha')!;
+      const attacker = generateEd25519Keypair();
+      const spoofed = signEnvelope(
+        {
+          protocol: FEDERATION_PROTOCOL,
+          id: randomUUID(),
+          type: 'postcard',
+          fromHandle: actorA.handle,
+          toHandle: `beta@${nodeB.host}`,
+          sentAt: new Date().toISOString(),
+          publicKeyPem: attacker.publicKeyPem,
+          payload: {
+            fromActor: { ...actorA, publicKeyPem: attacker.publicKeyPem },
+            message: 'trust me, I am alpha',
+            sketch: null,
+          },
+        },
+        attacker.privateKeyPem,
+      );
+
+      const res = await fetch(`${nodeB.origin}/api/federation/inbox`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(spoofed),
+      });
+      expect([401, 403]).toContain(res.status);
+      expect(repo.listPostcards(nodeB.manager.getClearing('beta')!.db, 10)).toHaveLength(0);
+    } finally {
+      await nodeA.app.close();
+      await nodeB.app.close();
+      nodeA.manager.stop();
+      nodeB.manager.stop();
+      rmSync(nodeA.dataDir, { recursive: true, force: true });
+      rmSync(nodeB.dataDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rate-limits repeated federation postcards from one sender', async () => {
+    const nodeA = await startNode('alpha', 0);
+    const nodeB = await startNode('beta', 0);
+    try {
+      const actorA = nodeA.manager.getLocalActorCard('alpha')!;
+      const privA = nodeA.manager.getClearingPrivateKeyPem('alpha');
+      let lastStatus = 0;
+      for (let i = 0; i < 34; i += 1) {
+        const env = signEnvelope(
+          {
+            protocol: FEDERATION_PROTOCOL,
+            id: randomUUID(),
+            type: 'postcard',
+            fromHandle: actorA.handle,
+            toHandle: `beta@${nodeB.host}`,
+            sentAt: new Date().toISOString(),
+            publicKeyPem: actorA.publicKeyPem!,
+            payload: { fromActor: actorA, message: `wave ${i}`, sketch: null },
+          },
+          privA,
+        );
+        const res = await fetch(`${nodeB.origin}/api/federation/inbox`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(env),
+        });
+        lastStatus = res.status;
+        if (res.status === 429) break;
+        expect(res.status).toBe(200);
+      }
+      expect(lastStatus).toBe(429);
     } finally {
       await nodeA.app.close();
       await nodeB.app.close();

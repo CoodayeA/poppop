@@ -1,7 +1,40 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Artifact, Creation, Note, ObjectCreationSpec, Offering, Project } from '../../shared/types';
 import { OFFERINGS, PLACES, PROJECT_KINDS, type PlaceId } from '../../shared/catalog';
 import { canvasTexture, flatStandard, mulberry32, pick } from './utils';
+
+const gltfLoader = new GLTFLoader();
+
+/** Loads a generated GLB into `target`, normalized so its longest dimension is ~3.2u and grounded at y=0. */
+function loadMeshInto(target: THREE.Group, creation: Creation): void {
+  if (!creation.meshUrl) return;
+  gltfLoader
+    .loadAsync(creation.meshUrl)
+    .then((gltf) => {
+      const model = gltf.scene;
+      const box = new THREE.Box3().setFromObject(model);
+      if (box.isEmpty()) return;
+      const size = box.getSize(new THREE.Vector3());
+      const maxDim = Math.max(size.x, size.y, size.z);
+      if (maxDim > 0.001) model.scale.setScalar(3.2 / maxDim);
+      const inner = new THREE.Group();
+      inner.add(model);
+      const fitted = new THREE.Box3().setFromObject(inner);
+      if (!fitted.isEmpty()) inner.position.y -= fitted.min.y;
+      model.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+        }
+      });
+      target.add(inner);
+    })
+    .catch(() => {
+      // Placeholder stays empty; the creation modal describes the piece.
+    });
+}
 
 function faceCenterRotation(x: number, z: number): number {
   return Math.atan2(-x, -z);
@@ -774,6 +807,8 @@ function unitGeometry(type: string): THREE.BufferGeometry {
 
 function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, animations: CreationAnimationEntry[]): THREE.Group {
   const group = new THREE.Group();
+  const inner = new THREE.Group();
+  group.add(inner);
   spec.shapes.forEach((shape, index) => {
     const material = flatStandard(shape.color, {
       emissive: shape.emissive ? new THREE.Color(shape.emissive) : new THREE.Color('#000000'),
@@ -790,7 +825,7 @@ function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, anima
     mesh.scale.set(shape.scale[0], shape.scale[1], shape.scale[2]);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    group.add(mesh);
+    inner.add(mesh);
     if ((shape.animation && shape.animation !== 'none') || shape.emissive) {
       animations.push({
         mesh,
@@ -807,7 +842,22 @@ function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, anima
   for (const l of allLights) {
     const light = new THREE.PointLight(l.color, l.intensity, l.distance ?? 12, 2);
     light.position.set(l.position[0], l.position[1], l.position[2]);
-    group.add(light);
+    inner.add(light);
+  }
+  // Grounding + sanity scale: authors work center-origin, so pieces often sink slightly or hover.
+  // Shift (never resculpt) into contact unless the piece is deliberately floating/orbiting or
+  // deliberately underground (bottom far below zero). Oversized spans are scaled down whole.
+  const box = new THREE.Box3().setFromObject(inner);
+  if (!box.isEmpty()) {
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    if (maxDim > 34) inner.scale.setScalar(34 / maxDim);
+    const fitted = new THREE.Box3().setFromObject(inner);
+    const hasFloaty = spec.shapes.some((s) => s.animation === 'float' || s.animation === 'orbit');
+    if (!hasFloaty) {
+      if (fitted.min.y < -0.02 && fitted.min.y > -2.5) inner.position.y -= fitted.min.y;
+      else if (fitted.min.y > 0.35 && fitted.min.y < 4) inner.position.y -= fitted.min.y;
+    }
   }
   group.userData = { kind: 'creation', id: creation.id };
   return group;
@@ -900,9 +950,17 @@ export function buildCreationsGroup(creations: Creation[]): {
       entry = buildWebInstallation(creation);
       entry.position.set(x, y, z);
       entry.rotation.y = faceCenterRotation(x, z);
+    } else if (creation.kind === 'mesh') {
+      entry = new THREE.Group();
+      entry.userData = { kind: 'creation', id: creation.id };
+      entry.position.set(x, y, z);
+      if (!creation.anchor.freeCoords) entry.rotation.y = faceCenterRotation(x, z);
+      loadMeshInto(entry, creation);
     } else {
       entry = creation.spec ? buildObjectCreation(creation.spec, creation, animations) : new THREE.Group();
       entry.position.set(x, y, z);
+      // Place-anchored pieces face the clearing like everything else; free-coord builds keep authored axes.
+      if (!creation.anchor.freeCoords) entry.rotation.y = faceCenterRotation(x, z);
     }
     group.add(entry);
   }

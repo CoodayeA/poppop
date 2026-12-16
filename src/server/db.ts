@@ -4,7 +4,7 @@ import path from 'node:path';
 
 export type Db = DatabaseSync;
 
-const MIGRATIONS: string[] = [
+export const MIGRATIONS: string[] = [
   `
   CREATE TABLE meta (
     key TEXT PRIMARY KEY,

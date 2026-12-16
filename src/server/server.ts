@@ -16,7 +16,8 @@ import {
 } from '../shared/catalog';
 import { assertSameOrigin, registerAuthRoutes, resolveSessionUser } from './auth';
 import { testProviderConnection } from './brain/providers';
-import { sketchSpecSchema } from './brain/schema';
+import { injectCreationHeartbeat } from './atelier';
+import { sketchSpecSchema, wakeResponseSchema } from './brain/schema';
 import { ClearingManager } from './clearing-manager';
 import { HttpError } from './errors';
 import { FEDERATION_PROTOCOL } from './federation/protocol';
@@ -230,6 +231,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
         needsOnboarding: true,
         brain: config.brainMode,
         model: config.deepseekModel,
+        eyes: { enabled: config.eyesEnabled, sidecar: Boolean(config.eyesServiceUrl) },
       };
     }
     return {
@@ -243,6 +245,53 @@ export async function buildApp(target: Runtime | ClearingManager) {
       eyes: { enabled: config.eyesEnabled, sidecar: Boolean(config.eyesServiceUrl) },
     };
   });
+
+  // Operator/agent control surface. Off unless DEV_API_ENABLED=1. Acts on the flagship clearing.
+  if (config.devApiEnabled) {
+    const devRuntime = (): Runtime => {
+      const rt = flagshipRuntime();
+      if (!rt) throw new HttpError(404, 'not_found', 'No flagship clearing yet.');
+      return rt;
+    };
+
+    app.get('/api/dev/state', async () => devRuntime().devState());
+
+    app.post('/api/dev/wake', async () => {
+      const triggered = devRuntime().devTriggerWake();
+      return { ok: true, triggered };
+    });
+
+    app.post('/api/dev/pause', async (request) => {
+      const parsed = z.object({ paused: z.boolean() }).safeParse(request.body);
+      if (!parsed.success) {
+        return { ok: false, error: 'paused boolean required' };
+      }
+      devRuntime().setPaused(parsed.data.paused);
+      return { ok: true, paused: parsed.data.paused };
+    });
+
+    app.post('/api/dev/gaze', async () => {
+      await devRuntime().devCaptureGaze();
+      return { ok: true };
+    });
+
+    app.post('/api/dev/inject-wake', { bodyLimit: 64 * 1024 }, async (request, reply) => {
+      const parsed = wakeResponseSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({
+          error: { code: 'invalid_wake', message: zodMessage(parsed.error) },
+        });
+      }
+      try {
+        const result = devRuntime().devInjectWake(
+          parsed.data as unknown as Parameters<Runtime['devInjectWake']>[0],
+        );
+        return reply.code(201).send({ ok: true, ...result });
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+  }
 
   if (manager) {
     const requestOrigin = (request: FastifyRequest): string => {
@@ -467,9 +516,11 @@ export async function buildApp(target: Runtime | ClearingManager) {
 
     app.get(`${prefix}/world`, async (request, reply) => {
       try {
-        const { runtime, isOwner } = resolveClearing(slugOf(request), currentUser(request));
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
         reply.header('cache-control', 'no-store');
-        return runtime.getSnapshot({ isOwner });
+        return runtime.getSnapshot({ isOwner, actorKey });
       } catch (error) {
         return sendRouteError(reply, error);
       }
@@ -552,6 +603,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
         return repo.listPublicCreations(runtime.db, 100).map((c) => ({
           ...c,
           renderUrl: c.renderUrl && runtime.apiBase !== '/api' ? `${runtime.apiBase}${c.renderUrl.slice(4)}` : c.renderUrl,
+          meshUrl: c.meshUrl && runtime.apiBase !== '/api' ? `${runtime.apiBase}${c.meshUrl.slice(4)}` : c.meshUrl,
         }));
       } catch (error) {
         return sendRouteError(reply, error);
@@ -572,6 +624,9 @@ export async function buildApp(target: Runtime | ClearingManager) {
         const pub = repo.toPublicCreation(record);
         if (pub.renderUrl && runtime.apiBase !== '/api') {
           pub.renderUrl = `${runtime.apiBase}${pub.renderUrl.slice(4)}`;
+        }
+        if (pub.meshUrl && runtime.apiBase !== '/api') {
+          pub.meshUrl = `${runtime.apiBase}${pub.meshUrl.slice(4)}`;
         }
         return pub;
       } catch (error) {
@@ -596,7 +651,44 @@ export async function buildApp(target: Runtime | ClearingManager) {
           'content-security-policy',
           "sandbox allow-scripts allow-pointer-lock; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'",
         );
-        return record.data;
+        return injectCreationHeartbeat(record.data);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/creations/:id/mesh`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const id = Number((request.params as { id: string }).id);
+        if (!Number.isInteger(id) || id <= 0) {
+          return reply.code(404).type('text/plain').send('No such creation.');
+        }
+        const record = repo.getCreationRecord(runtime.db, id);
+        if (!record || record.status !== 'active' || record.kind !== 'mesh') {
+          return reply.code(404).type('text/plain').send('No such creation.');
+        }
+        const bytes = Buffer.from(record.data.replace(/\s/g, ''), 'base64');
+        reply.header('content-type', 'model/gltf-binary');
+        reply.header('content-length', String(bytes.length));
+        reply.header('etag', `"${record.id}-v${record.version}"`);
+        reply.header('cache-control', 'private, max-age=3600');
+        return bytes;
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/creations/:id/report`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        const id = Number((request.params as { id: string }).id);
+        if (!Number.isInteger(id) || id <= 0) {
+          return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+        }
+        const body = (request.body && typeof request.body === 'object' ? request.body : {}) as { message?: unknown };
+        const message = typeof body.message === 'string' ? body.message : 'script error';
+        return runtime.reportCreationProblem(id, message, request.ip);
       } catch (error) {
         return sendRouteError(reply, error);
       }
@@ -721,6 +813,8 @@ export async function buildApp(target: Runtime | ClearingManager) {
         prompt?: string;
         name?: string;
         place?: string;
+        offsetX?: unknown;
+        offsetZ?: unknown;
       };
       try {
         const user = currentUser(request);
@@ -730,6 +824,8 @@ export async function buildApp(target: Runtime | ClearingManager) {
             prompt: typeof body.prompt === 'string' ? body.prompt : '',
             name: typeof body.name === 'string' ? body.name : user?.displayName,
             place: typeof body.place === 'string' ? (body.place as import('../shared/catalog').PlaceId) : undefined,
+            offsetX: typeof body.offsetX === 'number' ? body.offsetX : undefined,
+            offsetZ: typeof body.offsetZ === 'number' ? body.offsetZ : undefined,
           },
           request.ip,
         );
@@ -1006,7 +1102,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
 
     app.post('/api/federation/inbox', { config: { rawBody: false }, bodyLimit: 128 * 1024 }, async (request, reply) => {
       try {
-        return await manager.handleFederatedEnvelope(request.body);
+        return await manager.handleFederatedEnvelope(request.body, request.ip);
       } catch (error) {
         return sendRouteError(reply, error);
       }
@@ -1085,7 +1181,8 @@ export async function buildApp(target: Runtime | ClearingManager) {
     const wispName = wsUser?.displayName || 'A wanderer';
     let lastWispBroadcast = 0;
     try {
-      socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot({ isOwner }) }));
+      const actorKey = wsUser ? `user:${wsUser.id}` : `ip:${runtime.hashActorIp(ip)}`;
+      socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot({ isOwner, actorKey }) }));
       const existingWisps = runtime.hub.getWisps();
       if (existingWisps.length > 0) {
         socket.send(JSON.stringify({ type: 'visitors', data: existingWisps }));

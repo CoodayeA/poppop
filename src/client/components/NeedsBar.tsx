@@ -15,7 +15,12 @@ export function NeedsBar({ snapshot }: { snapshot: WorldSnapshot | null }) {
   if (entries.length === 0) return null;
 
   return (
-    <div className="needs-bar" role="status" aria-label="Living needs">
+    <div
+      className="needs-bar"
+      role="status"
+      aria-label="Living mood"
+      title="A gentle, moment-to-moment read of their mood — not a meter to keep filled."
+    >
       {entries.map((entry) => (
         <div key={entry.name} className={`needs-row${entry.isPrimary ? ' primary' : ' secondary'}`}>
           <span className="needs-who">{entry.name}</span>

@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { NudgeKind, ReactionKind } from '../shared/catalog';
-import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, VisitorWisp, WorldSnapshot } from '../shared/types';
+import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, VisitorTie, VisitorWisp, WorldSnapshot } from '../shared/types';
 import type { DreamScene } from '../shared/dreams';
 import { clearingAudio } from './lib/audio';
-import { WorldCanvas } from './components/WorldCanvas';
+const WorldCanvas = lazy(() =>
+  import('./components/WorldCanvas').then((m) => ({ default: m.WorldCanvas })),
+);
 import { SidePanel, type PanelTab } from './components/SidePanel';
 import { NeedsBar } from './components/NeedsBar';
 import { RightNowCard } from './components/RightNowCard';
@@ -48,11 +50,11 @@ import {
 } from './lib/api';
 import { capitalize, formatAge, formatClock, getLocalHour, phaseLabel, phaseOfHour } from './lib/format';
 import { navigate, useRoute } from './lib/router';
-import { FriendsPage } from './pages/FriendsPage';
-import { HatchPage } from './pages/HatchPage';
-import { InvitePage } from './pages/InvitePage';
-import { MeadowPage } from './pages/MeadowPage';
-import { SettingsPage } from './pages/SettingsPage';
+const FriendsPage = lazy(() => import('./pages/FriendsPage').then((m) => ({ default: m.FriendsPage })));
+const HatchPage = lazy(() => import('./pages/HatchPage').then((m) => ({ default: m.HatchPage })));
+const InvitePage = lazy(() => import('./pages/InvitePage').then((m) => ({ default: m.InvitePage })));
+const MeadowPage = lazy(() => import('./pages/MeadowPage').then((m) => ({ default: m.MeadowPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const INTRO_KEY = 'poppop.intro.seen.v1';
 
@@ -123,11 +125,61 @@ function ClearingScreen({
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [awayDigest, setAwayDigest] = useState<string | null>(null);
+  const [selfTie, setSelfTie] = useState<VisitorTie | null>(null);
+  useEffect(() => {
+    if (snapshot?.selfTie) setSelfTie(snapshot.selfTie);
+  }, [snapshot?.selfTie]);
   const awayCheckedFor = useRef<string | null>(null);
   const [soundOn, setSoundOn] = useState(false);
+  const [touchMove, setTouchMove] = useState<{ x: number; y: number } | null>(null);
+  const [stickNub, setStickNub] = useState({ x: 0, y: 0 });
+  const stickRef = useRef<HTMLDivElement | null>(null);
+  const isCoarsePointer = useMemo(
+    () => typeof window !== 'undefined' && (window.matchMedia?.('(pointer: coarse)').matches ?? false),
+    [],
+  );
+  const updateStick = useCallback((clientX: number, clientY: number) => {
+    const rect = stickRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    let dx = (clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    let dy = (clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    const len = Math.hypot(dx, dy);
+    if (len > 1) { dx /= len; dy /= len; }
+    setTouchMove({ x: dx, y: dy });
+    setStickNub({ x: dx * 34, y: dy * 34 });
+  }, []);
+  const resetStick = useCallback(() => {
+    setTouchMove(null);
+    setStickNub({ x: 0, y: 0 });
+  }, []);
+  const [calendarDismissed, setCalendarDismissed] = useState<string | null>(null);
+  const calendarLine = useMemo(() => {
+    if (!snapshot?.creature) return null;
+    const now = new Date();
+    const created = Date.parse(snapshot.creature.createdAt);
+    const days = Number.isFinite(created) ? Math.floor((now.getTime() - created) / 86_400_000) : 0;
+    if (days > 0 && days % 30 === 0) return `Hatch-day — ${days} days since ${snapshot.creature.name} first woke.`;
+    const month = now.getUTCMonth() + 1;
+    const day = now.getUTCDate();
+    if (month === 6 && day === 21) return 'Summer solstice — the longest day of the year.';
+    if (month === 12 && day === 21) return 'Winter solstice — the longest night of the year.';
+    return null;
+  }, [snapshot?.creature]);
   const [spawnOpen, setSpawnOpen] = useState(false);
   const [spawnPrompt, setSpawnPrompt] = useState('');
   const [spawnPlace, setSpawnPlace] = useState<string>('garden');
+  const [spawnAtFeet, setSpawnAtFeet] = useState(false);
+  const [spawnPicking, setSpawnPicking] = useState(false);
+  const [spawnOffsets, setSpawnOffsets] = useState<{ offsetX: number; offsetZ: number } | null>(null);
+  useEffect(() => {
+    if (!spawnPicking) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSpawnPicking(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [spawnPicking]);
+
   const [spawnBusy, setSpawnBusy] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [offeringOpen, setOfferingOpen] = useState(false);
@@ -419,12 +471,23 @@ function ClearingScreen({
     async (kind: NudgeKind) => {
       try {
         await postNudge(kind, user?.displayName, slug);
-        notify('A gentle chime echoed across the clearing.');
+        let hint = '';
+        if (!soundOn) {
+          try {
+            if (!window.localStorage.getItem('poppop.soundHint.v1')) {
+              window.localStorage.setItem('poppop.soundHint.v1', '1');
+              hint = ' (Sound is off — tap the speaker icon to hear the clearing.)';
+            }
+          } catch {
+            // storage unavailable; stay quiet
+          }
+        }
+        notify(`A gentle chime echoed across the clearing.${hint}`);
       } catch (err) {
         notify(err instanceof Error ? err.message : 'The clearing stayed quiet.');
       }
     },
-    [notify, slug, user?.displayName],
+    [notify, slug, soundOn, user?.displayName],
   );
 
   const watchPond = useCallback(() => {
@@ -621,6 +684,26 @@ function ClearingScreen({
     }
   }, [user?.displayName, notify, slug]);
 
+  const handleSpawnPoint = useCallback(
+    (point: { x: number; z: number }) => {
+      let bestId: keyof typeof PLACES = 'garden';
+      let bestDist = Infinity;
+      for (const id of Object.keys(PLACES) as Array<keyof typeof PLACES>) {
+        const def = PLACES[id];
+        const d = Math.hypot(point.x - def.nav.x, point.z - def.nav.z);
+        if (d < bestDist) { bestDist = d; bestId = id; }
+      }
+      const feature = PLACES[bestId].feature;
+      const clamp12 = (v: number) => Math.max(-12, Math.min(12, Number(v.toFixed(2))));
+      setSpawnPlace(bestId);
+      setSpawnOffsets({ offsetX: clamp12(point.x - feature.x), offsetZ: clamp12(point.z - feature.z) });
+      setSpawnPicking(false);
+      setSpawnOpen(true);
+      notify('Spot chosen — conjure when you are ready.');
+    },
+    [notify],
+  );
+
   const handleSpawnObject = useCallback(
     async (e?: React.FormEvent) => {
       e?.preventDefault();
@@ -628,8 +711,32 @@ function ClearingScreen({
       if (text.length < 2 || spawnBusy) return;
       setSpawnBusy(true);
       try {
-        const created = await spawnPromptObject({ prompt: text, name: user?.displayName, place: spawnPlace }, slug);
+        let place = spawnPlace;
+        let offsets: { offsetX?: number; offsetZ?: number } = {};
+        if (spawnAtFeet && cameraMode === 'walk' && minimapState) {
+          let bestId: keyof typeof PLACES = 'garden';
+          let bestDist = Infinity;
+          for (const id of Object.keys(PLACES) as Array<keyof typeof PLACES>) {
+            const def = PLACES[id];
+            const d = Math.hypot(minimapState.playerX - def.nav.x, minimapState.playerZ - def.nav.z);
+            if (d < bestDist) { bestDist = d; bestId = id; }
+          }
+          place = bestId;
+          const feature = PLACES[bestId].feature;
+          const clamp12 = (v: number) => Math.max(-12, Math.min(12, Number(v.toFixed(2))));
+          offsets = {
+            offsetX: clamp12(minimapState.playerX - feature.x),
+            offsetZ: clamp12(minimapState.playerZ - feature.z),
+          };
+        } else if (spawnOffsets) {
+          offsets = spawnOffsets;
+        }
+        const created = await spawnPromptObject(
+          { prompt: text, name: user?.displayName, place, ...offsets },
+          slug,
+        );
         clearingAudio.playLanternLaunch();
+        setSpawnOffsets(null);
         setSpawnOpen(false);
         setSpawnPrompt('');
         setFollow(false);
@@ -641,13 +748,14 @@ function ClearingScreen({
         setSpawnBusy(false);
       }
     },
-    [notify, slug, spawnBusy, spawnPlace, spawnPrompt, user?.displayName],
+    [notify, slug, spawnBusy, spawnPlace, spawnPrompt, spawnAtFeet, spawnOffsets, cameraMode, minimapState, user?.displayName],
   );
 
   return (
     <div
       className={`app${gazeMode ? ' gaze-mode' : ''}${!gazeMode && effectiveDeploymentMode === 'multi' ? ' has-top-nav' : ''}`}
     >
+      <Suspense fallback={null}>
       <WorldCanvas
         snapshot={snapshot}
         live={live}
@@ -685,17 +793,18 @@ function ClearingScreen({
         dreamChimeSeq={dreamChimeSeq}
         cameraMode={cameraMode}
         whistleSeq={whistleSeq}
+        touchMove={touchMove}
+        spawnPicking={spawnPicking}
+        onSpawnPoint={handleSpawnPoint}
         visitors={visitors}
         waveEvent={waveEvent}
         onMinimapUpdate={(state) => {
           setMinimapState(state);
-          if (state.mode === 'walk') {
-            wsSendRef.current?.({ type: 'wisp_move', x: state.playerX, z: state.playerZ, yaw: state.playerYaw });
-          }
+          wsSendRef.current?.({ type: 'wisp_move', x: state.playerX, z: state.playerZ, yaw: state.playerYaw });
         }}
         onWhistle={() => {
           wsSendRef.current?.({ type: 'wisp_wave' });
-          if (canInteract) void postNudge('chime', user?.displayName ?? undefined, slug).catch(() => {});
+          if (canInteract) void postNudge('whistle', user?.displayName ?? undefined, slug).catch(() => {});
           const name = snapshot?.creature?.name ?? 'Your PopPop';
           notify(`You whistled gently — ${name} perked up and waved!`);
         }}
@@ -720,6 +829,7 @@ function ClearingScreen({
           notify(`${petName} caught your yarn ribbon and did a joyful loop!`);
         }}
       />
+      </Suspense>
       {activeDream && (
         <>
           <div
@@ -965,6 +1075,42 @@ function ClearingScreen({
         </div>
       )}
 
+      {calendarLine && calendarDismissed !== calendarLine && !activeDream && !gazeMode && (
+        <div
+          className="calendar-banner"
+          role="status"
+          style={{
+            position: 'fixed',
+            top: '112px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 17,
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            padding: '6px 12px',
+            borderRadius: '999px',
+            background: 'rgba(251, 246, 234, 0.92)',
+            border: '1.5px dashed rgba(58, 49, 36, 0.32)',
+            color: '#2c251c',
+            fontSize: '0.74rem',
+            fontWeight: 600,
+            boxShadow: '0 8px 20px rgba(10, 16, 12, 0.14)',
+            maxWidth: '90vw',
+          }}
+        >
+          <span>✦ {calendarLine}</span>
+          <button
+            type="button"
+            className="rn-close"
+            onClick={() => setCalendarDismissed(calendarLine)}
+            aria-label="Dismiss calendar note"
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {snapshot && hasCreature && !activeDream && !gazeMode && (
         <NeedsBar snapshot={snapshot} />
       )}
@@ -972,6 +1118,54 @@ function ClearingScreen({
       {snapshot && hasCreature && !insideHome && !activeDream && cameraMode === 'walk' && (
         <div className="walk-hint-pill" role="status">
           W / A / S / D move · drag to look · E whistle · Tab switch camera
+        </div>
+      )}
+
+      {spawnPicking && (
+        <div
+          className="calendar-banner"
+          role="status"
+          style={{
+            position: 'fixed',
+            top: '140px',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 19,
+            padding: '7px 14px',
+            borderRadius: '999px',
+            background: 'rgba(251, 246, 234, 0.95)',
+            border: '1.5px solid rgba(58, 49, 36, 0.35)',
+            color: '#2c251c',
+            fontSize: '0.78rem',
+            fontWeight: 600,
+            boxShadow: '0 10px 26px rgba(10, 16, 12, 0.18)',
+            pointerEvents: 'none',
+          }}
+        >
+          ✦ Click anywhere in the clearing to place your piece · Esc cancels
+        </div>
+      )}
+
+      {cameraMode === 'walk' && isCoarsePointer && !activeDream && !gazeMode && (
+        <div
+          className="walk-stick"
+          ref={stickRef}
+          role="application"
+          aria-label="Walk joystick"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            updateStick(e.clientX, e.clientY);
+          }}
+          onPointerMove={(e) => {
+            if (e.buttons) updateStick(e.clientX, e.clientY);
+          }}
+          onPointerUp={resetStick}
+          onPointerCancel={resetStick}
+        >
+          <div
+            className="walk-stick-nub"
+            style={{ transform: `translate(calc(-50% + ${stickNub.x}px), calc(-50% + ${stickNub.y}px))` }}
+          />
         </div>
       )}
 
@@ -1256,6 +1450,14 @@ function ClearingScreen({
           <div className="presence" aria-live="polite">
             <EyeIcon width={16} height={16} />
             {watchers === 0 ? 'only the wind is watching' : `${watchers} watching`}
+            {selfTie && selfTie.interactionsCount > 0 && snapshot?.creature && (
+              <span
+                className="tie-chip"
+                title={`${snapshot.creature.name} remembers your ${selfTie.interactionsCount} visit${selfTie.interactionsCount === 1 ? '' : 's'}`}
+              >
+                {snapshot.creature.name} recognizes you · visit {selfTie.interactionsCount}
+              </span>
+            )}
           </div>
         </div>
       )}
@@ -1412,7 +1614,10 @@ function ClearingScreen({
                 <span>Place near:</span>
                 <select
                   value={spawnPlace}
-                  onChange={(e) => setSpawnPlace(e.target.value)}
+                  onChange={(e) => {
+                    setSpawnPlace(e.target.value);
+                    setSpawnOffsets(null);
+                  }}
                   style={{ padding: '0.35rem 0.55rem', borderRadius: '8px' }}
                 >
                   <option value="garden">The Garden Patch</option>
@@ -1423,6 +1628,37 @@ function ClearingScreen({
                   <option value="workshop">The Workshop</option>
                 </select>
               </label>
+              {cameraMode === 'walk' && minimapState ? (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.88rem' }}>
+                  <input
+                    type="checkbox"
+                    checked={spawnAtFeet}
+                    onChange={(e) => setSpawnAtFeet(e.target.checked)}
+                  />
+                  <span>Conjure it right at my feet</span>
+                </label>
+              ) : (
+                <p style={{ fontSize: '0.82rem', opacity: 0.75, margin: 0 }}>
+                  Tip: in Walk Mode you can conjure a piece right where you stand.
+                </p>
+              )}
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn-inline"
+                  onClick={() => {
+                    setSpawnOpen(false);
+                    setSpawnPicking(true);
+                  }}
+                >
+                  {spawnOffsets ? 'Re-pick the spot in the clearing' : 'Click in the clearing to place it'}
+                </button>
+                {spawnOffsets && (
+                  <span style={{ fontSize: '0.82rem', opacity: 0.85 }}>
+                    Spot picked near {PLACES[spawnPlace as keyof typeof PLACES]?.name ?? spawnPlace} ✦
+                  </span>
+                )}
+              </div>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.25rem' }}>
                 <button type="button" className="btn btn-paper" onClick={() => setSpawnOpen(false)}>
                   Cancel
@@ -1502,6 +1738,15 @@ export default function App() {
 
   return (
     <>
+      <Suspense
+        fallback={
+          <div className="boot-screen" role="status">
+            <p className="kicker">a small world with a life of its own</p>
+            <h1>PopPop</h1>
+            <p className="boot-copy">Listening to the clearing…</p>
+          </div>
+        }
+      >
       {route.page === 'meadow' && <MeadowPage user={user} ownedClearings={ownedClearings} />}
       {route.page === 'friends' && (
         <FriendsPage
@@ -1562,6 +1807,7 @@ export default function App() {
           onLogout={handleLogout}
         />
       )}
+      </Suspense>
       {authModalMode && (
         <AuthModal
           initialMode={authModalMode}

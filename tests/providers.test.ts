@@ -87,4 +87,28 @@ describe('multi-provider brain & SSRF guard', () => {
     expect(testRes.ok).toBe(true);
     expect(testRes.model).toBe('gpt-4.1-mini');
   });
+
+  it('does not follow redirects from a provider base URL (SSRF hardening)', async () => {
+    let redirectedHits = 0;
+    const server = createServer((req, res) => {
+      if (req.url === '/ok') {
+        redirectedHits += 1;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+        return;
+      }
+      res.writeHead(302, { location: '/ok' });
+      res.end();
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    servers.push({ close: () => new Promise<void>((r) => server.close(() => r())) });
+    const port = (server.address() as AddressInfo).port;
+
+    const testRes = await testProviderConnection(
+      { provider: 'openai', baseUrl: `http://127.0.0.1:${port}`, model: 'gpt-4.1-mini', apiKey: 'sk-test' },
+      true,
+    );
+    expect(testRes.ok).toBe(false);
+    expect(redirectedHits).toBe(0);
+  });
 });

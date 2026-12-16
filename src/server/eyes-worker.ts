@@ -64,7 +64,17 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(body);
 }
 
+/** Serializes captures across clearings: one Chromium cannot take many simultaneous screenshots sanely. */
+let captureChain: Promise<unknown> = Promise.resolve();
+
 async function handleCapture(body: Record<string, unknown>) {
+  const run = () => handleCaptureIsolated(body);
+  const result = captureChain.then(run, run);
+  captureChain = result.catch(() => undefined);
+  return result;
+}
+
+async function handleCaptureIsolated(body: Record<string, unknown>) {
   const rawAngles = Array.isArray(body.angles) ? body.angles : ['wide', 'creature'];
   const angles = rawAngles
     .filter((a): a is string => a === 'wide' || a === 'creature')

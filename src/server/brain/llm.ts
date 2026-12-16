@@ -74,6 +74,7 @@ export class LlmClient {
           headers,
           body: JSON.stringify(body),
           signal: controller.signal,
+          redirect: 'manual',
         });
         if (!response.ok) {
           const text = await response.text().catch(() => '');
@@ -100,12 +101,25 @@ export class LlmClient {
           if (!content || !content.trim()) {
             throw new LlmError('DeepSeek returned empty content', { retryable: true });
           }
+          const reportedInput = Math.max(0, payload.usage?.prompt_tokens ?? 0);
+          const reportedOutput = Math.max(0, payload.usage?.completion_tokens ?? 0);
+          // Some OpenAI-compatible providers omit usage; estimate so token budgets stay meaningful.
+          const estimatedInput = Math.ceil(
+            messages.reduce(
+              (sum, m) =>
+                sum +
+                (typeof m.content === 'string'
+                  ? m.content.length
+                  : m.content.reduce((parts, part) => parts + (part.type === 'text' ? part.text.length : 500), 0)),
+              0,
+            ) / 4,
+          );
           return {
             content,
             finishReason,
             usage: {
-              inputTokens: Math.max(0, payload.usage?.prompt_tokens ?? 0),
-              outputTokens: Math.max(0, payload.usage?.completion_tokens ?? 0),
+              inputTokens: reportedInput > 0 ? reportedInput : estimatedInput,
+              outputTokens: reportedOutput > 0 ? reportedOutput : Math.ceil(content.length / 4),
             },
           };
         }
@@ -175,6 +189,7 @@ export class LlmClient {
         headers,
         body: JSON.stringify(body),
         signal: controller.signal,
+        redirect: 'manual',
       });
       if (!response.ok) {
         const text = await response.text().catch(() => '');

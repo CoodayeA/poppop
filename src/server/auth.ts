@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import type { Config } from './config';
+import { transactional } from './db';
 import { HttpError } from './errors';
 import { generateSessionToken, hashPassword, hashToken, verifyPassword } from './crypto';
 import {
@@ -178,8 +179,12 @@ export function registerAuthRoutes(
 
     const passwordHash = await hashPassword(password);
     const displayName = parsed.data.displayName?.trim() || username;
-    const role = countUsers(hubDb) === 0 ? 'admin' : 'user';
-    const user = createUser(hubDb, { username, email, displayName, passwordHash, role });
+    // Count-and-create must be atomic: two concurrent first registrations could otherwise both see
+    // zero users (the password hash above is async) and both become admin.
+    const user = transactional(hubDb, () => {
+      const role = countUsers(hubDb) === 0 ? 'admin' : 'user';
+      return createUser(hubDb, { username, email, displayName, passwordHash, role });
+    });
     const { token, tokenHash } = generateSessionToken();
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
     createSession(hubDb, { userId: user.id, tokenHash, expiresAt });

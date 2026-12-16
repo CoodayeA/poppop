@@ -188,6 +188,29 @@ export function listWorldFeatures(db: Db, limit = 64): WorldFeature[] {
   return rows.map(mapWorldFeature);
 }
 
+export function updateWorldFeature(
+  db: Db,
+  id: number,
+  patch: { x?: number; y?: number; z?: number; name?: string; spec?: Partial<WorldFeatureSpec> },
+  ts = new Date().toISOString(),
+): WorldFeature | null {
+  const existing = getWorldFeature(db, id);
+  if (!existing) return null;
+  const spec = { ...existing.spec, ...(patch.spec ?? {}) };
+  db.prepare(
+    "UPDATE world_features SET name = ?, x = ?, y = ?, z = ?, spec_json = ?, updated_at = ? WHERE id = ? AND status = 'active'",
+  ).run(
+    (patch.name?.trim().slice(0, 80) || existing.name),
+    patch.x ?? existing.x,
+    patch.y ?? existing.y,
+    patch.z ?? existing.z,
+    JSON.stringify(spec),
+    ts,
+    id,
+  );
+  return getWorldFeature(db, id);
+}
+
 export function removeWorldFeature(db: Db, id: number, ts = new Date().toISOString()): boolean {
   const result = db
     .prepare("UPDATE world_features SET status = 'removed', updated_at = ? WHERE id = ? AND status = 'active'")

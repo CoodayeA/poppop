@@ -565,6 +565,47 @@ export function VisitorDetailModal({
 export function CreationModal({ creation, onClose }: { creation: Creation; onClose: () => void }) {
   const titleId = useId();
   const placeName = PLACES[creation.anchor.place]?.name ?? creation.anchor.place;
+  const [windowState, setWindowState] = useState<'pending' | 'alive' | 'error'>('pending');
+  const [windowError, setWindowError] = useState('');
+  const reportedRef = useRef(false);
+
+  // The served page heartbeats via postMessage; a silent or erroring window is reported once
+  // so the creature can revise it (server dedupes to hourly).
+  useEffect(() => {
+    if (creation.kind !== 'web' || !creation.renderUrl) return;
+    setWindowState('pending');
+    setWindowError('');
+    reportedRef.current = false;
+    const reportUrl = creation.renderUrl.replace(/\/render$/, '/report');
+    const onMessage = (event: MessageEvent) => {
+      const data = event.data as { poppopCreation?: string; message?: string } | null;
+      if (!data || typeof data !== 'object') return;
+      if (data.poppopCreation === 'alive') {
+        setWindowState('alive');
+      } else if (data.poppopCreation === 'error') {
+        const msg = String(data.message ?? 'script error').slice(0, 200);
+        setWindowState('error');
+        setWindowError(msg);
+        if (!reportedRef.current) {
+          reportedRef.current = true;
+          void fetch(reportUrl, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ message: msg }),
+          }).catch(() => undefined);
+        }
+      }
+    };
+    window.addEventListener('message', onMessage);
+    const timer = window.setTimeout(() => {
+      setWindowState((s) => (s === 'pending' ? 'error' : s));
+    }, 3500);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      window.clearTimeout(timer);
+    };
+  }, [creation.id, creation.kind, creation.renderUrl]);
   return (
     <Modal onClose={onClose} labelledBy={titleId} wide={creation.kind === 'web'}>
       <p className="kicker">from the atelier</p>
@@ -587,12 +628,20 @@ export function CreationModal({ creation, onClose }: { creation: Creation; onClo
             Made and maintained by the creature. Runs sandboxed with no access to the world outside its window.
             {' '}Version {creation.version}.
           </p>
+          {windowState === 'error' && (
+            <p className="creation-frame-hint" role="status">
+              {windowError
+                ? `This window seems to have hit a snag (${windowError}). The creature has been told and may revise it.`
+                : 'This window seems blank — its script may not have started. Give it a moment, or try closing and reopening it.'}
+            </p>
+          )}
         </>
       ) : (
         <div className="creation-object-note">
           <p>
-            A 3D object built by the creature from simple shapes. It stands near {placeName}. Go and find it in
-            the clearing.
+            {creation.kind === 'mesh'
+              ? `A sculpted 3D piece made to order: "${creation.title}". It stands near ${placeName}. Go and find it in the clearing.`
+              : `A 3D object built by the creature from simple shapes. It stands near ${placeName}. Go and find it in the clearing.`}
           </p>
           <p className="detail-date">
             Version {creation.version} · {formatDateTime(creation.updatedAt)}

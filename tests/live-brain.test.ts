@@ -15,7 +15,10 @@ interface Captured {
   body: Record<string, unknown>;
 }
 
-async function startFakeApi(responder: (callIndex: number, body: Record<string, unknown>) => string) {
+async function startFakeApi(
+  responder: (callIndex: number, body: Record<string, unknown>) => string,
+  opts: { omitUsage?: boolean } = {},
+) {
   const requests: Captured[] = [];
   const server = createServer((req, res) => {
     let raw = '';
@@ -30,7 +33,7 @@ async function startFakeApi(responder: (callIndex: number, body: Record<string, 
       res.end(
         JSON.stringify({
           choices: [{ message: { content }, finish_reason: 'stop' }],
-          usage: { prompt_tokens: 123, completion_tokens: 45 },
+          ...(opts.omitUsage ? {} : { usage: { prompt_tokens: 123, completion_tokens: 45 } }),
         }),
       );
     });
@@ -224,5 +227,22 @@ describe('live brain streaming builder', () => {
     const result = await brain.streamBuild!(input, () => undefined);
     expect(result.data).toBe(spec);
     expect(api.requests[0].body.response_format).toEqual({ type: 'json_object' });
+  });
+
+  it('estimates token usage when a provider omits usage counts', async () => {
+    const api = await startFakeApi(() => JSON.stringify(validIdentity()), { omitUsage: true });
+    servers.push(api);
+    const config = testConfig({
+      brainMode: 'live',
+      deepseekApiKey: 'test-key',
+      deepseekBaseUrl: api.baseUrl,
+      deepseekModel: 'deepseek-flash',
+      thinkingEffort: 'high',
+    });
+    const brain = new LiveBrain(config);
+    const result = await brain.genesis();
+    expect(result.data.name).toBe('Juniper');
+    expect(result.usage.inputTokens).toBeGreaterThan(0);
+    expect(result.usage.outputTokens).toBeGreaterThan(0);
   });
 });

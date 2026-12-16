@@ -207,6 +207,30 @@ export function listTopVisitorTies(db: Db, limit = 8): VisitorTie[] {
   }));
 }
 
+export function getVisitorTie(db: Db, actorKey: string): VisitorTie | null {
+  const r = db
+    .prepare('SELECT * FROM visitor_ties WHERE actor_key = ?')
+    .get(actorKey) as
+    | {
+        actor_key: string;
+        display_name: string;
+        is_caretaker: number;
+        interactions_count: number;
+        affinity_note: string;
+        last_seen_at: string;
+      }
+    | undefined;
+  if (!r) return null;
+  return {
+    actorKey: r.actor_key,
+    displayName: r.display_name,
+    isCaretaker: r.is_caretaker === 1,
+    interactionsCount: r.interactions_count,
+    affinityNote: r.affinity_note,
+    lastSeenAt: r.last_seen_at,
+  };
+}
+
 // ---------------------------------------------------------------------------
 // bench sessions
 

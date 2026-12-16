@@ -254,4 +254,70 @@ describe('Unbounded world-shaping, underground caverns, cosmos, and expanded Ate
       expect(checked.spec.lights).toHaveLength(2);
     }
   });
+
+  it('moves, resizes, recolors, and renames an existing world feature', async () => {
+    const wakes: WakeResponse[] = [
+      {
+        mood: 'ambitious',
+        thought: 'Raise an islet to reshape.',
+        plan: [{ type: 'idle', duration: 20 }],
+        world_edit: { action: 'add_island', name: 'Lantern Islet', x: 16, y: 2, z: -4, radius: 5, height: 3 },
+      },
+    ];
+    const brain = new ScriptedWorldBrain(wakes);
+    const { runtime, db } = makeRuntime({}, brain, { testEpochFloor: 4 });
+    try {
+      await (runtime as unknown as { runGenesis: () => Promise<void> }).runGenesis();
+      (runtime as unknown as { started: boolean }).started = true;
+      await (runtime as unknown as { runWake: (t: string) => Promise<void> }).runWake('test');
+      const created = runtime.getSnapshot().worldFeatures![0];
+      expect(created).toBeTruthy();
+
+      const edits: WakeResponse[] = [
+        {
+          mood: 'focused',
+          thought: 'Slide it over the water.',
+          plan: [{ type: 'idle', duration: 20 }],
+          world_edit: { action: 'move_feature', feature_id: created.id, x: 20, z: 6, y: 3 },
+        },
+        {
+          mood: 'focused',
+          thought: 'Make it grander.',
+          plan: [{ type: 'idle', duration: 20 }],
+          world_edit: { action: 'resize_feature', feature_id: created.id, radius: 8, height: 6 },
+        },
+        {
+          mood: 'focused',
+          thought: 'Dye its turf like twilight.',
+          plan: [{ type: 'idle', duration: 20 }],
+          world_edit: { action: 'recolor_feature', feature_id: created.id, color: '#88ccff', secondary_color: '#334455' },
+        },
+        {
+          mood: 'proud',
+          thought: 'Give it a proper name.',
+          plan: [{ type: 'idle', duration: 20 }],
+          world_edit: { action: 'rename_feature', feature_id: created.id, name: 'Twilight Lantern' },
+        },
+      ];
+      for (const w of edits) {
+        expect(wakeResponseSchema.safeParse(w).success).toBe(true);
+        (runtime as unknown as { brain: Brain }).brain = new ScriptedWorldBrain([w]);
+        await (runtime as unknown as { runWake: (t: string) => Promise<void> }).runWake('edit');
+      }
+
+      const feature = runtime.getSnapshot().worldFeatures!.find((f) => f.id === created.id)!;
+      expect(feature).toBeTruthy();
+      expect(feature.x).toBe(20);
+      expect(feature.z).toBe(6);
+      expect(feature.y).toBe(3);
+      expect(feature.spec.radius).toBe(8);
+      expect(feature.spec.height).toBe(6);
+      expect(feature.spec.color).toBe('#88ccff');
+      expect(feature.spec.secondaryColor).toBe('#334455');
+      expect(feature.name).toBe('Twilight Lantern');
+    } finally {
+      runtime.stop();
+      db.close();
+    }
+  });
 });

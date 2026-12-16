@@ -74,7 +74,7 @@ export class AtelierRunner {
     const session: LiveAtelierState = {
       sessionId: randomUUID(),
       action: request.action,
-      kind: request.kind === 'object' ? 'object' : 'web',
+      kind: request.kind ?? 'object',
       title: request.title?.trim() || 'Untitled creation',
       status: 'thinking',
       message: 'The atelier is considering the idea…',
@@ -164,7 +164,7 @@ export class AtelierRunner {
         offsetZ = clampOffset(request.offset_z ?? existing.anchor.offsetZ);
       }
     } else if (request.action === 'create') {
-      if (request.kind !== 'web' && request.kind !== 'object') {
+      if (request.kind !== 'web' && request.kind !== 'object' && request.kind !== 'mesh') {
         fail('The atelier needs to know whether this is a web window or a 3D object.');
         return;
       }
@@ -199,12 +199,17 @@ export class AtelierRunner {
       return;
     }
 
+    // Mesh generation needs a configured AI3D provider; without one, build primitives instead.
+    if (kind === 'mesh' && !this.deps.brain.generateMesh) {
+      kind = 'object';
+    }
     session.kind = kind;
     session.title = title;
     session.creationId = existing?.id ?? null;
     publish();
 
-    if (!this.deps.brain.streamBuild) {
+    const streamBuild = this.deps.brain.streamBuild;
+    if (!streamBuild && !(kind === 'mesh' && this.deps.brain.generateMesh)) {
       fail('This brain has no atelier yet.');
       return;
     }
@@ -219,8 +224,19 @@ export class AtelierRunner {
 
     let lastBroadcast = Date.now();
     let result: { data: string; usage: BrainUsage };
+    const atelierReserved = this.deps.brain.mode === 'live' ? this.deps.budget.beginCall() : false;
+    if (this.deps.brain.mode === 'live' && !atelierReserved) {
+      fail('The atelier has no budget left for this hour.');
+      return;
+    }
+    const generateMesh = this.deps.brain.generateMesh;
     try {
-      result = await this.deps.brain.streamBuild(
+      if (kind === 'mesh' && generateMesh) {
+        session.message = 'Sculpting a real model from the idea… (this can take a minute)';
+        publish();
+        result = await generateMesh({ prompt: idea, title });
+      } else {
+      result = await streamBuild!(
         {
           creatureName: creature.name,
           species: creature.species,
@@ -251,14 +267,18 @@ export class AtelierRunner {
           }
         },
       );
+      }
     } catch (error) {
       this.deps.recordErrorUsage('atelier', error, new Date());
       fail(`The atelier could not finish: ${truncate(errorMessage(error), 160)}`);
       return;
+    } finally {
+      if (atelierReserved) this.deps.budget.endCall();
     }
 
     if (this.deps.brain.mode === 'live') this.deps.recordUsage('atelier', result.usage, new Date());
-    session.code = result.data;
+    // Mesh payloads are base64megabytes — never stream them to live viewers.
+    session.code = kind === 'mesh' ? '' : result.data;
     session.status = 'validating';
     session.message = 'Checking the work…';
     publish();
@@ -328,7 +348,7 @@ export class AtelierRunner {
 
     session.status = 'done';
     session.message = existing ? 'Reworked and hung back in the clearing.' : 'Made and hung in the clearing.';
-    session.code = checked.data;
+    session.code = kind === 'mesh' ? '' : checked.data;
     session.creationId = saved.id;
     session.finishedAt = new Date().toISOString();
     publish();

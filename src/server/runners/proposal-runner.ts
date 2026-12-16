@@ -80,6 +80,11 @@ export class ProposalRunner {
     }
 
     let draft;
+    const proposalReserved = this.deps.brain.mode === 'live' ? this.deps.budget.beginCall() : false;
+    if (this.deps.brain.mode === 'live' && !proposalReserved) {
+      this.updateProposalError(created.id, 'The proposal could not be drafted because the model budget is exhausted.');
+      return;
+    }
     try {
       draft = await this.deps.brain.proposeCore({
         creatureName: creature.name,
@@ -93,6 +98,8 @@ export class ProposalRunner {
       this.deps.recordErrorUsage('proposal', error, new Date());
       this.updateProposalError(created.id, `The proposal hand could not finish: ${errorMessage(error)}`);
       return;
+    } finally {
+      if (proposalReserved) this.deps.budget.endCall();
     }
     if (this.deps.brain.mode === 'live') this.deps.recordUsage('proposal', draft.usage, new Date());
 

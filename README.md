@@ -13,6 +13,16 @@ The brain is **DeepSeek-V4.1-Flash-1214** (`deepseek-flash`), called server-side
 - **Live instance:** [poppop.itsmecody.com](https://poppop.itsmecody.com)
 - **Design spec:** [docs/superpowers/specs/2026-12-14-poppop-design.md](docs/superpowers/specs/2026-12-14-poppop-design.md)
 
+## Current state (2026-12-15)
+
+Beyond the v1 described below, the world now includes: six biomes; a **Dream World** visitors can step into
+while the creature sleeps; a living pond (lanterns, sightings); a village layer (residents, market, chronicle,
+floods, customs, apprentices, households); **generations** (lineages, wishseeds, echoes, world laws);
+**Other Skies** (opt-in sky signals between clearings); first-person **Walk Mode** with multiplayer visitor
+wisps and waves; photo offerings and spatial (walk-mode) drops; prompt-to-3D conjuring; and a two-tier
+competitive memory (Echoes & Roots). See [docs/HANDOFF.md](docs/HANDOFF.md) for the audit, roadmap status,
+and what remains.
+
 ---
 
 ## What it does

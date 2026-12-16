@@ -209,7 +209,7 @@ export function deleteClearing(slug: string): Promise<{ ok: boolean }> {
 }
 
 export function spawnPromptObject(
-  input: { prompt: string; name?: string; place?: string },
+  input: { prompt: string; name?: string; place?: string; offsetX?: number; offsetZ?: number },
   slug?: string,
 ): Promise<{ id: number; title: string; x: number; z: number }> {
   return request<{ id: number; title: string; x: number; z: number }>(`${clearingApiBase(slug)}/spawn-object`, {

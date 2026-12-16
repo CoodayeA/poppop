@@ -55,4 +55,38 @@ describe('context token budget trimming', () => {
     expect(tight.prompts.user.length).toBeLessThan(loose.prompts.user.length);
     db.close();
   });
+
+  it('trims creations and expeditions when recall trimming alone cannot fit the budget', () => {
+    const db = openMemoryDb();
+    const creature = repo.saveCreature(db, FALLBACK_IDENTITY);
+    for (let i = 0; i < 12; i += 1) {
+      repo.createCreationRecord(db, {
+        kind: 'object',
+        title: `Creation ${i} ${'with a fairly long descriptive title'.repeat(3)}`,
+        description: `Description ${i} `.repeat(24),
+        accent: '#e8be56',
+        anchor: { place: 'garden', offsetX: i * 0.1, offsetZ: 0 },
+        data: JSON.stringify({ shapes: [] }),
+      });
+    }
+
+    const loose = assembleWakeContext({
+      db,
+      config: testConfig({ contextTokenBudget: 500_000 }),
+      creature,
+      state: { place: creature.favoritePlace, mood: 'calm', weather: 'clear', watchers: 0 },
+      now: new Date('2026-12-14T12:00:00.000Z'),
+    });
+    expect(loose.input.creations.length).toBeGreaterThanOrEqual(10);
+
+    const tight = assembleWakeContext({
+      db,
+      config: testConfig({ contextTokenBudget: 2500 }),
+      creature,
+      state: { place: creature.favoritePlace, mood: 'calm', weather: 'clear', watchers: 0 },
+      now: new Date('2026-12-14T12:00:00.000Z'),
+    });
+    expect(tight.input.creations.length).toBeLessThan(loose.input.creations.length);
+    db.close();
+  });
 });

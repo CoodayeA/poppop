@@ -1,6 +1,6 @@
 {
   "name": "poppop",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "PopPop — a small autonomous AI creature living in a 3D world",
@@ -15,6 +15,7 @@
     "build": "vite build",
     "start": "tsx src/server/index.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "mcp": "tsx tools/mcp-server.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

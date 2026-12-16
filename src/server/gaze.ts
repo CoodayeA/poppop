@@ -56,7 +56,11 @@ export class GazeService {
         this.browser = browser;
         return browser;
       } catch (error) {
-        console.warn('[poppop] eyes could not start a browser:', error instanceof Error ? error.message : String(error));
+        const message = error instanceof Error ? error.message : String(error);
+        const hint = message.includes("Executable doesn't exist")
+          ? ' (run: pnpm exec playwright install — or use the Docker Compose eyes sidecar.)'
+          : '';
+        console.warn(`[poppop] eyes could not start a browser: ${message}${hint}`);
         return null;
       } finally {
         this.launching = null;

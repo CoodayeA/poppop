@@ -486,7 +486,11 @@ export class Runtime {
     }, PRUNE_INTERVAL_MS);
 
     if (this.gazeRunner.isEnabled()) {
-      this.gazeBootTimer = setTimeout(() => void this.gazeRunner.capture(), 6_000);
+      // Stagger first captures across clearings so a restart doesn't stampede the eyes sidecar.
+      let slugHash = 0;
+      for (const ch of this.slug) slugHash = (slugHash * 31 + ch.charCodeAt(0)) >>> 0;
+      const bootDelayMs = 6_000 + (slugHash % 45) * 1_000;
+      this.gazeBootTimer = setTimeout(() => void this.gazeRunner.capture(), bootDelayMs);
       this.gazeTimer = setInterval(
         () => void this.gazeRunner.capture(),
         Math.max(30, this.config.gazeMinIntervalSeconds) * 1000,
@@ -566,6 +570,82 @@ export class Runtime {
       return 'sleeping';
     }
     return this.status;
+  }
+
+  // -------------------------------------------------------------------------
+  // Dev/agent control surface (routes are gated by DEV_API_ENABLED in server.ts)
+
+  devState(): {
+    slug: string;
+    status: WorldStatus;
+    brain: { mode: string; model: string };
+    watchers: number;
+    creature: { name: string; species: string } | null;
+    counts: { notes: number; offerings: number; journal: number; creations: number; worldFeatures: number; companions: number };
+    usage: { callsToday: number; tokensToday: number; callsLastHour: number };
+  } {
+    const snap = this.getSnapshot();
+    return {
+      slug: this.slug,
+      status: this.getStatus(),
+      brain: { mode: this.brain.mode, model: this.brain.model },
+      watchers: snap.watchers,
+      creature: snap.creature ? { name: snap.creature.name, species: snap.creature.species } : null,
+      counts: {
+        notes: snap.notes.length,
+        offerings: snap.offerings.length,
+        journal: snap.journal.length,
+        creations: snap.creations.length,
+        worldFeatures: snap.worldFeatures?.length ?? 0,
+        companions: snap.companions?.length ?? 0,
+      },
+      usage: this.budget.summary(),
+    };
+  }
+
+  devTriggerWake(): boolean {
+    if (!this.started || this.paused) return false;
+    this.queueWake('dev');
+    return true;
+  }
+
+  async devCaptureGaze(): Promise<void> {
+    await this.gazeRunner.capture();
+  }
+
+  /**
+   * Commits an externally-authored wake response through the exact same validation-adjacent
+   * commit path as a real wake (epoch gates, project rules, sim activation). Caller (the dev
+   * route) must have parsed the payload with wakeResponseSchema. No LLM usage is recorded.
+   */
+  devInjectWake(response: WakeResponse): { planId: number; mood: string } {
+    if (this.busy || this.genesisInFlight) {
+      throw new HttpError(409, 'wake_in_flight', 'A wake is already in flight; try again in a moment.');
+    }
+    if (this.paused) {
+      throw new HttpError(409, 'clearing_paused', 'The clearing is paused; unpause it before injecting a wake.');
+    }
+    if (!repo.getCreature(this.db)) {
+      throw new HttpError(409, 'no_creature', 'No creature exists yet (genesis has not completed).');
+    }
+    const now = new Date();
+    const committed = this.commitResponse({
+      response,
+      trigger: 'dev-inject',
+      kind: 'fallback',
+      model: 'dev-api',
+      usage: { inputTokens: 0, outputTokens: 0 },
+      now,
+      markSeenNoteIds: [],
+      markSeenOfferingIds: [],
+      markSeenNudgeIds: [],
+      markSeenPostcardIds: [],
+      selectedMemoryIds: [],
+      seenGazeFrameIds: [],
+    });
+    this.sim.activatePlan(committed.planId, committed.resolved, now);
+    this.broadcastSnapshot();
+    return { planId: committed.planId, mood: committed.mood };
   }
 
   private log(...args: unknown[]): void {
@@ -697,7 +777,7 @@ export class Runtime {
     return url;
   }
 
-  getSnapshot(opts: { isOwner?: boolean } = {}): WorldSnapshot {
+  getSnapshot(opts: { isOwner?: boolean; actorKey?: string } = {}): WorldSnapshot {
     const now = new Date();
     if (!this.paused && this.started && this.lazyTick && this.sim.isActive()) {
       this.sim.tick(now);
@@ -705,7 +785,7 @@ export class Runtime {
     return this.buildSnapshot(opts, now);
   }
 
-  private buildSnapshot(opts: { isOwner?: boolean }, now: Date): WorldSnapshot {
+  private buildSnapshot(opts: { isOwner?: boolean; actorKey?: string }, now: Date): WorldSnapshot {
     const artifacts = repo.listArtifacts(this.db, 100).map((a) => ({
       ...a,
       imageUrl: this.rewriteApiUrl(a.imageUrl),
@@ -813,11 +893,13 @@ export class Runtime {
     const creations = repo.listPublicCreations(this.db, 60).map((c) => ({
       ...c,
       renderUrl: c.renderUrl ? this.rewriteApiUrl(c.renderUrl) : null,
+      meshUrl: c.meshUrl ? this.rewriteApiUrl(c.meshUrl) : null,
     }));
     return {
       ...base,
       creature,
       selfStory: profile?.selfStory ?? null,
+      selfTie: opts.actorKey ? repo.getVisitorTie(this.db, opts.actorKey) : null,
       beliefs: repo.getBeliefs(this.db),
       position: this.sim.getPosition(),
       place: this.sim.getPlace(),
@@ -896,6 +978,7 @@ export class Runtime {
     let created = false;
 
     try {
+      const genesisReserved = this.brain.mode === 'live' ? this.budget.beginCall() : false;
       try {
         const result = await this.brain.genesis();
         identity = result.data;
@@ -904,6 +987,8 @@ export class Runtime {
         usedFallback = true;
         this.recordErrorUsage('genesis', error, new Date());
         this.warn('genesis failed, using the fallback creature:', errorMessage(error));
+      } finally {
+        if (genesisReserved) this.budget.endCall();
       }
 
       const nowIso = new Date().toISOString();
@@ -1041,7 +1126,7 @@ export class Runtime {
     if (!this.shouldReflect(creature.createdAt, now)) return;
     this.lastReflectAttemptAt = now.getTime();
     const brain = this.brain;
-    if (brain.mode === 'live' && !this.budget.check(now).allowed) return;
+    if (brain.mode === 'live' && !this.budget.beginCall(now)) return;
 
     try {
       const assembled = assembleReflectionContext({
@@ -1070,6 +1155,8 @@ export class Runtime {
     } catch (error) {
       this.recordErrorUsage('reflection', error, new Date(), brain);
       this.warn('reflection failed:', errorMessage(error));
+    } finally {
+      if (brain.mode === 'live') this.budget.endCall();
     }
   }
 
@@ -1110,14 +1197,21 @@ export class Runtime {
       });
 
       const wakeEpoch = assembled.input.evolution?.epoch ?? 0;
+      if (assembled.contextOverBudget) {
+        this.warn('wake context still over CONTEXT_TOKEN_BUDGET after trimming; sending the floor context');
+      }
 
       const brain = this.brain;
+      const wakeReserved = brain.mode === 'live' ? this.budget.beginCall(new Date()) : false;
+      if (brain.mode === 'live' && !wakeReserved) return;
       let result;
       try {
         result = await brain.wake(assembled.input, assembled.prompts);
       } catch (error) {
         this.recordErrorUsage('wake', error, new Date(), brain);
         throw error;
+      } finally {
+        if (wakeReserved) this.budget.endCall();
       }
 
       const finishedAt = new Date();
@@ -1365,6 +1459,7 @@ export class Runtime {
         maxPlanSeconds: this.config.maxPlanMinutes * 60,
         maxSleepSeconds: this.config.maxSleepSeconds,
         projects,
+        landRadius: repo.getWorldState(this.db).landRadius,
       });
 
       const beforeEvo = computeEvolutionInfo(this.db, now, this.testEpochFloor);
@@ -1886,6 +1981,89 @@ export class Runtime {
         bump('nature', 4);
         return;
       }
+      case 'move_feature': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
+        const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+        const moved = repo.updateWorldFeature(
+          this.db,
+          edit.feature_id,
+          {
+            ...(edit.x !== undefined ? { x: clamp(edit.x, -50, 50) } : {}),
+            ...(edit.y !== undefined ? { y: clamp(edit.y, -14, 32) } : {}),
+            ...(edit.z !== undefined ? { z: clamp(edit.z, -50, 50) } : {}),
+          },
+          ts,
+        );
+        if (moved) {
+          events.push({
+            kind: 'world',
+            summary: `Moved "${moved.name}" to (${moved.x.toFixed(1)}, ${moved.z.toFixed(1)}).`,
+            data: { action: 'move_feature', featureId: moved.id, x: moved.x, y: moved.y, z: moved.z },
+          });
+          bump('making', 3);
+        }
+        return;
+      }
+      case 'resize_feature': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
+        const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+        const resized = repo.updateWorldFeature(
+          this.db,
+          edit.feature_id,
+          {
+            spec: {
+              ...(edit.radius !== undefined ? { radius: clamp(edit.radius, 0.5, 16) } : {}),
+              ...(edit.height !== undefined ? { height: clamp(edit.height, 0.2, 14) } : {}),
+            },
+          },
+          ts,
+        );
+        if (resized) {
+          events.push({
+            kind: 'world',
+            summary: `Reshaped "${resized.name}"${edit.radius !== undefined ? ` to ${resized.spec.radius?.toFixed(1)}m wide` : ''}${edit.height !== undefined ? ` and ${resized.spec.height?.toFixed(1)}m tall` : ''}.`,
+            data: { action: 'resize_feature', featureId: resized.id, spec: resized.spec },
+          });
+          bump('making', 3);
+        }
+        return;
+      }
+      case 'recolor_feature': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
+        const recolored = repo.updateWorldFeature(
+          this.db,
+          edit.feature_id,
+          {
+            spec: {
+              ...(edit.color ? { color: edit.color, turfColor: edit.color } : {}),
+              ...(edit.secondary_color ? { secondaryColor: edit.secondary_color, rockColor: edit.secondary_color } : {}),
+            },
+          },
+          ts,
+        );
+        if (recolored) {
+          events.push({
+            kind: 'world',
+            summary: `Redyed "${recolored.name}" in new colors.`,
+            data: { action: 'recolor_feature', featureId: recolored.id },
+          });
+          bump('expression', 3);
+        }
+        return;
+      }
+      case 'rename_feature': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
+        const renamed = repo.updateWorldFeature(this.db, edit.feature_id, { name: edit.name }, ts);
+        if (renamed) {
+          events.push({
+            kind: 'world',
+            summary: `Renamed a place in the clearing to "${renamed.name}".`,
+            data: { action: 'rename_feature', featureId: renamed.id, name: renamed.name },
+          });
+          bump('expression', 2);
+        }
+        return;
+      }
       case 'remove_feature': {
         if (!canUseAction(epoch, 'earth_shaping')) return;
         if (repo.removeWorldFeature(this.db, edit.feature_id, ts)) {
@@ -2071,7 +2249,7 @@ export class Runtime {
   }
 
   spawnPromptObject(
-    input: { prompt: string; name?: string; place?: PlaceId },
+    input: { prompt: string; name?: string; place?: PlaceId; offsetX?: number; offsetZ?: number },
     ip: string,
   ): { id: number; title: string; x: number; z: number } {
     const prompt = input.prompt.trim().slice(0, 120);
@@ -2089,10 +2267,29 @@ export class Runtime {
     }
     const { title, accent, spec } = synthesizePrompt3D(prompt);
     const place: PlaceId = input.place && input.place in PLACES ? input.place : 'garden';
+    const clampOffset = (v: number | undefined, fallback: number) =>
+      Number.isFinite(v) ? Math.max(-12, Math.min(12, v as number)) : fallback;
     const angle = ((existing.length * 1.618 + Date.now() * 0.001) % (Math.PI * 2));
     const dist = 1.6 + (existing.length % 3) * 0.7;
-    const offsetX = Number((Math.cos(angle) * dist).toFixed(2));
-    const offsetZ = Number((Math.sin(angle) * dist).toFixed(2));
+    let offsetX = clampOffset(input.offsetX, Number((Math.cos(angle) * dist).toFixed(2)));
+    let offsetZ = clampOffset(input.offsetZ, Number((Math.sin(angle) * dist).toFixed(2)));
+    // Keep conjured pieces from stacking on top of each other at the same anchor point.
+    const occupied = existing
+      .filter((c) => !c.anchor.freeCoords && c.anchor.place === place)
+      .map((c) => ({ x: c.anchor.offsetX, z: c.anchor.offsetZ }));
+    if (occupied.some((o) => Math.hypot(o.x - offsetX, o.z - offsetZ) < 0.9)) {
+      for (let step = 1; step <= 6; step += 1) {
+        const a = angle + step * 1.05;
+        const d = 1.6 + (step % 3) * 0.7;
+        const cx = Number((Math.cos(a) * d).toFixed(2));
+        const cz = Number((Math.sin(a) * d).toFixed(2));
+        if (!occupied.some((o) => Math.hypot(o.x - cx, o.z - cz) < 0.9)) {
+          offsetX = cx;
+          offsetZ = cz;
+          break;
+        }
+      }
+    }
     const visitor = input.name?.trim().slice(0, 32) || 'a visitor';
     const ts = new Date().toISOString();
 
@@ -2119,8 +2316,48 @@ export class Runtime {
       ts,
     );
     this.broadcastSnapshot();
+    // Let the creature eye what was conjured on its next wake.
+    void this.gazeRunner.capture();
     const base = PLACES[place].feature;
     return { id: record.id, title, x: base.x + offsetX, z: base.z + offsetZ };
+  }
+
+  /**
+   * Visitor-reported web-window failure (script error heartbeat). Deduped to once per hour per
+   * creation; recorded as an event + memory so the creature can revise or replace the piece.
+   */
+  reportCreationProblem(id: number, message: string, _ip?: string): { recorded: boolean } {
+    const record = repo.getCreationRecord(this.db, id);
+    if (!record || record.status !== 'active') return { recorded: false };
+    const key = `creation_error_reported_at:${id}`;
+    const last = repo.getMeta(this.db, key);
+    const nowMs = Date.now();
+    if (last && nowMs - Number(last) < 3_600_000) return { recorded: false };
+    repo.setMeta(this.db, key, String(nowMs));
+    const clean = sanitizeText(message, 200) || 'script error';
+    const ts = new Date().toISOString();
+    transactional(this.db, () => {
+      repo.addEvent(this.db, {
+        kind: 'atelier',
+        summary: `A visitor reports a window seems broken: "${record.title}" (${clean}).`,
+        data: { creationId: id, action: 'report_error', message: clean },
+        source: 'visitor',
+        ts,
+      });
+      repo.addMemoriesWithMeta(
+        this.db,
+        [
+          {
+            text: `My window "${record.title}" seems broken for visitors (${clean}). I should revise or replace it.`,
+            importance: 0.65,
+            cue: 'atelier',
+            entityRef: `creation:${id}`,
+          },
+        ],
+        ts,
+      );
+    });
+    return { recorded: true };
   }
 
   launchPondLantern(
@@ -2315,6 +2552,10 @@ export class Runtime {
     const beliefs = repo.getBeliefs(this.db);
 
     let replyResult;
+    const benchReserved = this.brain.mode === 'live' ? this.budget.beginCall(now) : false;
+    if (this.brain.mode === 'live' && !benchReserved) {
+      throw new HttpError(429, 'budget_resting', `${creature.name} is resting its mind for a while.`);
+    }
     try {
       replyResult = await this.brain.benchReply({
         siteName: this.config.siteName,
@@ -2332,6 +2573,8 @@ export class Runtime {
     } catch (error) {
       this.recordErrorUsage('bench', error, new Date());
       throw new HttpError(502, 'bench_error', `${creature.name} got distracted and could not reply.`);
+    } finally {
+      if (benchReserved) this.budget.endCall();
     }
 
     const finishedAt = new Date();
@@ -2466,6 +2709,10 @@ export class Runtime {
     const pauseVersion = this.pauseVersion;
 
     let result;
+    const visitReserved = this.brain.mode === 'live' ? this.budget.beginCall(now) : false;
+    if (this.brain.mode === 'live' && !visitReserved) {
+      throw new HttpError(429, 'budget_resting', `${creature.name} is resting its mind for a while.`);
+    }
     try {
       result = await this.brain.visitTurn({
         siteName: this.config.siteName,
@@ -2485,6 +2732,8 @@ export class Runtime {
     } catch (error) {
       this.recordErrorUsage('visit', error, new Date());
       throw new HttpError(502, 'visit_error', `${creature.name} lost the thread of conversation.`);
+    } finally {
+      if (visitReserved) this.budget.endCall();
     }
 
     const finishedAt = new Date();

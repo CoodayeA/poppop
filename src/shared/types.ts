@@ -124,7 +124,8 @@ export type RawAct =
       duration?: number;
     }
   | { type: 'write'; title: string; body: string; duration?: number; at?: PlaceId }
-  | { type: 'build'; project_id: number; stage_note?: string; duration?: number };
+  | { type: 'build'; project_id: number; stage_note?: string; duration?: number }
+  | { type: 'wander_to'; x: number; z: number };
 
 export interface MemoryDraft {
   text: string;
@@ -148,7 +149,7 @@ export type ProjectDraft =
 
 export interface AtelierRequest {
   action: 'create' | 'revise' | 'remove';
-  kind?: 'web' | 'object';
+  kind?: CreationKind;
   title?: string;
   idea?: string;
   creation_id?: number;
@@ -748,6 +749,30 @@ export type WorldEditRequest =
   | {
       action: 'remove_feature';
       feature_id: number;
+    }
+  | {
+      action: 'move_feature';
+      feature_id: number;
+      x?: number;
+      y?: number;
+      z?: number;
+    }
+  | {
+      action: 'resize_feature';
+      feature_id: number;
+      radius?: number;
+      height?: number;
+    }
+  | {
+      action: 'recolor_feature';
+      feature_id: number;
+      color?: string;
+      secondary_color?: string;
+    }
+  | {
+      action: 'rename_feature';
+      feature_id: number;
+      name: string;
     };
 
 export interface Creation {
@@ -762,6 +787,8 @@ export interface Creation {
   spec: ObjectCreationSpec | null;
   /** Present for interactive web installations. */
   renderUrl: string | null;
+  /** Present for generated GLB mesh creations (served at this URL; bytes never ride the snapshot). */
+  meshUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -912,6 +939,8 @@ export interface WorldSnapshot {
   act: PublicAct | null;
   lastThought: Thought | null;
   selfStory: string | null;
+  /** The requesting visitor's own tie with the creature, when known (never other visitors'). */
+  selfTie?: VisitorTie | null;
   beliefs: Belief[];
   notes: Note[];
   offerings: Offering[];
