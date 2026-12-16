@@ -695,6 +695,7 @@ export function IntroOverlay({
   return (
     <div className="intro-backdrop" role="dialog" aria-modal="true" aria-labelledby="intro-title">
       <div className="intro-card">
+        <div className="intro-scroll">
         <div className="intro-mark" aria-hidden="true">
           <LeafMark width={30} height={30} />
         </div>
@@ -741,6 +742,7 @@ export function IntroOverlay({
           <span>
             <GiftIcon width={18} height={18} /> sit at the tea bench
           </span>
+        </div>
         </div>
         <button ref={buttonRef} type="button" className="btn btn-primary intro-btn" onClick={onDismiss}>
           {creature ? `Say hello to ${creature.name}` : 'Step into the clearing'}

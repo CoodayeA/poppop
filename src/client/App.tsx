@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { NudgeKind, ReactionKind } from '../shared/catalog';
 import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, VisitorTie, VisitorWisp, WorldSnapshot } from '../shared/types';
 import type { DreamScene } from '../shared/dreams';
@@ -18,13 +18,16 @@ import {
   CreationModal,
   CreatureProfileModal,
   IntroOverlay,
+  Modal,
   NoteComposerModal,
   OfferingComposerModal,
   Toast,
   VisitorDetailModal,
 } from './components/Modals';
 import { AuthModal } from './components/AuthModal';
-import { BenchIcon, BookIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LanternIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SoundOffIcon, SoundOnIcon, SparkleIcon, SunIcon, WandIcon } from './components/Icons';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { WorldLoading } from './components/WorldLoading';
+import { BenchIcon, BookIcon, ChevronIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LanternIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SoundOffIcon, SoundOnIcon, SparkleIcon, SunIcon, WandIcon } from './components/Icons';
 import { LiveState } from './lib/live';
 import { PLACES } from '../shared/catalog';
 import { recordSighting } from './lib/sightings';
@@ -111,6 +114,8 @@ function ClearingScreen({
   const [flashes, setFlashes] = useState(false);
   const [activeTab, setActiveTab] = useState<PanelTab>('mind');
   const [panelOpen, setPanelOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [cardExpanded, setCardExpanded] = useState(() => !(typeof window !== 'undefined' && (window.matchMedia?.('(max-width: 720px)').matches ?? false)));
   const [insideHome, setInsideHome] = useState(false);
   const [leaveHomeSeq, setLeaveHomeSeq] = useState(0);
   const [activeDream, setActiveDream] = useState<DreamScene | null>(null);
@@ -751,11 +756,162 @@ function ClearingScreen({
     [notify, slug, spawnBusy, spawnPlace, spawnPrompt, spawnAtFeet, spawnOffsets, cameraMode, minimapState, user?.displayName],
   );
 
+  const dreamScene = snapshot?.status === 'sleeping' ? snapshot.dreams?.active ?? null : null;
+  const openDream = (dream: DreamScene) => {
+    clearingAudio.playChime(4, true);
+    setPanelOpen(false);
+    setActiveDream(dream);
+  };
+  type DockAction = {
+    id: string;
+    label: string;
+    short: string;
+    icon: ReactNode;
+    onClick: () => void;
+    title: string;
+    disabled?: boolean;
+    primary: boolean;
+    tone?: 'paper' | 'primary';
+    className?: string;
+    pressed?: boolean;
+    hint?: string;
+  };
+  const dockActions: DockAction[] = snapshot
+    ? [
+        ...(hasCreature
+          ? [
+              {
+                id: 'notes',
+                label: 'Notebook',
+                short: 'Notes',
+                icon: <BookIcon width={16} height={16} />,
+                onClick: () => setPanelOpen(true),
+                title: 'Open field notes',
+                primary: true,
+                className: 'dock-notes',
+              },
+            ]
+          : []),
+        {
+          id: 'note',
+          label: 'Note',
+          short: 'Note',
+          icon: <NoteIcon width={16} height={16} />,
+          onClick: () => setNoteOpen(true),
+          title: 'Leave a note on the notice post',
+          disabled: !canInteract,
+          primary: true,
+        },
+        {
+          id: 'offering',
+          label: 'Offering',
+          short: 'Offer',
+          icon: <GiftIcon width={16} height={16} />,
+          onClick: () => setOfferingOpen(true),
+          title: 'Leave a gift at the offering stone',
+          disabled: !canInteract,
+          primary: false,
+        },
+        {
+          id: 'bench',
+          label: 'Bench',
+          short: 'Bench',
+          icon: <BenchIcon width={16} height={16} />,
+          onClick: handleOpenBench,
+          title: 'Sit at The Tea Bench for a brief quiet talk',
+          disabled: !canInteract || snapshot.benchPolicy === 'off',
+          primary: false,
+        },
+        {
+          id: 'chime',
+          label: 'Chime',
+          short: 'Chime',
+          icon: <ChimeIcon width={16} height={16} />,
+          onClick: () => {
+            clearingAudio.playChime();
+            void handleNudge('chime');
+          },
+          title: 'Ring the wind chime gently',
+          disabled: !canInteract,
+          primary: false,
+        },
+        {
+          id: 'pond',
+          label: 'Pond',
+          short: 'Pond',
+          icon: <PondIcon width={16} height={16} />,
+          onClick: () => {
+            clearingAudio.playPondPlop();
+            watchPond();
+          },
+          title: 'Watch the pond without waking the resident',
+          disabled: !snapshot,
+          primary: true,
+        },
+        {
+          id: 'spawn',
+          label: 'Spawn',
+          short: 'Spawn',
+          icon: <WandIcon width={16} height={16} />,
+          onClick: () => setSpawnOpen(true),
+          title: 'Conjure any 3D object into the clearing by prompting',
+          disabled: !snapshot,
+          primary: true,
+        },
+        {
+          id: 'sandbox',
+          label: 'Sandbox',
+          short: 'Works',
+          icon: <BookIcon width={16} height={16} />,
+          onClick: () => setSandboxOpen(true),
+          title: "Open PopPop's Creation Sandbox & iterated works",
+          disabled: !snapshot,
+          primary: false,
+        },
+        {
+          id: 'lantern',
+          label: 'Lantern',
+          short: 'Lantern',
+          icon: <LanternIcon width={16} height={16} />,
+          onClick: handleFloatLantern,
+          title: 'Float a glowing paper lantern onto the pond',
+          disabled: !snapshot,
+          primary: false,
+        },
+        ...(dreamScene
+          ? [
+              {
+                id: 'dream',
+                label: 'Dream',
+                short: 'Dream',
+                icon: <SparkleIcon width={16} height={16} />,
+                onClick: () => openDream(dreamScene),
+                title: "Step inside the sleeping PopPop's 3D dream",
+                primary: true,
+                tone: 'primary' as const,
+              },
+            ]
+          : []),
+        {
+          id: 'sound',
+          label: soundOn ? 'Sound' : 'Muted',
+          short: soundOn ? 'On' : 'Off',
+          icon: soundOn ? <SoundOnIcon width={16} height={16} /> : <SoundOffIcon width={16} height={16} />,
+          onClick: () => setSoundOn(clearingAudio.toggle()),
+          title: soundOn ? 'Mute ambient soundscape' : 'Enable gentle ambient soundscape',
+          primary: false,
+          pressed: soundOn,
+          hint: soundOn ? 'On — tap to mute' : 'Off — tap to enable',
+        },
+      ]
+    : [];
+
   return (
     <div
       className={`app${gazeMode ? ' gaze-mode' : ''}${!gazeMode && effectiveDeploymentMode === 'multi' ? ' has-top-nav' : ''}`}
     >
-      <Suspense fallback={null}>
+      <ErrorBoundary variant="overlay" label="The 3D clearing">
+      <Suspense fallback={<WorldLoading />}>
       <WorldCanvas
         snapshot={snapshot}
         live={live}
@@ -830,6 +986,7 @@ function ClearingScreen({
         }}
       />
       </Suspense>
+      </ErrorBoundary>
       {activeDream && (
         <>
           <div
@@ -964,7 +1121,7 @@ function ClearingScreen({
       )}
 
       {snapshot && !activeDream && (
-        <header className="masthead">
+        <header className={`masthead${panelOpen ? ' masthead-behind' : ''}${cardExpanded ? ' masthead-expanded' : ''}`}>
           <div className="brand-row">
             <LeafMark className="brand-leaf" width={18} height={18} />
             <span className="brand">{snapshot.siteName}</span>
@@ -978,44 +1135,55 @@ function ClearingScreen({
               </h1>
               <p className="activity-line">
                 <span className={`pulse${snapshot.status === 'quiet' || snapshot.status === 'resting' ? ' dim' : ''}`} aria-hidden="true" />
-                {capitalize(activityText(snapshot))}
+                <span className="activity-text">{capitalize(activityText(snapshot))}</span>
+                <button
+                  type="button"
+                  className="masthead-toggle"
+                  onClick={() => setCardExpanded((v) => !v)}
+                  aria-expanded={cardExpanded}
+                  aria-label={cardExpanded ? 'Hide creature details' : 'Show creature details'}
+                >
+                  <ChevronIcon width={16} height={16} />
+                </button>
               </p>
-              <p className="creature-meta">
-                {snapshot.mood ? `feeling ${snapshot.mood}` : 'settling in'}
-                <span className="dot-sep">·</span>
-                {phase === 'night' ? <MoonIcon width={13} height={13} /> : <SunIcon width={13} height={13} />}
-                {phaseLabel(phase)} {clockLabel}
-                <span className="meta-watchers">
+              <div className={`masthead-details${cardExpanded ? ' open' : ''}`}>
+                <p className="creature-meta">
+                  {snapshot.mood ? `feeling ${snapshot.mood}` : 'settling in'}
                   <span className="dot-sep">·</span>
-                  {watchers === 0 ? 'no one watching' : `${watchers} watching`}
-                </span>
-              </p>
-              {snapshot.growth && (
-                <div style={{ marginTop: '6px' }}>
-                  <span className="growth-chip">
-                    {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
+                  {phase === 'night' ? <MoonIcon width={13} height={13} /> : <SunIcon width={13} height={13} />}
+                  {phaseLabel(phase)} {clockLabel}
+                  <span className="meta-watchers">
+                    <span className="dot-sep">·</span>
+                    {watchers === 0 ? 'no one watching' : `${watchers} watching`}
                   </span>
-                </div>
-              )}
+                </p>
+                {snapshot.growth && (
+                  <div style={{ marginTop: '6px' }}>
+                    <span className="growth-chip">
+                      {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
+                    </span>
+                  </div>
+                )}
+                {!insideHome && !gazeMode && (
+                  <RightNowCard
+                    snapshot={snapshot}
+                    onOpenDiary={() => {
+                      setActiveTab('journal');
+                      setPanelOpen(true);
+                    }}
+                    onEnterDream={
+                      snapshot.status === 'sleeping' && snapshot.dreams?.active
+                        ? () => {
+                            clearingAudio.playChime(4, true);
+                            setPanelOpen(false);
+                            setActiveDream(snapshot.dreams!.active!);
+                          }
+                        : undefined
+                    }
+                  />
+                )}
+              </div>
               {!connected && snapshot.status !== 'genesis' && <p className="offline-line">reconnecting to the clearing…</p>}
-              {!insideHome && !gazeMode && (
-                <RightNowCard
-                  snapshot={snapshot}
-                  onOpenDiary={() => {
-                    setActiveTab('journal');
-                    setPanelOpen(true);
-                  }}
-                  onEnterDream={
-                    snapshot.status === 'sleeping' && snapshot.dreams?.active
-                      ? () => {
-                          clearingAudio.playChime(4, true);
-                          setPanelOpen(false);
-                          setActiveDream(snapshot.dreams!.active!);
-                        }
-                      : undefined
-                  }
-                />
-              )}
             </>
           ) : (
             <p className="activity-line">
@@ -1255,6 +1423,7 @@ function ClearingScreen({
       {snapshot && hasCreature && (
         <SidePanel
           snapshot={snapshot}
+          slug={slug}
           activeTab={activeTab}
           onTabChange={setActiveTab}
           open={panelOpen}
@@ -1319,132 +1488,25 @@ function ClearingScreen({
       {snapshot && !activeDream && (
         <div className="bottom-bar">
           <div className="action-buttons" role="toolbar" aria-label="Visit">
-            {hasCreature && (
-              <button type="button" className="btn btn-paper dock-notes" onClick={() => setPanelOpen(true)}>
-                <BookIcon width={16} height={16} />
-                <span className="label-short">Notebook</span>
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={() => setNoteOpen(true)}
-              disabled={!canInteract}
-              title="Leave a note on the notice post"
-            >
-              <NoteIcon width={16} height={16} />
-              <span className="label-full">Note</span>
-              <span className="label-short">Note</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={() => setOfferingOpen(true)}
-              disabled={!canInteract}
-              title="Leave a gift at the offering stone"
-            >
-              <GiftIcon width={16} height={16} />
-              <span className="label-full">Offering</span>
-              <span className="label-short">Offer</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={handleOpenBench}
-              disabled={!canInteract || snapshot.benchPolicy === 'off'}
-              title="Sit at The Tea Bench for a brief quiet talk"
-            >
-              <BenchIcon width={16} height={16} />
-              <span className="label-full">Bench</span>
-              <span className="label-short">Bench</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={() => {
-                clearingAudio.playChime();
-                void handleNudge('chime');
-              }}
-              disabled={!canInteract}
-              title="Ring the wind chime gently"
-            >
-              <ChimeIcon width={16} height={16} />
-              <span className="label-full">Chime</span>
-              <span className="label-short">Chime</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={() => {
-                clearingAudio.playPondPlop();
-                watchPond();
-              }}
-              disabled={!snapshot}
-              title="Watch the pond without waking the resident"
-            >
-              <PondIcon width={16} height={16} />
-              <span className="label-full">Pond</span>
-              <span className="label-short">Pond</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={() => setSpawnOpen(true)}
-              disabled={!snapshot}
-              title="Conjure any 3D object into the clearing by prompting"
-            >
-              <WandIcon width={16} height={16} />
-              <span className="label-full">Spawn</span>
-              <span className="label-short">Spawn</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={() => setSandboxOpen(true)}
-              disabled={!snapshot}
-              title="Open PopPop's Creation Sandbox & iterated works"
-            >
-              <BookIcon width={16} height={16} />
-              <span className="label-full">Sandbox</span>
-              <span className="label-short">Works</span>
-            </button>
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={handleFloatLantern}
-              disabled={!snapshot}
-              title="Float a glowing paper lantern onto the pond"
-            >
-              <LanternIcon width={16} height={16} />
-              <span className="label-full">Lantern</span>
-              <span className="label-short">Lantern</span>
-            </button>
-            {snapshot?.status === 'sleeping' && snapshot.dreams?.active && !activeDream && (
+            {dockActions.map((action) => (
               <button
+                key={action.id}
                 type="button"
-                className="btn btn-primary"
-                onClick={() => {
-                  clearingAudio.playChime(4, true);
-                  setPanelOpen(false);
-                  setActiveDream(snapshot.dreams!.active!);
-                }}
-                title="Step inside the sleeping PopPop's 3D dream"
+                className={`btn ${action.tone === 'primary' ? 'btn-primary' : 'btn-paper'}${action.primary ? ' dock-primary' : ' dock-secondary'}${action.className ? ` ${action.className}` : ''}`}
+                onClick={action.onClick}
+                disabled={action.disabled}
+                title={action.title}
+                aria-pressed={action.id === 'sound' ? action.pressed : undefined}
               >
-                <SparkleIcon width={16} height={16} />
-                <span className="label-full">Dream</span>
-                <span className="label-short">Dream</span>
+                {action.icon}
+                <span className="label-full">{action.label}</span>
+                <span className="label-short">{action.short}</span>
               </button>
-            )}
-            <button
-              type="button"
-              className="btn btn-paper"
-              onClick={() => setSoundOn(clearingAudio.toggle())}
-              title={soundOn ? 'Mute ambient soundscape' : 'Enable gentle ambient soundscape'}
-              aria-pressed={soundOn}
-            >
-              {soundOn ? <SoundOnIcon width={16} height={16} /> : <SoundOffIcon width={16} height={16} />}
-              <span className="label-full">{soundOn ? 'Sound' : 'Muted'}</span>
-              <span className="label-short">{soundOn ? 'On' : 'Off'}</span>
+            ))}
+            <button type="button" className="btn btn-paper dock-more" onClick={() => setMoreOpen(true)} title="More actions">
+              <SparkleIcon width={16} height={16} />
+              <span className="label-full">More</span>
+              <span className="label-short">More</span>
             </button>
           </div>
           <div className="presence" aria-live="polite">
@@ -1460,6 +1522,45 @@ function ClearingScreen({
             )}
           </div>
         </div>
+      )}
+
+      {moreOpen && snapshot && !activeDream && (
+        <Modal onClose={() => setMoreOpen(false)} labelledBy="more-actions-title" sheet>
+          <p className="kicker">Visit</p>
+          <h2 id="more-actions-title" className="modal-title">
+            More things to do
+          </h2>
+          <div className="more-sheet-list">
+            {dockActions
+              .filter((action) => !action.primary)
+              .map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className="btn btn-paper more-sheet-item"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    action.onClick();
+                  }}
+                  disabled={action.disabled}
+                  title={action.title}
+                >
+                  {action.icon}
+                  <span className="more-sheet-label">{action.label}</span>
+                  {action.hint && <span className="more-sheet-hint">{action.hint}</span>}
+                </button>
+              ))}
+          </div>
+          <div className="more-sheet-presence">
+            <EyeIcon width={14} height={14} />
+            <span>{watchers === 0 ? 'only the wind is watching' : `${watchers} watching`}</span>
+            {selfTie && selfTie.interactionsCount > 0 && snapshot.creature && (
+              <span className="tie-chip">
+                {snapshot.creature.name} recognizes you · visit {selfTie.interactionsCount}
+              </span>
+            )}
+          </div>
+        </Modal>
       )}
 
       {!snapshot && (
@@ -1738,6 +1839,7 @@ export default function App() {
 
   return (
     <>
+      <ErrorBoundary variant="page" label="PopPop">
       <Suspense
         fallback={
           <div className="boot-screen" role="status">
@@ -1808,6 +1910,7 @@ export default function App() {
         />
       )}
       </Suspense>
+      </ErrorBoundary>
       {authModalMode && (
         <AuthModal
           initialMode={authModalMode}

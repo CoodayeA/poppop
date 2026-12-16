@@ -120,7 +120,7 @@ export function WorldCanvas({
     onWhistle,
     onSpawnPoint,
   };
-  const [failed, setFailed] = useState(false);
+  const [sceneState, setSceneState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const gazeRef = useRef<GazeMode | null>(gaze);
   gazeRef.current = gaze;
 
@@ -129,6 +129,7 @@ export function WorldCanvas({
     if (!container) return;
     let scene: WorldScene | null = null;
     let unsubscribe: (() => void) | null = null;
+    setSceneState('loading');
     let unsubscribeNudge: (() => void) | null = null;
     try {
       scene = new WorldScene(container, {
@@ -149,6 +150,7 @@ export function WorldCanvas({
         onMinimapUpdate: (state) => callbacksRef.current.onMinimapUpdate?.(state),
         onWhistle: () => callbacksRef.current.onWhistle?.(),
         onSpawnPoint: (point) => callbacksRef.current.onSpawnPoint?.(point),
+        onReady: () => setSceneState('ready'),
       });
       sceneRef.current = scene;
       scene.setGazeMode(gazeRef.current);
@@ -161,7 +163,7 @@ export function WorldCanvas({
       });
     } catch (error) {
       console.error('[poppop] could not start the 3D scene', error);
-      setFailed(true);
+      setSceneState('failed');
     }
     return () => {
       unsubscribe?.();
@@ -234,9 +236,9 @@ export function WorldCanvas({
     if (waveEvent) sceneRef.current?.triggerVisitorWaveAt(waveEvent.x, waveEvent.z);
   }, [waveEvent]);
 
-  if (failed) {
+  if (sceneState === 'failed') {
     return (
-      <div className="world-fallback" aria-hidden="true">
+      <div className="world-fallback" data-scene="failed" aria-hidden="true">
         <div className="world-fallback-moon" />
         <div className="world-fallback-hill" />
         <p>This browser could not show the 3D clearing. The story below still works.</p>
@@ -244,5 +246,13 @@ export function WorldCanvas({
     );
   }
 
-  return <div ref={containerRef} className="world-wrap" aria-hidden="true" data-ready={snapshot?.creature ? 'true' : 'false'} />;
+  return (
+    <div
+      ref={containerRef}
+      className={`world-wrap${sceneState === 'loading' ? ' world-loading' : ''}`}
+      aria-hidden="true"
+      data-scene={sceneState}
+      data-ready={sceneState === 'ready' ? 'true' : 'false'}
+    />
+  );
 }
