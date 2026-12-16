@@ -48,6 +48,8 @@ export interface WorldSceneCallbacks {
   onMinimapUpdate?: (state: MinimapState) => void;
   onWhistle?: () => void;
   onSpawnPoint?: (point: { x: number; z: number }) => void;
+  /** Fired once after the scene has rendered its first frame. */
+  onReady?: () => void;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -109,7 +111,8 @@ export class WorldScene {
   private readonly hemi: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.DirectionalLight;
-  private readonly clock = new THREE.Clock();
+  private readonly timer = new THREE.Timer();
+  private readySignalled = false;
   private readonly raycaster = new THREE.Raycaster();
   private readonly sightingRaycaster = new THREE.Raycaster();
   private readonly resizeObserver: ResizeObserver;
@@ -218,6 +221,11 @@ export class WorldScene {
   private readonly tmpFog = new THREE.Color('#dde8e6');
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
+  private readonly walkForward = new THREE.Vector3();
+  private readonly walkRight = new THREE.Vector3();
+  private readonly walkMove = new THREE.Vector3();
+  private readonly cloudTopTint = new THREE.Color('#697987');
+  private readonly cloudBottomTint = new THREE.Color('#9babb1');
   private elapsed = 0;
   private raf = 0;
   private disposed = false;
@@ -226,6 +234,8 @@ export class WorldScene {
   private qualityTier = 0;
   private frameEmaMs = 16;
   private qualityFrames = 0;
+  private slowWindows = 0;
+  private lastQualityChangeAt = 0;
   private pointerDown: PointerDown | null = null;
   private lastPondSighting = '';
   private hoverQueued = false;
@@ -243,7 +253,8 @@ export class WorldScene {
     });
     this.renderer.setPixelRatio(this.basePixelRatio);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCFSoftShadowMap was removed in three r187; PCFShadowMap is the supported smooth-ish default.
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.14;
     this.renderer.domElement.style.touchAction = 'none';
@@ -1074,8 +1085,8 @@ export class WorldScene {
     const sky = this.landscape;
     if (sky) {
       const cloud = sky.weather.cloudCover;
-      style.top.lerp(new THREE.Color('#697987'), cloud * 0.3);
-      style.bottom.lerp(new THREE.Color('#9babb1'), cloud * 0.2);
+      style.top.lerp(this.cloudTopTint, cloud * 0.3);
+      style.bottom.lerp(this.cloudBottomTint, cloud * 0.2);
       const body = sky.bodies.sun.altitude > 0 ? sky.bodies.sun : sky.bodies.moon;
       this.sunLight.position.set(body.dir.x * 32, Math.max(1, body.dir.y * 32), body.dir.z * 32);
       if (sky.bodies.sun.altitude <= 0) style.lightIntensity = sky.bodies.moon.altitude > 0 ? 0.2 + sky.bodies.moonIllumination * 0.55 : 0;
@@ -1098,7 +1109,8 @@ export class WorldScene {
   private loop = (): void => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.loop);
-    const dt = Math.min(0.06, this.clock.getDelta());
+    this.timer.update();
+    const dt = Math.min(0.06, this.timer.getDelta());
     this.elapsed += dt;
 
     this.hourAccumulator += dt;
@@ -1188,6 +1200,7 @@ export class WorldScene {
       clearingAudio.updateAtmosphere({ night: true, raining: false, windStrength: 0.1, inDream: true });
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
+      this.signalReady();
       return;
     }
     this.petMesh.update(this.elapsed, dt);
@@ -1236,9 +1249,9 @@ export class WorldScene {
 
     if (this.cameraMode === 'walk' && !this.inside && this.gazeMode === null) {
       const speed = 5.4 * dt;
-      const forward = new THREE.Vector3(-Math.sin(this.walkYaw), 0, -Math.cos(this.walkYaw));
-      const right = new THREE.Vector3(Math.cos(this.walkYaw), 0, -Math.sin(this.walkYaw));
-      const move = new THREE.Vector3();
+      const forward = this.walkForward.set(-Math.sin(this.walkYaw), 0, -Math.cos(this.walkYaw));
+      const right = this.walkRight.set(Math.cos(this.walkYaw), 0, -Math.sin(this.walkYaw));
+      const move = this.walkMove.set(0, 0, 0);
       if (this.keysDown.has('w') || this.keysDown.has('arrowup')) move.add(forward);
       if (this.keysDown.has('s') || this.keysDown.has('arrowdown')) move.sub(forward);
       if (this.keysDown.has('d')) move.add(right);
@@ -1299,6 +1312,7 @@ export class WorldScene {
     }
     if (this.cameraMode !== 'walk') this.controls.update();
     this.renderer.render(this.scene, this.camera);
+    this.signalReady();
     this.updateAdaptiveQuality(dt);
     this.updateOverheads(dt);
     this.minimapAcc += dt;
@@ -1307,6 +1321,12 @@ export class WorldScene {
       this.emitMinimap();
     }
   };
+
+  private signalReady(): void {
+    if (this.readySignalled) return;
+    this.readySignalled = true;
+    this.callbacks.onReady?.();
+  }
 
   /** Steps pixel ratio / shadow resolution down on slow frames, back up when headroom returns. */
   private updateAdaptiveQuality(dt: number): void {
@@ -1320,16 +1340,39 @@ export class WorldScene {
       Math.min(this.basePixelRatio, 1.5),
       Math.min(this.basePixelRatio, 1.25),
       1,
+      0.75,
     ];
-    const shadows = [this.baseShadowSize, Math.min(this.baseShadowSize, 1024), 1024, 512];
+    const shadows = [this.baseShadowSize, Math.min(this.baseShadowSize, 1024), 1024, 512, 0];
+    const now = performance.now();
     let next = this.qualityTier;
-    if (this.frameEmaMs > 26 && next < 3) next += 1;
-    else if (this.frameEmaMs < 12.5 && next > 0) next -= 1;
+    if (this.frameEmaMs > 26 && next < ratios.length - 1) {
+      this.slowWindows += 1;
+      if (this.slowWindows >= 2) next += 1;
+    } else if (this.frameEmaMs < 12.5 && next > 0) {
+      this.slowWindows = 0;
+      next -= 1;
+    } else {
+      this.slowWindows = 0;
+    }
     if (next === this.qualityTier) return;
+    // Don't oscillate between tiers: at most one change every 8 seconds.
+    if (this.lastQualityChangeAt > 0 && now - this.lastQualityChangeAt < 8000) return;
     this.qualityTier = next;
+    this.lastQualityChangeAt = now;
+    this.slowWindows = 0;
     this.renderer.setPixelRatio(ratios[next]);
     const size = shadows[next];
-    if (this.sunLight.shadow.mapSize.x !== size) {
+    const shadowsOn = size > 0;
+    if (this.renderer.shadowMap.enabled !== shadowsOn) {
+      this.renderer.shadowMap.enabled = shadowsOn;
+      this.sunLight.castShadow = shadowsOn;
+      this.scene.traverse((object) => {
+        const material = (object as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (!material) return;
+        for (const m of Array.isArray(material) ? material : [material]) m.needsUpdate = true;
+      });
+    }
+    if (shadowsOn && this.sunLight.shadow.mapSize.x !== size) {
       this.sunLight.shadow.mapSize.set(size, size);
       if (this.sunLight.shadow.map) {
         this.sunLight.shadow.map.dispose();
@@ -1380,6 +1423,7 @@ export class WorldScene {
     this.viewHeight = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.overheadLayer.invalidate();
   }
 
   // -------------------------------------------------------------------------
@@ -1635,6 +1679,7 @@ export class WorldScene {
     if (this.disposed) return;
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.timer.dispose();
     this.resizeObserver.disconnect();
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.handlePointerDown);
