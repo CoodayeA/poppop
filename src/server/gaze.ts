@@ -71,7 +71,8 @@ export class GazeService {
 
   private async captureViaSidecar(pathPrefix = ''): Promise<GazeCapture[]> {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 90_000);
+    // Sidecar captures queue across clearings and software-GL page loads are slow; 90s was too tight.
+    const timeout = setTimeout(() => controller.abort(), 300_000);
     try {
       const response = await fetch(`${this.config.eyesServiceUrl}/capture`, {
         method: 'POST',
@@ -121,11 +122,11 @@ export class GazeService {
       try {
         await page.goto(`${this.baseUrl}${pathPrefix}/?gaze=${encodeURIComponent(view.angle)}`, {
           waitUntil: 'domcontentloaded',
-          timeout: 60_000,
+          timeout: 90_000,
         });
-        await page.waitForSelector('.world-wrap[data-ready="true"]', { timeout: 45_000 });
+        await page.waitForSelector('.world-wrap[data-ready="true"]', { state: 'attached', timeout: 90_000 });
         // Let the sky, world and gaze camera settle and a frame or two render.
-        await page.waitForTimeout(3_500);
+        await page.waitForTimeout(2_000);
         const fileName = `gaze-${Date.now()}-${view.angle}.jpg`;
         const absolute = path.join(this.gazeDir, fileName);
         const image = await page.screenshot({ type: 'jpeg', quality: 82 });

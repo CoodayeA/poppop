@@ -93,10 +93,12 @@ async function handleCaptureIsolated(body: Record<string, unknown>) {
     try {
       await page.goto(`${TARGET_URL}${pathPrefix}/?gaze=${encodeURIComponent(angle)}`, {
         waitUntil: 'domcontentloaded',
-        timeout: 60_000,
+        timeout: 90_000,
       });
-      await page.waitForSelector('.world-wrap[data-ready="true"]', { timeout: 45_000 });
-      await page.waitForTimeout(3_500);
+      // Software-GL rendering is slow to first frame; "attached" (React mounted the ready canvas)
+      // is the reliable readiness signal — visibility checks flake under swiftshader layout churn.
+      await page.waitForSelector('.world-wrap[data-ready="true"]', { state: 'attached', timeout: 90_000 });
+      await page.waitForTimeout(2_000);
       const image = await page.screenshot({ type: 'jpeg', quality: 82 });
       captures.push({
         angle,
