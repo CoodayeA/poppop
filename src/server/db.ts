@@ -813,6 +813,8 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE creation_versions ADD COLUMN traits_json TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE creation_versions ADD COLUMN parts_json TEXT NOT NULL DEFAULT '{}';
   ALTER TABLE creation_versions ADD COLUMN collider_json TEXT;
+  `,
+  `
   ALTER TABLE creations ADD COLUMN behavior_version INTEGER NOT NULL DEFAULT 0;
   `,
 ];

@@ -36,3 +36,12 @@ describe('database migration upgrade path', () => {
     }
   });
 });
+
+describe('behaviour backfill migration', () => {
+  it('adds behavior_version as its own migration so existing databases upgrade', () => {
+    const last = MIGRATIONS[MIGRATIONS.length - 1];
+    expect(last).toContain('behavior_version');
+    // The previous migration must not also add it, or fresh databases would double-apply it.
+    expect(MIGRATIONS[MIGRATIONS.length - 2]).not.toContain('behavior_version');
+  });
+});
