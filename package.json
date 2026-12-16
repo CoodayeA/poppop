@@ -17,7 +17,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "mcp": "tsx tools/mcp-server.ts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "smoke:ui": "node tools/ui-smoke.mjs"
   },
   "dependencies": {
     "@fastify/static": "^11.0.0",
