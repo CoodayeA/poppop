@@ -135,7 +135,15 @@ export interface AtelierBuildInput {
   idea: string;
   accent: string;
   placeName: string;
-  existing: { title: string; description: string; data: string; version: number } | null;
+  existing: {
+    title: string;
+    description: string;
+    data: string;
+    version: number;
+    traits?: import('../../shared/interactive').CreationTrait[];
+    parts?: import('../../shared/interactive').CreationParts;
+    collider?: import('../../shared/interactive').CreationCollider | null;
+  } | null;
 }
 
 export interface CoreProposalBuildInput {

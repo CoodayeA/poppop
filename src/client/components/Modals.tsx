@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import type { Artifact, BenchSession, Creation, Note, Offering, SketchSpec, SketchStroke, WorldSnapshot } from '../../shared/types';
+import type { CreationTrait, InstrumentTrait, LauncherTrait, TargetTrait, ToggleTrait } from '../../shared/interactive';
+import { creationVerbs, describeCreationState } from '../../shared/interactive';
 import { BIOMES, MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS, PLACES, SKETCH_COLORS, type OfferingId } from '../../shared/catalog';
-import { endBenchSession, postNote, postOffering, sendBenchMessage } from '../lib/api';
+import { deleteCreation, editCreation, endBenchSession, interactCreation, postNote, postOffering, remixCreation, sendBenchMessage } from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
 import { CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
 
@@ -562,12 +564,55 @@ export function VisitorDetailModal({
   );
 }
 
-export function CreationModal({ creation, onClose }: { creation: Creation; onClose: () => void }) {
+const ACCENT_SWATCHES = ['#c98a3c', '#f1c46b', '#b4613e', '#5ea36a', '#4fb8b2', '#5a9be0', '#9b72cf', '#e88fb3', '#ece9e2', '#8f6544'];
+const PROJECTILE_COLORS = ['#8f6544', '#e8be56', '#d9534f', '#5a9be0', '#5ea36a', '#9b72cf', '#eef6ff', '#ff9b45'];
+const PROJECTILE_SHAPES = ['pebble', 'acorn', 'sphere', 'star', 'arrow', 'box', 'cone', 'gem'];
+
+export function CreationModal({
+  creation,
+  slug,
+  onClose,
+  onEdited,
+  onCreated,
+  onDeleted,
+  onArm,
+  notify,
+}: {
+  creation: Creation;
+  slug?: string;
+  onClose: () => void;
+  onEdited: (creation: Creation) => void;
+  onCreated?: (creation: Creation) => void;
+  onDeleted?: (id: number) => void;
+  onArm?: (id: number) => void;
+  notify?: (message: string) => void;
+}) {
   const titleId = useId();
   const placeName = PLACES[creation.anchor.place]?.name ?? creation.anchor.place;
   const [windowState, setWindowState] = useState<'pending' | 'alive' | 'error'>('pending');
   const [windowError, setWindowError] = useState('');
   const reportedRef = useRef(false);
+  const canEdit = Boolean(creation.canEdit);
+  const traits = creation.traits ?? [];
+  const state = creation.state ?? {};
+  const verbs = creationVerbs(traits, state);
+
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [pull, setPull] = useState(0.8);
+  const [traitsDraft, setTraitsDraft] = useState<CreationTrait[]>(() => JSON.parse(JSON.stringify(traits)) as CreationTrait[]);
+  const [titleDraft, setTitleDraft] = useState(creation.title);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  // Reset drafts whenever the server publishes a new version or a different creation opens.
+  useEffect(() => {
+    setTraitsDraft(JSON.parse(JSON.stringify(creation.traits ?? [])) as CreationTrait[]);
+    setTitleDraft(creation.title);
+    setConfirmDelete(false);
+    setError(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creation.id, creation.version]);
 
   // The served page heartbeats via postMessage; a silent or erroring window is reported once
   // so the creature can revise it (server dedupes to hourly).
@@ -606,6 +651,147 @@ export function CreationModal({ creation, onClose }: { creation: Creation; onClo
       window.clearTimeout(timer);
     };
   }, [creation.id, creation.kind, creation.renderUrl]);
+
+  const runVerb = async (verb: string, params?: Record<string, unknown>) => {
+    if (busy) return;
+    setBusy(verb);
+    setError(null);
+    try {
+      const result = await interactCreation(creation.id, { verb, ...(params ? { params } : {}) }, slug);
+      setFeedback(result.message ? `${result.label} ${result.message}` : result.label);
+      onEdited(result.creation);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'That did not work.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveTraits = async () => {
+    if (busy) return;
+    setBusy('tune');
+    setError(null);
+    try {
+      const updated = await editCreation(creation.id, { traits: traitsDraft }, slug);
+      onEdited(updated);
+      notify?.('Tuning saved.');
+      setFeedback('Saved. Try it out!');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not save the tuning.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveTitle = async () => {
+    const clean = titleDraft.trim();
+    if (!clean || clean === creation.title || busy) return;
+    setBusy('rename');
+    setError(null);
+    try {
+      const updated = await editCreation(creation.id, { title: clean }, slug);
+      onEdited(updated);
+      notify?.(`Renamed to “${updated.title}”.`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not rename it.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveAccent = async (accent: string) => {
+    if (accent === creation.accent || busy) return;
+    setBusy('accent');
+    setError(null);
+    try {
+      const updated = await editCreation(creation.id, { accent }, slug);
+      onEdited(updated);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not recolor it.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const moveBy = async (dx: number, dz: number) => {
+    if (busy) return;
+    setBusy('move');
+    setError(null);
+    const free = Boolean(creation.anchor.freeCoords);
+    const limit = free ? 55 : 18;
+    const clamp = (v: number) => Math.max(-limit, Math.min(limit, Number(v.toFixed(2))));
+    try {
+      const updated = await editCreation(
+        creation.id,
+        {
+          anchor: {
+            place: creation.anchor.place,
+            offsetX: clamp(creation.anchor.offsetX + dx),
+            offsetY: creation.anchor.offsetY ?? 0,
+            offsetZ: clamp(creation.anchor.offsetZ + dz),
+            freeCoords: free,
+          },
+        },
+        slug,
+      );
+      onEdited(updated);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not move it.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleRemix = async () => {
+    if (busy) return;
+    setBusy('remix');
+    setError(null);
+    try {
+      const copy = await remixCreation(creation.id, {}, slug);
+      notify?.(`Remixed “${creation.title}” — your copy is yours to change.`);
+      onCreated?.(copy);
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not remix it right now.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (busy) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setBusy('delete');
+    setError(null);
+    try {
+      await deleteCreation(creation.id, slug);
+      notify?.(`Took down “${creation.title}”.`);
+      onDeleted?.(creation.id);
+      onClose();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not take it down.');
+      setConfirmDelete(false);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const dirtyTraits = JSON.stringify(traitsDraft) !== JSON.stringify(traits);
+
+  const updateTrait = (index: number, updater: (trait: CreationTrait) => CreationTrait) => {
+    setTraitsDraft((prev) => prev.map((trait, i) => (i === index ? updater(trait) : trait)));
+  };
+
+  const launcherLabel =
+    creation.traits?.some((t) => t.type === 'launcher') && typeof state.ammoRemaining === 'number'
+      ? state.ammoRemaining === 0
+        ? 'Out of ammunition'
+        : `${state.ammoRemaining} shots left`
+      : null;
+
   return (
     <Modal onClose={onClose} labelledBy={titleId} wide={creation.kind === 'web'}>
       <p className="kicker">from the atelier</p>
@@ -647,6 +833,340 @@ export function CreationModal({ creation, onClose }: { creation: Creation; onClo
             Version {creation.version} · {formatDateTime(creation.updatedAt)}
           </p>
         </div>
+      )}
+
+      {verbs.length > 0 && (
+        <section className="creation-section creation-play" aria-label="Play with this creation">
+          <h3 className="creation-section-title">Play</h3>
+          <p className="creation-state">
+            {describeCreationState(traits, state) || 'Ready to play.'}
+            {launcherLabel ? ` · ${launcherLabel}` : ''}
+          </p>
+          {traits.some((t) => t.type === 'launcher') && (
+            <label className="creation-slider">
+              <span className="field-label">
+                Pull strength <span className="optional">{Math.round(pull * 100)}%</span>
+              </span>
+              <input
+                type="range"
+                min={0.3}
+                max={1}
+                step={0.05}
+                value={pull}
+                onChange={(event) => setPull(Number(event.target.value))}
+              />
+            </label>
+          )}
+          <div className="creation-verb-row">
+            {verbs.map((verb) => {
+              const disabled = Boolean(busy) ||
+                (verb.id === 'fire' && typeof state.ammoRemaining === 'number' && state.ammoRemaining <= 0);
+              return (
+                <button
+                  key={verb.id}
+                  type="button"
+                  className={`btn ${verb.primary ? 'btn-primary' : 'btn-ghost'} creation-verb-btn`}
+                  disabled={disabled}
+                  title={verb.hint}
+                  onClick={() => void runVerb(verb.id, verb.id === 'fire' ? { pull } : undefined)}
+                >
+                  {busy === verb.id ? '…' : verb.label}
+                </button>
+              );
+            })}
+            {verbs.some((v) => v.id === 'fire') && onArm && (
+              <button
+                type="button"
+                className="btn btn-ghost creation-verb-btn"
+                onClick={() => onArm(creation.id)}
+                title="Close this card and drag the launcher in the clearing to aim and fire"
+              >
+                Drag to aim in clearing
+              </button>
+            )}
+            {traits.some((t) => t.type === 'launcher') && typeof state.ammoRemaining === 'number' && (
+              <button
+                type="button"
+                className="btn btn-ghost creation-verb-btn"
+                disabled={Boolean(busy)}
+                onClick={() => void runVerb('reload')}
+              >
+                Reload
+              </button>
+            )}
+          </div>
+          {feedback && <p className="creation-feedback" role="status">{feedback}</p>}
+        </section>
+      )}
+
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+
+      {canEdit && traits.length > 0 && (
+        <details className="creation-section creation-tune">
+          <summary className="creation-section-title">Tune behaviour</summary>
+          {traitsDraft.map((trait, index) => {
+            if (trait.type === 'launcher') {
+              const launcher = trait as LauncherTrait;
+              return (
+                <div key={index} className="creation-tune-block">
+                  <label className="creation-slider">
+                    <span className="field-label">
+                      Power <span className="optional">{launcher.maxSpeed.toFixed(1)}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={5}
+                      max={22}
+                      step={0.5}
+                      value={launcher.maxSpeed}
+                      onChange={(event) =>
+                        updateTrait(index, (t) => ({ ...(t as LauncherTrait), maxSpeed: Math.max(5, Number(event.target.value)) }))
+                      }
+                    />
+                  </label>
+                  <label className="creation-slider">
+                    <span className="field-label">
+                      Spread <span className="optional">{Math.round(launcher.spread)}°</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={20}
+                      step={1}
+                      value={launcher.spread}
+                      onChange={(event) =>
+                        updateTrait(index, (t) => ({ ...(t as LauncherTrait), spread: Number(event.target.value) }))
+                      }
+                    />
+                  </label>
+                  <label className="creation-slider">
+                    <span className="field-label">
+                      Cooldown <span className="optional">{(launcher.cooldownMs / 1000).toFixed(2)}s</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={150}
+                      max={5000}
+                      step={50}
+                      value={launcher.cooldownMs}
+                      onChange={(event) =>
+                        updateTrait(index, (t) => ({ ...(t as LauncherTrait), cooldownMs: Number(event.target.value) }))
+                      }
+                    />
+                  </label>
+                  <div className="creation-picker-row">
+                    <span className="field-label">Projectile</span>
+                    <select
+                      aria-label="Projectile shape"
+                      value={launcher.projectile.shape}
+                      onChange={(event) =>
+                        updateTrait(index, (t) => ({
+                          ...(t as LauncherTrait),
+                          projectile: { ...(t as LauncherTrait).projectile, shape: event.target.value },
+                        }))
+                      }
+                    >
+                      {PROJECTILE_SHAPES.map((shape) => (
+                        <option key={shape} value={shape}>
+                          {shape}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="creation-swatches" role="group" aria-label="Projectile color">
+                    {PROJECTILE_COLORS.map((hex) => (
+                      <button
+                        key={hex}
+                        type="button"
+                        className={`creation-swatch${launcher.projectile.color.toLowerCase() === hex ? ' active' : ''}`}
+                        style={{ backgroundColor: hex }}
+                        aria-label={`Projectile color ${hex}`}
+                        onClick={() =>
+                          updateTrait(index, (t) => ({
+                            ...(t as LauncherTrait),
+                            projectile: { ...(t as LauncherTrait).projectile, color: hex },
+                          }))
+                        }
+                      />
+                    ))}
+                  </div>
+                </div>
+              );
+            }
+            if (trait.type === 'target') {
+              const target = trait as TargetTrait;
+              return (
+                <div key={index} className="creation-tune-block">
+                  <div className="creation-picker-row">
+                    <span className="field-label">Reaction</span>
+                    <select
+                      aria-label="Target reaction"
+                      value={target.reaction}
+                      onChange={(event) =>
+                        updateTrait(index, (t) => ({
+                          ...(t as TargetTrait),
+                          reaction: event.target.value as TargetTrait['reaction'],
+                        }))
+                      }
+                    >
+                      {['wobble', 'topple', 'ring', 'burst'].map((reaction) => (
+                        <option key={reaction} value={reaction}>
+                          {reaction}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <label className="creation-slider">
+                    <span className="field-label">
+                      Points per hit <span className="optional">{target.score}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={50}
+                      step={1}
+                      value={target.score}
+                      onChange={(event) =>
+                        updateTrait(index, (t) => ({ ...(t as TargetTrait), score: Number(event.target.value) }))
+                      }
+                    />
+                  </label>
+                </div>
+              );
+            }
+            if (trait.type === 'instrument') {
+              const instrument = trait as InstrumentTrait;
+              return (
+                <div key={index} className="creation-tune-block">
+                  <div className="creation-picker-row">
+                    <span className="field-label">Voice</span>
+                    <select
+                      aria-label="Instrument voice"
+                      value={instrument.timbre}
+                      onChange={(event) =>
+                        updateTrait(index, (t) => ({
+                          ...(t as InstrumentTrait),
+                          timbre: event.target.value as InstrumentTrait['timbre'],
+                        }))
+                      }
+                    >
+                      {['chime', 'bell', 'drum', 'harp', 'horn', 'gong'].map((timbre) => (
+                        <option key={timbre} value={timbre}>
+                          {timbre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              );
+            }
+            if (trait.type === 'toggle') {
+              const toggle = trait as ToggleTrait;
+              return (
+                <div key={index} className="creation-tune-block">
+                  <div className="creation-picker-row">
+                    <span className="field-label">Glow colour</span>
+                    <span className="creation-swatches" role="group" aria-label="Glow color">
+                      {PROJECTILE_COLORS.map((hex) => (
+                        <button
+                          key={hex}
+                          type="button"
+                          className={`creation-swatch${(toggle.lightColor ?? '#ffd584').toLowerCase() === hex ? ' active' : ''}`}
+                          style={{ backgroundColor: hex }}
+                          aria-label={`Glow color ${hex}`}
+                          onClick={() => updateTrait(index, (t) => ({ ...(t as ToggleTrait), lightColor: hex }))}
+                        />
+                      ))}
+                    </span>
+                  </div>
+                </div>
+              );
+            }
+            return null;
+          })}
+          <button
+            type="button"
+            className="btn btn-primary creation-save-btn"
+            disabled={!dirtyTraits || Boolean(busy)}
+            onClick={() => void saveTraits()}
+          >
+            {busy === 'tune' ? 'Saving…' : 'Save tuning'}
+          </button>
+        </details>
+      )}
+
+      <div className="creation-actions">
+        <button type="button" className="btn btn-ghost" disabled={Boolean(busy)} onClick={() => void handleRemix()}>
+          {busy === 'remix' ? 'Remixing…' : 'Remix'}
+        </button>
+        {canEdit && (
+          <button
+            type="button"
+            className={`btn ${confirmDelete ? 'btn-danger' : 'btn-ghost'}`}
+            disabled={Boolean(busy)}
+            onClick={() => void handleDelete()}
+            onBlur={() => setConfirmDelete(false)}
+          >
+            {busy === 'delete' ? 'Taking down…' : confirmDelete ? 'Really take down?' : 'Take down'}
+          </button>
+        )}
+      </div>
+
+      {canEdit && (
+        <details className="creation-section creation-edit">
+          <summary className="creation-section-title">Move, rename &amp; recolor</summary>
+          <div className="creation-edit-row">
+            <div className="creation-move-pad" role="group" aria-label="Move creation">
+              <button type="button" className="btn btn-ghost creation-move-btn" aria-label="Move left" disabled={Boolean(busy)} onClick={() => void moveBy(-0.6, 0)}>←</button>
+              <button type="button" className="btn btn-ghost creation-move-btn" aria-label="Move forward" disabled={Boolean(busy)} onClick={() => void moveBy(0, -0.6)}>↑</button>
+              <button type="button" className="btn btn-ghost creation-move-btn" aria-label="Move back" disabled={Boolean(busy)} onClick={() => void moveBy(0, 0.6)}>↓</button>
+              <button type="button" className="btn btn-ghost creation-move-btn" aria-label="Move right" disabled={Boolean(busy)} onClick={() => void moveBy(0.6, 0)}>→</button>
+            </div>
+            <div className="creation-rename-row">
+              <input
+                type="text"
+                maxLength={80}
+                value={titleDraft}
+                aria-label="Creation title"
+                onChange={(event) => setTitleDraft(event.target.value)}
+              />
+              <button
+                type="button"
+                className="btn btn-ghost"
+                disabled={Boolean(busy) || !titleDraft.trim() || titleDraft.trim() === creation.title}
+                onClick={() => void saveTitle()}
+              >
+                Rename
+              </button>
+            </div>
+          </div>
+          <div className="creation-swatches" role="group" aria-label="Accent color">
+            {[...new Set([creation.accent, ...ACCENT_SWATCHES])].map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                className={`creation-swatch${creation.accent.toLowerCase() === hex.toLowerCase() ? ' active' : ''}`}
+                style={{ backgroundColor: hex }}
+                aria-label={`Accent color ${hex}`}
+                disabled={Boolean(busy)}
+                onClick={() => void saveAccent(hex)}
+              />
+            ))}
+          </div>
+          <p className="creation-frame-hint">
+            Position: {creation.anchor.freeCoords ? `world (${creation.anchor.offsetX}, ${creation.anchor.offsetY ?? 0}, ${creation.anchor.offsetZ})` : `${placeName}, offset (${creation.anchor.offsetX}, ${creation.anchor.offsetZ})`}.
+          </p>
+        </details>
+      )}
+
+      {!canEdit && (
+        <p className="creation-frame-hint">
+          Only its maker, PopPop, or the clearing’s caretaker can move or retune it. Remix makes your own playable copy.
+        </p>
       )}
     </Modal>
   );
@@ -752,9 +1272,9 @@ export function IntroOverlay({
   );
 }
 
-export function Toast({ message }: { message: string }) {
+export function Toast({ message, raised = false }: { message: string; raised?: boolean }) {
   return (
-    <div className="toast" role="status">
+    <div className={`toast${raised ? ' toast-raised' : ''}`} role="status">
       {message}
     </div>
   );

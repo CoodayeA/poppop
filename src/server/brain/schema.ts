@@ -141,6 +141,15 @@ export const rawActSchema = z.discriminatedUnion('type', [
     x: z.number().finite().min(-40).max(40),
     z: z.number().finite().min(-40).max(40),
   }),
+  z.object({
+    type: z.literal('use_creation'),
+    creation_id: z.coerce.number().int().positive(),
+    verb: clamped(32).optional(),
+    uses: z.coerce.number().int().min(1).max(3).optional(),
+    duration: durationSchema,
+    thought: clampedText(300).optional(),
+    at: placeSchema.optional(),
+  }),
 ]);
 
 const memoryDraftSchema = z.object({

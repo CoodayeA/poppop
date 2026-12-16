@@ -524,6 +524,10 @@ export class ClearingManager {
         maxCallsPerHour: record.maxCallsPerHour,
         maxCallsPerDay: record.maxCallsPerDay,
         maxTokensPerDay: record.maxTokensPerDay,
+        meshDailyAllowance:
+          record.isFlagship && record.meshDailyAllowance === 0
+            ? this.config.meshDailyAllowance
+            : record.meshDailyAllowance,
       };
     }
 
@@ -542,6 +546,7 @@ export class ClearingManager {
       maxCallsPerHour: record.maxCallsPerHour,
       maxCallsPerDay: record.maxCallsPerDay,
       maxTokensPerDay: record.maxTokensPerDay,
+      meshDailyAllowance: record.meshDailyAllowance,
       // Core proposals are strictly disabled on user-hatched clearings.
       proposalsEnabled: false,
       proposalTestsEnabled: false,
@@ -586,6 +591,8 @@ export class ClearingManager {
       biome: record.biome,
       benchPolicy: record.benchTalkPolicy,
       paused: record.paused,
+      creationEditPolicy: record.creationEditPolicy,
+      creationEditors: record.creationEditors,
       lazyTick: !record.isFlagship,
       providerConfig,
       genesisWhisper,
@@ -871,6 +878,9 @@ export class ClearingManager {
       maxTokensPerDay: r.maxTokensPerDay,
       benchTalkPolicy: r.benchTalkPolicy,
       paused: r.paused,
+      creationEditPolicy: r.creationEditPolicy,
+      creationEditors: r.creationEditors,
+      meshDailyAllowance: r.meshDailyAllowance,
       publicKeyPem: r.ed25519PublicKey,
       createdAt: r.createdAt,
     };
@@ -1053,6 +1063,9 @@ export class ClearingManager {
       maxTokensPerDay: patch.maxTokensPerDay,
       benchTalkPolicy: patch.benchTalkPolicy,
       paused: patch.paused,
+      creationEditPolicy: patch.creationEditPolicy,
+      creationEditors: patch.creationEditors,
+      meshDailyAllowance: patch.meshDailyAllowance,
     })!;
     managed.record = updated;
 
@@ -1066,6 +1079,8 @@ export class ClearingManager {
       benchPolicy: updated.benchTalkPolicy,
       paused: updated.paused,
       ambientDiscoverable: updated.ambientDiscoverable,
+      creationEditPolicy: updated.creationEditPolicy,
+      creationEditors: updated.creationEditors,
     });
     if (!updated.ambientDiscoverable || updated.visibility !== 'public') {
       purgeSkySignalsForClearing(this.hubDb, updated.slug);

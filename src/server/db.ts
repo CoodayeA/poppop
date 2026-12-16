@@ -801,6 +801,18 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE memories ADD COLUMN reinforcements INTEGER NOT NULL DEFAULT 0;
   UPDATE memories SET tier = 'long' WHERE importance >= 0.72;
   `,
+  `
+  ALTER TABLE creations ADD COLUMN created_by TEXT NOT NULL DEFAULT 'pop';
+  ALTER TABLE creations ADD COLUMN source TEXT NOT NULL DEFAULT 'atelier';
+  ALTER TABLE creations ADD COLUMN traits_json TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE creations ADD COLUMN parts_json TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE creations ADD COLUMN collider_json TEXT;
+  ALTER TABLE creations ADD COLUMN state_json TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE creation_versions ADD COLUMN created_by TEXT;
+  ALTER TABLE creation_versions ADD COLUMN traits_json TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE creation_versions ADD COLUMN parts_json TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE creation_versions ADD COLUMN collider_json TEXT;
+  `,
 ];
 
 export function migrate(db: Db): void {

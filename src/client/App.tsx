@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { NudgeKind, ReactionKind } from '../shared/catalog';
-import type { BenchSession, ClearingSummary, Note, Offering, PublicUser, ServerMessage, VisitorTie, VisitorWisp, WorldSnapshot } from '../shared/types';
+import type { BenchSession, ClearingSummary, Creation, Note, Offering, PublicUser, ServerMessage, VisitorTie, VisitorWisp, WorldSnapshot } from '../shared/types';
+import type { CreationLiveEvent } from '../shared/interactive';
 import type { DreamScene } from '../shared/dreams';
 import { clearingAudio } from './lib/audio';
 const WorldCanvas = lazy(() =>
@@ -11,7 +12,7 @@ import { NeedsBar } from './components/NeedsBar';
 import { RightNowCard } from './components/RightNowCard';
 import { Minimap } from './components/Minimap';
 import { SandboxModal } from './components/SandboxModal';
-import type { CameraMode, GazeMode, MinimapState } from './scene/WorldScene';
+import type { AimPreview, CameraMode, GazeMode, MinimapState } from './scene/WorldScene';
 import {
   ArtifactModal,
   BenchTalkModal,
@@ -39,6 +40,7 @@ import {
   getMe,
   getMeadow,
   getWorld,
+  interactCreation,
   introduceNeighbor,
   launchPondLantern,
   logoutAccount,
@@ -191,6 +193,9 @@ function ClearingScreen({
   const [selectedVisitor, setSelectedVisitor] = useState<SelectedVisitor>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(null);
   const [selectedCreationId, setSelectedCreationId] = useState<number | null>(null);
+  const [armedCreationId, setArmedCreationId] = useState<number | null>(null);
+  const [aimPreview, setAimPreview] = useState<AimPreview | null>(null);
+  const [liveCreationEvent, setLiveCreationEvent] = useState<{ data: CreationLiveEvent; seq: number } | null>(null);
   const [benchModalSession, setBenchModalSession] = useState<BenchSession | null>(null);
   const [creatureProfileOpen, setCreatureProfileOpen] = useState(false);
   const [hatchPulseCounter, setHatchPulseCounter] = useState(0);
@@ -202,6 +207,12 @@ function ClearingScreen({
   const [clockNow, setClockNow] = useState(() => new Date());
 
   const live = useRef<LiveState>(new LiveState()).current;
+  const viewerRef = useRef(user);
+  viewerRef.current = user;
+  // Creations this browser just made: live broadcast snapshots are shared by all viewers and
+  // omit per-viewer `canEdit`, so keep edit rights for our own fresh creations between the
+  // HTTP response and the next personalized read.
+  const ownedCreationIds = useRef<Set<number>>(new Set());
   const gotSnapshot = useRef(false);
   const toastTimer = useRef<number | null>(null);
   const introShownFor = useRef<string | null>(null);
@@ -227,6 +238,9 @@ function ClearingScreen({
     setSelectedVisitor(null);
     setSelectedArtifactId(null);
     setSelectedCreationId(null);
+    setArmedCreationId(null);
+    setAimPreview(null);
+    ownedCreationIds.current = new Set();
   }, [slug]);
 
   useEffect(() => {
@@ -263,7 +277,17 @@ function ClearingScreen({
       if (message.type === 'snapshot') {
         noteSnapshotReceived(message.data.worldTime);
         gotSnapshot.current = true;
-        setSnapshot(previous => mergeLiveSnapshot(previous, message.data));
+        const viewer = viewerRef.current;
+        setSnapshot(previous => {
+          const merged = mergeLiveSnapshot(previous, message.data, viewer ? { id: viewer.id, username: viewer.username } : null);
+          if (ownedCreationIds.current.size === 0 || merged.creationEditPolicy === 'owner_only') return merged;
+          return {
+            ...merged,
+            creations: merged.creations.map((c) =>
+              ownedCreationIds.current.has(c.id) && c.canEdit === undefined ? { ...c, canEdit: true } : c,
+            ),
+          };
+        });
         if (message.data.position) live.setPosition(message.data.position);
         return;
       }
@@ -345,6 +369,30 @@ function ClearingScreen({
           if (existing.some((p) => p.id === message.data.id)) return prev;
           return { ...prev, postcards: [message.data, ...existing].slice(0, 20) };
         });
+        return;
+      }
+      if (message.type === 'entities') {
+        setSnapshot((prev) => (prev ? { ...prev, entities: message.data } : prev));
+        return;
+      }
+      if (message.type === 'creation') {
+        const event = message.data;
+        if (event.kind === 'state') {
+          setSnapshot((prev) =>
+            prev
+              ? { ...prev, creations: prev.creations.map((c) => (c.id === event.id ? { ...c, state: event.state } : c)) }
+              : prev,
+          );
+          return;
+        }
+        setLiveCreationEvent((prev) => ({ data: event, seq: (prev?.seq ?? 0) + 1 }));
+        if (event.kind === 'hit') {
+          if (event.targetKind === 'pop') notify(event.label);
+          else if (event.points > 0) notify(`${event.label}${event.score ? ` · score ${event.score}` : ''}`);
+          return;
+        }
+        if (event.kind === 'use' && event.text) notify(event.text);
+        if (event.kind === 'fx' && event.fx === 'message' && event.text) notify(event.text);
         return;
       }
       if (message.type === 'meta') {
@@ -470,7 +518,95 @@ function ClearingScreen({
 
   const openNote = useCallback((id: number) => setSelectedVisitor({ kind: 'note', id }), []);
   const openOffering = useCallback((id: number) => setSelectedVisitor({ kind: 'offering', id }), []);
-  const openCreation = useCallback((id: number) => setSelectedCreationId(id), []);
+  const openCreation = useCallback((id: number) => {
+    setArmedCreationId((armed) => (armed !== null && armed !== id ? null : armed));
+    if (armedCreationId !== null && armedCreationId !== id) setAimPreview(null);
+    setSelectedCreationId(id);
+  }, [armedCreationId]);
+
+  const armedCreation = useMemo(
+    () => (armedCreationId === null ? null : snapshot?.creations.find((item) => item.id === armedCreationId) ?? null),
+    [armedCreationId, snapshot],
+  );
+
+  // Drop the armed launcher if the creation disappears (taken down, remixed away, clearing switched).
+  useEffect(() => {
+    if (armedCreationId !== null && snapshot && !snapshot.creations.some((item) => item.id === armedCreationId)) {
+      setArmedCreationId(null);
+      setAimPreview(null);
+    }
+  }, [armedCreationId, snapshot]);
+
+  useEffect(() => {
+    if (armedCreationId === null) return;
+    const onKey = (event: KeyboardEvent) => {
+      const tag = (event.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.key === 'Escape') {
+        setArmedCreationId(null);
+        setAimPreview(null);
+      } else if (event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault();
+        void interactCreation(armedCreationId, { verb: 'fire', params: { pull: 0.8 }, name: user?.displayName }, slug)
+          .then((result) => notify(result.message ? `${result.label} ${result.message}` : result.label))
+          .catch((caught) => notify(caught instanceof Error ? caught.message : 'Could not fire that.'));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [armedCreationId, notify, slug, user?.displayName]);
+
+  const handleAimRelease = useCallback(
+    (aim: AimPreview) => {
+      setAimPreview(null);
+      if (aim.pull < 0.08) return;
+      void interactCreation(
+        aim.creationId,
+        { verb: 'fire', params: { pull: aim.pull, yaw: aim.yaw, pitch: aim.pitch }, name: user?.displayName },
+        slug,
+      )
+        .then((result) => {
+          if (result.message) notify(`${result.label} ${result.message}`);
+        })
+        .catch((caught) => notify(caught instanceof Error ? caught.message : 'Could not fire that.'));
+    },
+    [notify, slug, user?.displayName],
+  );
+
+  const handleCreationEdited = useCallback((updated: Creation) => {
+    setSnapshot((prev) =>
+      prev
+        ? {
+            ...prev,
+            creations: prev.creations.map((item) =>
+              item.id === updated.id ? { ...item, ...updated, canEdit: updated.canEdit ?? item.canEdit, state: updated.state ?? item.state } : item,
+            ),
+          }
+        : prev,
+    );
+  }, []);
+
+  const handleCreationCreated = useCallback((created: Creation) => {
+    if (created.canEdit) ownedCreationIds.current.add(created.id);
+    setSnapshot((prev) => {
+      if (!prev) return prev;
+      if (prev.creations.some((item) => item.id === created.id)) {
+        return {
+          ...prev,
+          creations: prev.creations.map((item) =>
+            item.id === created.id ? { ...item, ...created, canEdit: created.canEdit ?? item.canEdit } : item,
+          ),
+        };
+      }
+      return { ...prev, creations: [...prev.creations, created] };
+    });
+  }, []);
+
+  const handleCreationDeleted = useCallback((id: number) => {
+    setSnapshot((prev) => (prev ? { ...prev, creations: prev.creations.filter((item) => item.id !== id) } : prev));
+    setSelectedCreationId((current) => (current === id ? null : current));
+    setArmedCreationId((current) => (current === id ? null : current));
+  }, []);
 
   const handleNudge = useCallback(
     async (kind: NudgeKind) => {
@@ -741,6 +877,16 @@ function ClearingScreen({
           slug,
         );
         clearingAudio.playLanternLaunch();
+        // The spawn response is personal to this visitor: remember that this fresh creation is ours to edit.
+        ownedCreationIds.current.add(created.id);
+        setSnapshot((prev) =>
+          prev
+            ? {
+                ...prev,
+                creations: prev.creations.map((item) => (item.id === created.id ? { ...item, canEdit: true } : item)),
+              }
+            : prev,
+        );
         setSpawnOffsets(null);
         setSpawnOpen(false);
         setSpawnPrompt('');
@@ -952,6 +1098,10 @@ function ClearingScreen({
         touchMove={touchMove}
         spawnPicking={spawnPicking}
         onSpawnPoint={handleSpawnPoint}
+        armedCreationId={armedCreationId}
+        liveEvent={liveCreationEvent}
+        onAimPreview={setAimPreview}
+        onAimRelease={handleAimRelease}
         visitors={visitors}
         waveEvent={waveEvent}
         onMinimapUpdate={(state) => {
@@ -1640,7 +1790,21 @@ function ClearingScreen({
       )}
       {artifact && <ArtifactModal artifact={artifact} onClose={() => setSelectedArtifactId(null)} />}
       {selectedCreation && (
-        <CreationModal creation={selectedCreation} onClose={() => setSelectedCreationId(null)} />
+        <CreationModal
+          creation={selectedCreation}
+          slug={slug}
+          onClose={() => setSelectedCreationId(null)}
+          onEdited={handleCreationEdited}
+          onCreated={handleCreationCreated}
+          onDeleted={handleCreationDeleted}
+          onArm={(id) => {
+            setSelectedCreationId(null);
+            setArmedCreationId(id);
+            setAimPreview(null);
+            notify('Drag the launcher in the clearing to aim — release to fire. Space fires toward the nearest target; Esc stops.');
+          }}
+          notify={notify}
+        />
       )}
       {benchModalSession && snapshot?.creature && (
         <BenchTalkModal
@@ -1694,13 +1858,13 @@ function ClearingScreen({
                 type="text"
                 value={spawnPrompt}
                 onChange={(e) => setSpawnPrompt(e.target.value)}
-                placeholder="e.g. a glowing brass telescope, a red mushroom house..."
+                placeholder="e.g. a slingshot that shoots acorns, a tin can target, a glowing telescope..."
                 maxLength={120}
                 autoFocus
                 style={{ padding: '0.65rem 0.8rem', borderRadius: '10px', border: '1px solid rgba(0,0,0,0.18)', fontSize: '0.95rem' }}
               />
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                {['Glowing brass telescope', 'Red mushroom house', 'Floating crystal chime', 'Cozy campfire'].map((idea) => (
+                {['Acorn slingshot', 'Tin can target', 'Glowing brass telescope', 'Red mushroom house', 'Chime harp', 'Cozy campfire'].map((idea) => (
                   <button
                     key={idea}
                     type="button"
@@ -1773,7 +1937,44 @@ function ClearingScreen({
         </div>
       )}
 
-      {toast && <Toast message={toast} />}
+      {armedCreation && (
+        <div className="creation-hud" role="region" aria-label="Playing with creation">
+          <div className="creation-hud-copy">
+            <strong>{armedCreation.title}</strong>
+            <span>
+              {aimPreview
+                ? `Pull ${Math.round(aimPreview.pull * 100)}% — release to fire`
+                : 'Drag the launcher in the clearing to pull & release. Space fires at the nearest target.'}
+            </span>
+          </div>
+          <div className="creation-hud-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                void interactCreation(armedCreation.id, { verb: 'fire', params: { pull: 0.8 }, name: user?.displayName }, slug)
+                  .then((result) => {
+                    if (result.message) notify(`${result.label} ${result.message}`);
+                  })
+                  .catch((caught) => notify(caught instanceof Error ? caught.message : 'Could not fire that.'));
+              }}
+            >
+              Fire
+            </button>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              onClick={() => {
+                setArmedCreationId(null);
+                setAimPreview(null);
+              }}
+            >
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+      {toast && <Toast message={toast} raised={Boolean(armedCreation)} />}
     </div>
   );
 }

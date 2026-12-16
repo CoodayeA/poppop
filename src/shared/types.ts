@@ -14,6 +14,7 @@ import type { MortalityPolicy, WorldEcho } from './lifecycle';
 import type { LawRevisionRequest, WorldLawsView } from './world-laws';
 import type { ActiveFeeling } from './emotions';
 import type { PondLantern } from '../server/pond-lanterns';
+import type { CreationCollider, CreationLiveEvent, CreationParts, CreationTrait, WorldEntity } from './interactive';
 import type {
   AbilityVisual,
   BenchPolicy,
@@ -125,7 +126,16 @@ export type RawAct =
     }
   | { type: 'write'; title: string; body: string; duration?: number; at?: PlaceId }
   | { type: 'build'; project_id: number; stage_note?: string; duration?: number }
-  | { type: 'wander_to'; x: number; z: number };
+  | { type: 'wander_to'; x: number; z: number }
+  | {
+      type: 'use_creation';
+      creation_id: number;
+      verb?: string;
+      uses?: number;
+      duration?: number;
+      thought?: string;
+      at?: PlaceId;
+    };
 
 export interface MemoryDraft {
   text: string;
@@ -480,6 +490,8 @@ export interface CreationAnchor {
 
 export interface ObjectShapeSpec {
   type: ObjectShapeType;
+  /** Optional stable part name (e.g. "pouch", "bandL", "fork") used by trait hooks. */
+  part?: string;
   position: [number, number, number];
   rotation?: [number, number, number];
   scale: [number, number, number];
@@ -791,6 +803,15 @@ export interface Creation {
   meshUrl?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Who conjured it: `pop`, `user:<id>`, `ip:<hash>`, or `agent`. */
+  createdBy?: string;
+  source?: string;
+  traits?: CreationTrait[];
+  parts?: CreationParts;
+  collider?: CreationCollider;
+  state?: Record<string, unknown>;
+  /** Per-request permission hint (never authoritative by itself). */
+  canEdit?: boolean;
 }
 
 export interface GazeFrame {
@@ -872,13 +893,17 @@ export interface PublicAct {
 
 /** A fully timed act, persisted with the plan so a restart can resume mid-plan. */
 export interface ResolvedAct {
-  type: 'walk' | 'idle' | 'think' | 'sleep' | 'eat' | 'play' | 'tend' | 'paint' | 'write' | 'build' | 'fish' | 'forage' | 'dance';
+  type: 'walk' | 'idle' | 'think' | 'sleep' | 'eat' | 'play' | 'tend' | 'paint' | 'write' | 'build' | 'fish' | 'forage' | 'dance' | 'use_creation';
   startMs: number;
   endMs: number;
   place: PlaceId | null;
   path?: Vec2[];
   thought?: string | null;
   label?: string;
+  creationId?: number;
+  creationVerb?: string;
+  creationUses?: number;
+  creationTitle?: string;
 }
 
 export interface MemoryStatsSummary {
@@ -952,6 +977,10 @@ export interface WorldSnapshot {
   artifacts: Artifact[];
   thoughts: Thought[];
   creations: Creation[];
+  /** Ephemeral server-simulated projectiles (empty while idle). */
+  entities?: WorldEntity[];
+  creationEditPolicy?: CreationEditPolicy;
+  creationEditors?: string[];
   liveAtelier: LiveAtelierState | null;
   growth: GrowthInfo | null;
   gaze: GazeFrame[];
@@ -999,6 +1028,8 @@ export type ServerMessage =
   | { type: 'bench'; data: BenchSession | null }
   | { type: 'visit'; data: VisitSession | null }
   | { type: 'postcard'; data: PostcardRecord }
+  | { type: 'entities'; data: WorldEntity[] }
+  | { type: 'creation'; data: CreationLiveEvent }
   | { type: 'meta'; data: { status: WorldStatus; mood: string | null; weather: Weather } };
 
 export interface NoteInput {
@@ -1058,6 +1089,8 @@ export interface ClearingSummary {
   online?: boolean;
 }
 
+export type CreationEditPolicy = 'default' | 'everyone' | 'owner_only';
+
 export interface ClearingSettingsPublic {
   slug: string;
   isFlagship: boolean;
@@ -1078,6 +1111,9 @@ export interface ClearingSettingsPublic {
   maxTokensPerDay: number;
   benchTalkPolicy: BenchPolicy;
   paused: boolean;
+  creationEditPolicy?: CreationEditPolicy;
+  creationEditors?: string[];
+  meshDailyAllowance?: number;
   publicKeyPem: string;
   createdAt: string;
 }
@@ -1118,6 +1154,9 @@ export interface ClearingSettingsPatch {
   maxTokensPerDay?: number;
   benchTalkPolicy?: BenchPolicy;
   paused?: boolean;
+  creationEditPolicy?: CreationEditPolicy;
+  creationEditors?: string[];
+  meshDailyAllowance?: number;
 }
 
 export interface ProviderTestInput {

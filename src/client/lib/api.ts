@@ -4,6 +4,8 @@ import type {
   ClearingExportBundle,
   ClearingSettingsPatch,
   ClearingSettingsPublic,
+  Creation,
+  ObjectCreationSpec,
   ClearingSummary,
   FriendEntry,
   FriendInviteRecord,
@@ -218,6 +220,95 @@ export function spawnPromptObject(
   slug?: string,
 ): Promise<{ id: number; title: string; x: number; z: number }> {
   return request<{ id: number; title: string; x: number; z: number }>(`${clearingApiBase(slug)}/spawn-object`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export interface InteractionResult {
+  ok: true;
+  id: number;
+  verb: string;
+  label: string;
+  message?: string;
+  state: Record<string, unknown>;
+  creation: Creation;
+}
+
+export interface CreationCreatePayload {
+  prompt?: string;
+  title?: string;
+  description?: string;
+  accent?: string;
+  name?: string;
+  place?: string;
+  offsetX?: number;
+  offsetY?: number;
+  offsetZ?: number;
+  worldX?: number;
+  worldY?: number;
+  worldZ?: number;
+  spec?: ObjectCreationSpec;
+  traits?: unknown;
+  parts?: unknown;
+  collider?: unknown;
+}
+
+export function conjureCreation(input: CreationCreatePayload, slug?: string): Promise<Creation & { x: number; z: number }> {
+  return request<Creation & { x: number; z: number }>(`${clearingApiBase(slug)}/creations`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export interface CreationEditPayload {
+  title?: string;
+  description?: string;
+  accent?: string;
+  anchor?: {
+    place?: string;
+    offsetX?: number;
+    offsetY?: number;
+    offsetZ?: number;
+    freeCoords?: boolean;
+  };
+  worldX?: number;
+  worldY?: number;
+  worldZ?: number;
+  spec?: ObjectCreationSpec;
+  traits?: unknown;
+  parts?: unknown;
+  collider?: unknown;
+}
+
+export function editCreation(id: number, patch: CreationEditPayload, slug?: string): Promise<Creation> {
+  return request<Creation>(`${clearingApiBase(slug)}/creations/${id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function deleteCreation(id: number, slug?: string): Promise<{ ok: true; id: number }> {
+  return request<{ ok: true; id: number }>(`${clearingApiBase(slug)}/creations/${id}`, { method: 'DELETE' });
+}
+
+export function remixCreation(id: number, input: { title?: string; prompt?: string } = {}, slug?: string): Promise<Creation & { x: number; z: number }> {
+  return request<Creation & { x: number; z: number }>(`${clearingApiBase(slug)}/creations/${id}/remix`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function interactCreation(
+  id: number,
+  input: { verb: string; params?: Record<string, unknown>; name?: string },
+  slug?: string,
+): Promise<InteractionResult> {
+  return request<InteractionResult>(`${clearingApiBase(slug)}/creations/${id}/interact`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),

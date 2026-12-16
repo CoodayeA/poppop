@@ -3,6 +3,7 @@ import { transactional } from '../db';
 import * as repo from '../repo';
 import { errorMessage } from '../brain/errors';
 import { placeDisplayName, validateCreation } from '../atelier';
+import { resolveCreationBehavior } from '../creation-runtime';
 import { awardSkills } from '../growth';
 import {
   MAX_ACTIVE_CREATIONS,
@@ -199,8 +200,17 @@ export class AtelierRunner {
       return;
     }
 
-    // Mesh generation needs a configured AI3D provider; without one, build primitives instead.
-    if (kind === 'mesh' && !this.deps.brain.generateMesh) {
+    // Mesh generation needs a configured AI3D provider AND an owner-granted daily allowance;
+    // otherwise PopPop transparently falls back to free primitives.
+    const meshDayKey = `ai3d_mesh_used:${new Date().toISOString().slice(0, 10)}`;
+    const meshAllowance = Math.max(0, this.deps.config.meshDailyAllowance ?? 0);
+    const meshUsedToday = Number(repo.getMeta(this.deps.db, meshDayKey) ?? 0);
+    const canUseMesh =
+      kind === 'mesh' &&
+      Boolean(this.deps.brain.generateMesh) &&
+      meshAllowance > 0 &&
+      meshUsedToday < meshAllowance;
+    if (kind === 'mesh' && !canUseMesh) {
       kind = 'object';
     }
     session.kind = kind;
@@ -234,6 +244,7 @@ export class AtelierRunner {
       if (kind === 'mesh' && this.deps.brain.generateMesh) {
         session.message = 'Sculpting a real model from the idea… (this can take a minute)';
         publish();
+        repo.setMeta(this.deps.db, meshDayKey, String(meshUsedToday + 1));
         result = await this.deps.brain.generateMesh({ prompt: idea, title });
       } else {
       result = await this.deps.brain.streamBuild!(
@@ -255,6 +266,9 @@ export class AtelierRunner {
                 description: existing.description,
                 data: existing.data,
                 version: existing.version,
+                traits: existing.traits,
+                parts: existing.parts,
+                collider: existing.collider,
               }
             : null,
         },
@@ -291,6 +305,18 @@ export class AtelierRunner {
 
     const ts = new Date().toISOString();
     let saved: repo.CreationRecord | null = null;
+    const existingSpec = existing ? repo.toPublicCreation(existing).spec : null;
+    const checkedSpec = 'spec' in checked ? checked.spec ?? null : null;
+    const behavior = resolveCreationBehavior({
+      prompt: `${title} ${idea}`,
+      spec: checkedSpec ?? existingSpec,
+      traits:
+        ('traits' in checked ? checked.traits : undefined) ??
+        (existing && existing.traits.length > 0 ? existing.traits : null),
+      parts: { ...(existing?.parts ?? {}), ...(('parts' in checked ? checked.parts : undefined) ?? {}) },
+      collider: ('collider' in checked ? checked.collider : undefined) ?? existing?.collider ?? null,
+      state: existing?.state ?? null,
+    });
     try {
       saved = transactional(this.deps.db, () => {
         const description = existing ? existing.description : idea;
@@ -302,6 +328,12 @@ export class AtelierRunner {
               accent,
               anchor,
               data: checked.data,
+              createdBy: existing.createdBy,
+              source: existing.source,
+              traits: behavior.traits,
+              parts: behavior.parts,
+              collider: behavior.collider,
+              state: behavior.state,
               note: idea,
               ts,
             })
@@ -312,6 +344,12 @@ export class AtelierRunner {
               accent,
               anchor,
               data: checked.data,
+              createdBy: 'pop',
+              source: 'atelier',
+              traits: behavior.traits,
+              parts: behavior.parts,
+              collider: behavior.collider,
+              state: behavior.state,
               note: idea,
               ts,
             });

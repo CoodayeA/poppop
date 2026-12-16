@@ -13,10 +13,15 @@ import {
   OFFERING_IDS,
   PROVIDER_IDS,
   REACTION_KINDS,
+  MAX_CREATION_OFFSET,
+  MAX_WORLD_COORD,
+  MAX_WORLD_Y,
+  MIN_WORLD_Y,
+  PLACE_IDS,
 } from '../shared/catalog';
 import { assertSameOrigin, registerAuthRoutes, resolveSessionUser } from './auth';
 import { testProviderConnection } from './brain/providers';
-import { injectCreationHeartbeat } from './atelier';
+import { injectCreationHeartbeat, objectCreationSpecSchema } from './atelier';
 import { sketchSpecSchema, wakeResponseSchema } from './brain/schema';
 import { ClearingManager } from './clearing-manager';
 import { HttpError } from './errors';
@@ -121,6 +126,9 @@ const settingsPatchSchema = z.object({
   maxTokensPerDay: z.coerce.number().int().min(10_000).max(10_000_000).optional(),
   benchTalkPolicy: z.enum(BENCH_POLICIES).optional(),
   paused: z.boolean().optional(),
+  creationEditPolicy: z.enum(['default', 'everyone', 'owner_only']).optional(),
+  creationEditors: z.array(z.string().trim().min(1).max(64)).max(50).optional(),
+  meshDailyAllowance: z.coerce.number().int().min(0).max(200).optional(),
 });
 
 const providerTestSchema = z.object({
@@ -131,6 +139,57 @@ const providerTestSchema = z.object({
 });
 
 const limitSchema = z.coerce.number().int().min(1).max(300).default(100);
+
+const creationCreateSchema = z
+  .object({
+    prompt: z.string().trim().max(160).optional(),
+    title: z.string().trim().min(1).max(80).optional(),
+    description: z.string().trim().max(500).optional(),
+    accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+    name: z.string().trim().max(32).optional(),
+    place: z.enum(PLACE_IDS).optional(),
+    offsetX: z.number().min(-MAX_CREATION_OFFSET).max(MAX_CREATION_OFFSET).optional(),
+    offsetY: z.number().min(MIN_WORLD_Y).max(MAX_WORLD_Y).optional(),
+    offsetZ: z.number().min(-MAX_CREATION_OFFSET).max(MAX_CREATION_OFFSET).optional(),
+    worldX: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
+    worldY: z.number().min(MIN_WORLD_Y).max(MAX_WORLD_Y).optional(),
+    worldZ: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
+    spec: objectCreationSpecSchema.optional(),
+    traits: z.unknown().optional(),
+    parts: z.unknown().optional(),
+    collider: z.unknown().optional(),
+  })
+  .refine((value) => (value.prompt?.length ?? 0) >= 2 || value.spec !== undefined, {
+    message: 'prompt (at least 2 characters) or spec is required',
+  });
+
+const creationEditSchema = z.object({
+  title: z.string().trim().min(1).max(80).optional(),
+  description: z.string().trim().max(500).optional(),
+  accent: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional(),
+  anchor: z
+    .object({
+      place: z.enum(PLACE_IDS).optional(),
+      offsetX: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
+      offsetY: z.number().min(MIN_WORLD_Y).max(MAX_WORLD_Y).optional(),
+      offsetZ: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
+      freeCoords: z.boolean().optional(),
+    })
+    .optional(),
+  worldX: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
+  worldY: z.number().min(MIN_WORLD_Y).max(MAX_WORLD_Y).optional(),
+  worldZ: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
+  spec: objectCreationSpecSchema.optional(),
+  traits: z.unknown().optional(),
+  parts: z.unknown().optional(),
+  collider: z.unknown().optional(),
+});
+
+const creationInteractSchema = z.object({
+  verb: z.string().trim().min(1).max(32),
+  params: z.record(z.string(), z.unknown()).optional(),
+  name: z.string().trim().max(32).optional(),
+});
 
 const createInviteSchema = z.object({
   clearingSlug: z.string().trim().max(30).optional().nullable(),
@@ -520,7 +579,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
         const { runtime, isOwner } = resolveClearing(slugOf(request), user);
         const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
         reply.header('cache-control', 'no-store');
-        return runtime.getSnapshot({ isOwner, actorKey });
+        return runtime.getSnapshot({ isOwner, actorKey, actorName: user?.username });
       } catch (error) {
         return sendRouteError(reply, error);
       }
@@ -639,6 +698,152 @@ export async function buildApp(target: Runtime | ClearingManager) {
           pub.meshUrl = `${runtime.apiBase}${pub.meshUrl.slice(4)}`;
         }
         return pub;
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/creations`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = creationCreateSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_creation', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const actorName = parsed.data.name ?? user?.displayName ?? 'a visitor';
+        const result = runtime.createCreation(
+          {
+            prompt: parsed.data.prompt ?? '',
+            title: parsed.data.title,
+            description: parsed.data.description,
+            accent: parsed.data.accent,
+            place: parsed.data.place,
+            offsetX: parsed.data.offsetX,
+            offsetY: parsed.data.offsetY,
+            offsetZ: parsed.data.offsetZ,
+            worldX: parsed.data.worldX,
+            worldY: parsed.data.worldY,
+            worldZ: parsed.data.worldZ,
+            spec: parsed.data.spec,
+            traits: parsed.data.traits,
+            parts: parsed.data.parts,
+            collider: parsed.data.collider,
+            source: 'visitor',
+          },
+          { actorKey, actorName, source: 'visitor', isOwner },
+        );
+        return reply.code(201).send({ ...result.creation, x: result.x, z: result.z });
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/creations/:id/remix`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+      }
+      const body = (request.body && typeof request.body === 'object' ? request.body : {}) as { title?: unknown; prompt?: unknown };
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const actorName = user?.displayName ?? 'a visitor';
+        const result = runtime.remixCreation(
+          id,
+          { actorKey, actorName, source: 'visitor', isOwner },
+          {
+            title: typeof body.title === 'string' ? body.title : undefined,
+            prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+          },
+        );
+        return reply.code(201).send({ ...result.creation, x: result.x, z: result.z });
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.patch(`${prefix}/creations/:id`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+      }
+      const parsed = creationEditSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_edit', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const actorName = user?.displayName ?? 'a visitor';
+        const updated = runtime.editCreation(
+          id,
+          {
+            title: parsed.data.title,
+            description: parsed.data.description,
+            accent: parsed.data.accent,
+            anchor: parsed.data.anchor,
+            worldX: parsed.data.worldX,
+            worldY: parsed.data.worldY,
+            worldZ: parsed.data.worldZ,
+            spec: parsed.data.spec,
+            traits: parsed.data.traits,
+            parts: parsed.data.parts,
+            collider: parsed.data.collider,
+          },
+          { actorKey, actorName, source: 'visitor', isOwner },
+        );
+        return { ...updated, canEdit: true };
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.delete(`${prefix}/creations/:id`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const actorName = user?.displayName ?? 'a visitor';
+        return runtime.deleteCreation(id, { actorKey, actorName, source: 'visitor', isOwner });
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/creations/:id/interact`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const id = Number((request.params as { id: string }).id);
+      if (!Number.isInteger(id) || id <= 0) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such creation.' } });
+      }
+      const parsed = creationInteractSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_interaction', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const actorName = parsed.data.name ?? user?.displayName ?? 'a visitor';
+        return runtime.interactCreation(id, {
+          verb: parsed.data.verb,
+          params: parsed.data.params,
+          actorKey,
+          actorName,
+          nowMs: Date.now(),
+        });
       } catch (error) {
         return sendRouteError(reply, error);
       }
@@ -1192,7 +1397,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
     let lastWispBroadcast = 0;
     try {
       const actorKey = wsUser ? `user:${wsUser.id}` : `ip:${runtime.hashActorIp(ip)}`;
-      socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot({ isOwner, actorKey }) }));
+      socket.send(JSON.stringify({ type: 'snapshot', data: runtime.getSnapshot({ isOwner, actorKey, actorName: wsUser?.username }) }));
       const existingWisps = runtime.hub.getWisps();
       if (existingWisps.length > 0) {
         socket.send(JSON.stringify({ type: 'visitors', data: existingWisps }));

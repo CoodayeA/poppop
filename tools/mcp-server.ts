@@ -82,11 +82,99 @@ export const MCP_TOOLS = [
   {
     name: 'conjure_object',
     description:
-      'Conjure a 3D object from a text prompt into the clearing (deterministic primitive synthesis). Optional place (garden, pond, hollow, old_tree, bench, workshop, notice_post, offering_stone, waystone) and feature-relative offsets.',
+      'Conjure a 3D object from a text prompt into the clearing (deterministic primitive synthesis with playable behaviour inferred from the idea, e.g. slingshot, target, chime, lamp). Optional place (garden, pond, hollow, old_tree, bench, workshop, notice_post, offering_stone, waystone) and feature-relative offsets.',
     inputSchema: {
       type: 'object',
       properties: { prompt: str, place: str, offsetX: num, offsetZ: num, slug: str },
       required: ['prompt'],
+    },
+  },
+  {
+    name: 'spawn_creation',
+    description:
+      'Conjure a playable creation directly: any appearance spec/traits you want. Returns the creation with its id, traits, state and world position. You can also pass explicit traits, parts, collider and a primitive spec (shapes); otherwise behaviour is inferred from the prompt.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        prompt: str,
+        title: str,
+        description: str,
+        accent: str,
+        place: str,
+        offsetX: num,
+        offsetY: num,
+        offsetZ: num,
+        worldX: num,
+        worldY: num,
+        worldZ: num,
+        spec: obj,
+        traits: { type: 'array', items: obj },
+        parts: obj,
+        collider: obj,
+        slug: str,
+      },
+    },
+  },
+  {
+    name: 'edit_creation',
+    description:
+      'Change a creation you are allowed to edit (its maker, PopPop, clearing owner, or listed editors): rename, restyle (accent), move (anchor or worldX/Y/Z), replace its primitive spec, or change its traits/parts/collider. Returns the updated creation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        creation_id: num,
+        title: str,
+        description: str,
+        accent: str,
+        anchor: obj,
+        worldX: num,
+        worldY: num,
+        worldZ: num,
+        spec: obj,
+        traits: { type: 'array', items: obj },
+        parts: obj,
+        collider: obj,
+        slug: str,
+      },
+      required: ['creation_id'],
+    },
+  },
+  {
+    name: 'interact_creation',
+    description:
+      'Play with a creation through the authoritative interaction runtime. Verbs: fire (launcher; optional pull 0.1-1, dirX/dirY/dirZ or yaw/pitch), play (instrument), toggle, use (rule with on:use), reset, reload. Returns the outcome, state, created entities and any hit/rule messages.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        creation_id: num,
+        verb: str,
+        pull: num,
+        yaw: num,
+        pitch: num,
+        dirX: num,
+        dirY: num,
+        dirZ: num,
+        slug: str,
+      },
+      required: ['creation_id', 'verb'],
+    },
+  },
+  {
+    name: 'remix_creation',
+    description: 'Fork an existing creation into your own editable copy (same look and behaviour). Optionally give it a new title or description.',
+    inputSchema: {
+      type: 'object',
+      properties: { creation_id: num, title: str, prompt: str, slug: str },
+      required: ['creation_id'],
+    },
+  },
+  {
+    name: 'delete_creation',
+    description: 'Take down a creation you are allowed to remove (its maker, PopPop, or clearing owner). Kept in version history.',
+    inputSchema: {
+      type: 'object',
+      properties: { creation_id: num, slug: str },
+      required: ['creation_id'],
     },
   },
 ] as const;
@@ -170,6 +258,53 @@ async function callTool(name: string, args: Record<string, unknown>, deps: McpDe
           ...(typeof args.offsetZ === 'number' ? { offsetZ: args.offsetZ } : {}),
         },
       });
+    case 'spawn_creation': {
+      const body: Record<string, unknown> = {};
+      for (const key of ['prompt', 'title', 'description', 'accent', 'place', 'spec', 'traits', 'parts', 'collider']) {
+        if (args[key] !== undefined) body[key] = args[key];
+      }
+      for (const key of ['offsetX', 'offsetY', 'offsetZ', 'worldX', 'worldY', 'worldZ']) {
+        if (typeof args[key] === 'number') body[key] = args[key];
+      }
+      return httpJson(d, clearingPath(args.slug, '/creations'), { method: 'POST', body });
+    }
+    case 'edit_creation':
+      return httpJson(d, clearingPath(args.slug, `/creations/${Number(args.creation_id)}`), {
+        method: 'PATCH',
+        body: {
+          ...(args.title !== undefined ? { title: args.title } : {}),
+          ...(args.description !== undefined ? { description: args.description } : {}),
+          ...(args.accent !== undefined ? { accent: args.accent } : {}),
+          ...(args.anchor !== undefined ? { anchor: args.anchor } : {}),
+          ...(typeof args.worldX === 'number' ? { worldX: args.worldX } : {}),
+          ...(typeof args.worldY === 'number' ? { worldY: args.worldY } : {}),
+          ...(typeof args.worldZ === 'number' ? { worldZ: args.worldZ } : {}),
+          ...(args.spec !== undefined ? { spec: args.spec } : {}),
+          ...(args.traits !== undefined ? { traits: args.traits } : {}),
+          ...(args.parts !== undefined ? { parts: args.parts } : {}),
+          ...(args.collider !== undefined ? { collider: args.collider } : {}),
+        },
+      });
+    case 'interact_creation': {
+      const params: Record<string, unknown> = {};
+      for (const key of ['pull', 'yaw', 'pitch', 'dirX', 'dirY', 'dirZ']) {
+        if (typeof args[key] === 'number') params[key] = args[key];
+      }
+      return httpJson(d, clearingPath(args.slug, `/creations/${Number(args.creation_id)}/interact`), {
+        method: 'POST',
+        body: { verb: String(args.verb ?? ''), ...(Object.keys(params).length > 0 ? { params } : {}) },
+      });
+    }
+    case 'remix_creation':
+      return httpJson(d, clearingPath(args.slug, `/creations/${Number(args.creation_id)}/remix`), {
+        method: 'POST',
+        body: {
+          ...(args.title !== undefined ? { title: args.title } : {}),
+          ...(args.prompt !== undefined ? { prompt: args.prompt } : {}),
+        },
+      });
+    case 'delete_creation':
+      return httpJson(d, clearingPath(args.slug, `/creations/${Number(args.creation_id)}`), { method: 'DELETE' });
     default:
       throw new Error(`Unknown tool: ${name}`);
   }

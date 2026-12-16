@@ -253,6 +253,107 @@ class ClearingAudio {
     this.playChime(5, true);
     setTimeout(() => this.playChime(8, true), 110);
   }
+
+  /** Toy instrument voices for playable creations (chime, bell, drum, harp, horn, gong). */
+  playCreationNote(timbre: string, frequency = 440, delayMs = 0): void {
+    if (!this.enabled) return;
+    this.ensureContext();
+    if (!this.ctx || !this.masterGain) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + delayMs / 1000;
+    const voice = timbre || 'chime';
+    const osc = ctx.createOscillator();
+    const overtone = ctx.createOscillator();
+    const g = ctx.createGain();
+    const overGain = ctx.createGain();
+    const freq = Math.max(60, Math.min(2000, Number.isFinite(frequency) ? frequency : 440));
+    let dur = 1.3;
+    if (voice === 'bell' || voice === 'gong') {
+      osc.type = 'sine';
+      overtone.type = 'triangle';
+      osc.frequency.value = freq;
+      overtone.frequency.value = freq * 2.76;
+      overGain.gain.value = voice === 'gong' ? 0.12 : 0.22;
+      dur = voice === 'gong' ? 2.6 : 1.8;
+    } else if (voice === 'drum') {
+      osc.type = 'sine';
+      overtone.type = 'sine';
+      osc.frequency.setValueAtTime(freq * 1.6, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(45, freq * 0.55), now + 0.14);
+      overtone.frequency.value = freq * 0.5;
+      overGain.gain.value = 0.03;
+      dur = 0.3;
+    } else if (voice === 'horn') {
+      osc.type = 'sawtooth';
+      overtone.type = 'square';
+      osc.frequency.value = freq;
+      overtone.frequency.value = freq * 1.5;
+      overGain.gain.value = 0.05;
+      dur = 0.9;
+    } else if (voice === 'harp') {
+      osc.type = 'triangle';
+      overtone.type = 'sine';
+      osc.frequency.value = freq;
+      overtone.frequency.value = freq * 2.0;
+      overGain.gain.value = 0.2;
+      dur = 1.25;
+    } else {
+      osc.type = 'sine';
+      overtone.type = 'triangle';
+      osc.frequency.value = freq;
+      overtone.frequency.value = freq * 2.01;
+      overGain.gain.value = 0.16;
+      dur = 1.35;
+    }
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(voice === 'drum' ? 0.3 : 0.22, now + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(g);
+    overtone.connect(overGain).connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    overtone.start(now);
+    osc.stop(now + dur + 0.06);
+    overtone.stop(now + dur + 0.06);
+  }
+
+  /** Elastic snap when a launcher fires. */
+  playLaunchTwang(): void {
+    if (!this.enabled) return;
+    this.ensureContext();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(240, now);
+    osc.frequency.exponentialRampToValueAtTime(90, now + 0.13);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(0.22, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.22);
+  }
+
+  /** Soft thump/clink when a projectile lands on a target. */
+  playHitThump(topple = false): void {
+    if (!this.enabled) return;
+    this.ensureContext();
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = topple ? 'square' : 'sine';
+    osc.frequency.setValueAtTime(topple ? 420 : 170, now);
+    osc.frequency.exponentialRampToValueAtTime(topple ? 180 : 70, now + 0.12);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(topple ? 0.14 : 0.24, now + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+    osc.connect(g).connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+  }
 }
 
 export const clearingAudio = new ClearingAudio();

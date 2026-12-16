@@ -26,6 +26,30 @@ import { applyLawRevision, worldLawsView } from './world-laws';
 import { launchPondLantern as persistPondLantern, listActivePondLanterns, listUnseenPondLanterns, markPondLanternsSeen, type PondLantern } from './pond-lanterns';
 import { listActiveFeelings } from './emotions';
 import { synthesizePrompt3D } from '../shared/prompt-3d';
+import {
+  creationVerbs,
+  defaultStateForTraits,
+  hasPlayableTraits,
+  isLauncherTrait,
+  primaryVerbFor,
+  syncStateWithTraits,
+  traitSummary,
+  type CreationCollider,
+  type CreationLiveEvent,
+  type CreationParts,
+  type CreationTrait,
+  type WorldEntity,
+} from '../shared/interactive';
+import {
+  createCreationWorld,
+  creationWorldPosition,
+  parseCollider,
+  parseParts,
+  parseTraits,
+  resolveCreationBehavior,
+  type CreationWorld,
+  type InteractionResult,
+} from './creation-runtime';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
 import { resumePausedPlan } from './continuity';
@@ -55,7 +79,12 @@ import {
   MAX_OFFERING_MESSAGE,
   MAX_VISITOR_NAME,
   MAX_WORLD_FEATURES,
+  MAX_ACTIVE_CREATIONS,
+  MAX_CREATION_OFFSET,
+  MAX_WORLD_COORD,
+  MAX_WORLD_Y,
   MIN_LAND_RADIUS,
+  MIN_WORLD_Y,
   NUDGE_REQUEST_ID_PATTERN,
   OFFERINGS,
   PLACES,
@@ -74,6 +103,10 @@ import type {
   BenchSession,
   BenchTurn,
   BodySpec,
+  Creation,
+  CreationAnchor,
+  CreationEditPolicy,
+  ObjectCreationSpec,
   BrainUsage,
   CreatureRecord,
   Identity,
@@ -120,6 +153,8 @@ export interface RuntimeOptions {
   benchCooldownMs?: number;
   paused?: boolean;
   ambientDiscoverable?: boolean;
+  creationEditPolicy?: CreationEditPolicy;
+  creationEditors?: string[];
   lazyTick?: boolean;
   providerConfig?: ResolvedProviderConfig;
   genesisWhisper?: string | null;
@@ -152,6 +187,69 @@ interface CommitResult {
   mood: string;
 }
 
+export interface CreationAccess {
+  actorKey: string;
+  actorName: string;
+  source?: string;
+  isOwner?: boolean;
+  isPop?: boolean;
+}
+
+export interface CreateCreationInput {
+  prompt: string;
+  title?: string;
+  description?: string;
+  accent?: string;
+  place?: PlaceId;
+  offsetX?: number;
+  offsetY?: number;
+  offsetZ?: number;
+  worldX?: number;
+  worldY?: number;
+  worldZ?: number;
+  spec?: ObjectCreationSpec | null;
+  traits?: unknown;
+  parts?: unknown;
+  collider?: unknown;
+  source?: string;
+}
+
+export interface EditCreationInput {
+  title?: string;
+  description?: string;
+  accent?: string;
+  anchor?: {
+    place?: PlaceId;
+    offsetX?: number;
+    offsetY?: number;
+    offsetZ?: number;
+    freeCoords?: boolean;
+  };
+  /** Direct world-coordinate shorthand (sets freeCoords). */
+  worldX?: number;
+  worldY?: number;
+  worldZ?: number;
+  spec?: ObjectCreationSpec;
+  traits?: unknown;
+  parts?: unknown;
+  collider?: unknown;
+}
+
+interface PopPlayState {
+  key: string;
+  planId: number;
+  index: number;
+  creationId: number;
+  title: string;
+  verb: string;
+  uses: number;
+  shots: number;
+  hits: number;
+  points: number;
+  lines: string[];
+  targets: Set<string>;
+}
+
 function addAward(awards: Partial<Record<SkillId, number>>, skill: SkillId, amount: number): void {
   awards[skill] = (awards[skill] ?? 0) + amount;
 }
@@ -180,6 +278,10 @@ function computeSkillAwards(response: WakeResponse, acts: ResolvedAct[]): Partia
         break;
       case 'build':
         addAward(awards, 'making', 4);
+        break;
+      case 'use_creation':
+        addAward(awards, 'making', 2);
+        addAward(awards, 'noticing', 1);
         break;
       default:
         break;
@@ -248,6 +350,8 @@ export class Runtime {
   private visibility: ClearingVisibility;
   private biome: BiomeId;
   private benchPolicy: BenchPolicy;
+  private creationEditPolicy: CreationEditPolicy;
+  private creationEditors: string[];
   private readonly benchCooldownMs: number;
   private paused: boolean;
   private pauseVersion = 0;
@@ -261,6 +365,10 @@ export class Runtime {
   private budget: BudgetGuard;
   private readonly limiter = new RateLimiter();
   private readonly sim: Simulation;
+  private readonly creationWorld: CreationWorld;
+  private readonly popPlays = new Map<string, PopPlayState>();
+  private readonly popShotTimers = new Set<NodeJS.Timeout>();
+  private lastPopBonkAt = 0;
   private readonly atelierRunner: AtelierRunner;
   private readonly proposalRunner: ProposalRunner;
   private readonly researchRunner: ResearchRunner;
@@ -310,6 +418,8 @@ export class Runtime {
     this.biome = opts.biome ?? 'meadow';
     this.ambientDiscoverable = opts.ambientDiscoverable ?? false;
     this.benchPolicy = opts.benchPolicy ?? 'everyone';
+    this.creationEditPolicy = opts.creationEditPolicy ?? 'default';
+    this.creationEditors = opts.creationEditors ?? [];
     this.benchCooldownMs = opts.benchCooldownMs ?? 5 * 60 * 1000;
     this.paused = opts.paused ?? false;
     this.lazyTick = opts.lazyTick ?? false;
@@ -336,6 +446,24 @@ export class Runtime {
       onPlanFinished: () => {
         this.queueWake('plan_end');
       },
+      onActStart: (act, planId, index, nowMs) => {
+        if (act.type === 'use_creation') this.startPopPopPlay(act, planId, index, nowMs);
+      },
+    });
+    this.creationWorld = createCreationWorld({
+      db: this.db,
+      landRadius: () => repo.getWorldState(this.db).landRadius,
+      getPopPosition: () => {
+        if (!repo.getCreature(this.db)) return null;
+        const status = this.getStatus();
+        if (status === 'sleeping' || status === 'genesis') return null;
+        return this.sim.getPosition();
+      },
+      broadcastLive: (event: CreationLiveEvent) => this.hub.broadcast({ type: 'creation', data: event }),
+      broadcastEntities: (entities: WorldEntity[]) => this.hub.broadcast({ type: 'entities', data: entities }),
+      onPopHit: (hit) => this.handlePopHit(hit),
+      onPopPlayHit: (playId, hit) => this.handlePopPlayHit(playId, hit),
+      log: (...args) => this.log(...args),
     });
 
     const self = this;
@@ -377,6 +505,8 @@ export class Runtime {
     benchPolicy?: BenchPolicy;
     paused?: boolean;
     ambientDiscoverable?: boolean;
+    creationEditPolicy?: CreationEditPolicy;
+    creationEditors?: string[];
   }): void {
     if (params.configPatch) {
       this.config = { ...this.config, ...params.configPatch };
@@ -397,6 +527,8 @@ export class Runtime {
     if (typeof params.ambientDiscoverable === 'boolean') {
       this.ambientDiscoverable = params.ambientDiscoverable;
     }
+    if (params.creationEditPolicy) this.creationEditPolicy = params.creationEditPolicy;
+    if (params.creationEditors) this.creationEditors = [...params.creationEditors];
     if (typeof params.paused === 'boolean') {
       this.setPaused(params.paused);
     } else {
@@ -563,6 +695,10 @@ export class Runtime {
     this.gazeBootTimer = null;
     this.proposalPollTimer = null;
     this.pruneTimer = null;
+    for (const timer of this.popShotTimers) clearTimeout(timer);
+    this.popShotTimers.clear();
+    this.popPlays.clear();
+    this.creationWorld.stop();
     void this.gazeRunner.close();
   }
 
@@ -582,7 +718,7 @@ export class Runtime {
     brain: { mode: string; model: string };
     watchers: number;
     creature: { name: string; species: string } | null;
-    counts: { notes: number; offerings: number; journal: number; creations: number; worldFeatures: number; companions: number };
+    counts: { notes: number; offerings: number; journal: number; creations: number; worldFeatures: number; companions: number; entities: number; playableCreations: number };
     usage: { callsToday: number; tokensToday: number; callsLastHour: number };
   } {
     const snap = this.getSnapshot();
@@ -599,6 +735,8 @@ export class Runtime {
         creations: snap.creations.length,
         worldFeatures: snap.worldFeatures?.length ?? 0,
         companions: snap.companions?.length ?? 0,
+        entities: snap.entities?.length ?? 0,
+        playableCreations: snap.creations.filter((c) => hasPlayableTraits(c.traits ?? [])).length,
       },
       usage: this.budget.summary(),
     };
@@ -700,6 +838,7 @@ export class Runtime {
   // weather
 
   private completeActivity(act: ResolvedAct, planId: number, index: number, catchUpNowMs: number): void {
+    if (act.type === 'use_creation') this.completePopPopPlay(act, planId, index, catchUpNowMs);
     const context = landscapeContext(this.db, this.slug, this.biome, this.config.worldTz);
     const landscapeChanged = settleLandscape(this.db, context, act.endMs, catchUpNowMs - MAX_LANDSCAPE_CATCHUP_MS);
     const { findChanged } = settleActivity(this.db, context, act, planId, index);
@@ -783,7 +922,7 @@ export class Runtime {
     return repo.listPublicLibrary(this.db, 24);
   }
 
-  getSnapshot(opts: { isOwner?: boolean; actorKey?: string } = {}): WorldSnapshot {
+  getSnapshot(opts: { isOwner?: boolean; actorKey?: string; actorName?: string } = {}): WorldSnapshot {
     const now = new Date();
     if (!this.paused && this.started && this.lazyTick && this.sim.isActive()) {
       this.sim.tick(now);
@@ -791,7 +930,7 @@ export class Runtime {
     return this.buildSnapshot(opts, now);
   }
 
-  private buildSnapshot(opts: { isOwner?: boolean; actorKey?: string }, now: Date): WorldSnapshot {
+  private buildSnapshot(opts: { isOwner?: boolean; actorKey?: string; actorName?: string }, now: Date): WorldSnapshot {
     const artifacts = repo.listArtifacts(this.db, 100).map((a) => ({
       ...a,
       imageUrl: this.rewriteApiUrl(a.imageUrl),
@@ -867,6 +1006,9 @@ export class Runtime {
       artifacts,
       thoughts: repo.listThoughts(this.db, 60),
       creations: [],
+      entities: this.creationWorld.getEntities(),
+      creationEditPolicy: this.creationEditPolicy,
+      creationEditors: this.creationEditors,
       liveAtelier: this.atelierRunner.getLiveState(),
       growth: null,
       gaze,
@@ -896,11 +1038,16 @@ export class Runtime {
     const creature = repo.getCreature(this.db);
     if (!creature) return base;
     const profile = repo.getProfile(this.db);
-    const creations = repo.listPublicCreations(this.db, 60).map((c) => ({
-      ...c,
-      renderUrl: c.renderUrl ? this.rewriteApiUrl(c.renderUrl) : null,
-      meshUrl: c.meshUrl ? this.rewriteApiUrl(c.meshUrl) : null,
-    }));
+    const actorKnown = opts.actorKey !== undefined || opts.isOwner === true;
+    const creations = repo.listPublicCreations(this.db, 60).map((c) => {
+      const pub: Creation = {
+        ...c,
+        renderUrl: c.renderUrl ? this.rewriteApiUrl(c.renderUrl) : null,
+        meshUrl: c.meshUrl ? this.rewriteApiUrl(c.meshUrl) : null,
+      };
+      if (actorKnown) pub.canEdit = this.editAllowed(c.createdBy ?? 'pop', opts);
+      return pub;
+    });
     return {
       ...base,
       creature,
@@ -1466,6 +1613,7 @@ export class Runtime {
         maxSleepSeconds: this.config.maxSleepSeconds,
         projects,
         landRadius: repo.getWorldState(this.db).landRadius,
+        creations: repo.listPublicCreations(this.db, 40),
       });
 
       const beforeEvo = computeEvolutionInfo(this.db, now, this.testEpochFloor);
@@ -2254,6 +2402,507 @@ export class Runtime {
     return result;
   }
 
+  private editAllowed(
+    createdBy: string,
+    access: { actorKey?: string; actorName?: string; isOwner?: boolean; isPop?: boolean },
+  ): boolean {
+    if (access.isPop || access.isOwner) return true;
+    if (this.creationEditPolicy === 'everyone') return true;
+    if (this.creationEditPolicy === 'owner_only') return false;
+    const { actorKey, actorName } = access;
+    if (actorKey && createdBy === actorKey) return true;
+    if (actorKey && this.creationEditors.includes(actorKey)) return true;
+    if (actorName && (this.creationEditors.includes(actorName) || this.creationEditors.includes(`@${actorName}`))) return true;
+    return false;
+  }
+
+  private requireEditAccess(record: repo.CreationRecord, access: CreationAccess): void {
+    if (!this.editAllowed(record.createdBy, access)) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        'Only its maker, PopPop, or this clearing’s caretaker can change it — try Remix to make your own copy.',
+      );
+    }
+  }
+
+  private resolvePlacementFields(
+    input: {
+      place?: PlaceId;
+      offsetX?: number;
+      offsetY?: number;
+      offsetZ?: number;
+      worldX?: number;
+      worldY?: number;
+      worldZ?: number;
+    },
+    existing: Creation[],
+  ): { anchor: CreationAnchor; x: number; z: number } {
+    const clamp = (value: number | undefined, lo: number, hi: number, fallback = 0) =>
+      typeof value === 'number' && Number.isFinite(value) ? Math.max(lo, Math.min(hi, value)) : fallback;
+    const hasWorld = input.worldX !== undefined || input.worldY !== undefined || input.worldZ !== undefined;
+    if (hasWorld) {
+      const offsetX = clamp(input.worldX, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+      const offsetY = clamp(input.worldY, MIN_WORLD_Y, MAX_WORLD_Y);
+      const offsetZ = clamp(input.worldZ, -MAX_WORLD_COORD, MAX_WORLD_COORD);
+      return {
+        anchor: { place: input.place && input.place in PLACES ? input.place : 'garden', offsetX, offsetY, offsetZ, freeCoords: true },
+        x: offsetX,
+        z: offsetZ,
+      };
+    }
+    const place: PlaceId = input.place && input.place in PLACES ? input.place : 'garden';
+    const angle = (existing.length * 1.618 + Date.now() * 0.001) % (Math.PI * 2);
+    const dist = 1.6 + (existing.length % 3) * 0.7;
+    let offsetX = clamp(input.offsetX, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.cos(angle) * dist).toFixed(2)));
+    let offsetZ = clamp(input.offsetZ, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.sin(angle) * dist).toFixed(2)));
+    const offsetY = clamp(input.offsetY, MIN_WORLD_Y, MAX_WORLD_Y);
+    const occupied = existing
+      .filter((c) => !c.anchor.freeCoords && c.anchor.place === place)
+      .map((c) => ({ x: c.anchor.offsetX, z: c.anchor.offsetZ }));
+    if (occupied.some((o) => Math.hypot(o.x - offsetX, o.z - offsetZ) < 0.9)) {
+      for (let step = 1; step <= 8; step += 1) {
+        const a = angle + step * 1.05;
+        const d = 1.6 + (step % 3) * 0.7;
+        const cx = Number((Math.cos(a) * d).toFixed(2));
+        const cz = Number((Math.sin(a) * d).toFixed(2));
+        if (!occupied.some((o) => Math.hypot(o.x - cx, o.z - cz) < 0.9)) {
+          offsetX = cx;
+          offsetZ = cz;
+          break;
+        }
+      }
+    }
+    const base = PLACES[place].feature;
+    return { anchor: { place, offsetX, offsetY, offsetZ }, x: base.x + offsetX, z: base.z + offsetZ };
+  }
+
+  private parseBehaviorInputs(input: { traits?: unknown; parts?: unknown; collider?: unknown }): {
+    traits: CreationTrait[] | null;
+    parts: CreationParts | null;
+    collider: CreationCollider | null;
+  } {
+    let traits: CreationTrait[] | null = null;
+    let parts: CreationParts | null = null;
+    let collider: CreationCollider | null = null;
+    if (input.traits !== undefined) {
+      const parsed = parseTraits(input.traits);
+      if (!parsed.ok) throw new HttpError(400, 'invalid_traits', parsed.error);
+      traits = parsed.traits;
+    }
+    if (input.parts !== undefined) {
+      const parsed = parseParts(input.parts);
+      if (!parsed.ok) throw new HttpError(400, 'invalid_parts', parsed.error);
+      parts = parsed.parts;
+    }
+    if (input.collider !== undefined && input.collider !== null) {
+      const parsed = parseCollider(input.collider);
+      if (!parsed.ok) throw new HttpError(400, 'invalid_collider', parsed.error);
+      collider = parsed.collider;
+    }
+    return { traits, parts, collider };
+  }
+
+  /** Direct conjure API for visitors and agents. Applies rate limits and permission metadata. */
+  createCreation(input: CreateCreationInput, access: CreationAccess): { creation: Creation; x: number; z: number } {
+    const rate = this.limiter.consume('conjure', access.actorKey, Date.now());
+    if (!rate.allowed) {
+      throw new HttpError(
+        429,
+        'rate_limited',
+        `Let the air settle before conjuring again — try again in ${rate.retryAfterSeconds}s.`,
+        rate.retryAfterSeconds,
+      );
+    }
+    return this.createCreationUnchecked(input, access);
+  }
+
+  private createCreationUnchecked(input: CreateCreationInput, access: CreationAccess): { creation: Creation; x: number; z: number } {
+    const prompt = sanitizeText(input.prompt ?? '', 160);
+    if (prompt.length < 2 && !input.spec) {
+      throw new HttpError(400, 'invalid_prompt', 'Describe what you would like to conjure (at least 2 characters).');
+    }
+    const existing = repo.listPublicCreations(this.db, MAX_ACTIVE_CREATIONS);
+    if (existing.length >= MAX_ACTIVE_CREATIONS) {
+      throw new HttpError(400, 'clearing_full', 'The clearing is full of creations right now.');
+    }
+    const synthesized = synthesizePrompt3D(prompt || input.title || 'a curious keepsake');
+    const spec = input.spec ?? synthesized.spec;
+    const title = truncate(sanitizeText(input.title ?? synthesized.title, 80), 80) || synthesized.title;
+    const accentRaw = input.accent && /^#[0-9a-fA-F]{6}$/.test(input.accent) ? input.accent.toLowerCase() : synthesized.accent;
+    const behaviorInputs = this.parseBehaviorInputs(input);
+    const behavior = resolveCreationBehavior({
+      prompt: `${input.title ?? ''} ${prompt}`,
+      spec,
+      traits: behaviorInputs.traits,
+      parts: behaviorInputs.parts,
+      collider: behaviorInputs.collider,
+      state: null,
+    });
+    const placement = this.resolvePlacementFields(input, existing);
+    const actorName = sanitizeText(access.actorName || 'a visitor', 32) || 'a visitor';
+    const source = input.source ?? access.source ?? 'visitor';
+    const description = sanitizeText(
+      input.description ?? `Conjured by ${actorName}: "${prompt || title}"`,
+      500,
+    );
+    const ts = new Date().toISOString();
+    const createdBy = access.isPop ? 'pop' : access.actorKey;
+    const record = transactional(this.db, () => {
+      const created = repo.createCreationRecord(this.db, {
+        kind: 'object',
+        title,
+        description,
+        accent: accentRaw,
+        anchor: placement.anchor,
+        data: JSON.stringify(spec),
+        createdBy,
+        source,
+        traits: behavior.traits,
+        parts: behavior.parts,
+        collider: behavior.collider,
+        state: defaultStateForTraits(behavior.traits),
+        note: `Conjured by ${actorName}`,
+        ts,
+      });
+      const whereName = placement.anchor.freeCoords
+        ? `world (${placement.anchor.offsetX}, ${placement.anchor.offsetY ?? 0}, ${placement.anchor.offsetZ})`
+        : `near ${PLACES[placement.anchor.place].name}`;
+      repo.addEvent(this.db, {
+        ts,
+        kind: source === 'visitor' ? 'visitor_spawn' : 'creation_spawn',
+        summary: `${actorName} conjured "${title}" ${whereName}.`,
+        data: { creationId: created.id, prompt, visitor: actorName, traits: behavior.traits.map((t) => t.type) },
+        source: source === 'visitor' ? 'visitor' : 'agent',
+      });
+      repo.addMemoriesWithMeta(
+        this.db,
+        [
+          {
+            text: `${actorName} conjured "${title}" ${whereName}${behavior.traits.length ? ` — it is playable (${traitSummary(behavior.traits)}).` : ' for me to discover.'}`,
+            importance: behavior.traits.length > 0 ? 0.68 : 0.65,
+            cue: placement.anchor.freeCoords ? 'atelier' : placement.anchor.place,
+            entityRef: `creation:${created.id}`,
+          },
+        ],
+        ts,
+      );
+      return created;
+    });
+    this.broadcastSnapshot();
+    void this.gazeRunner.capture();
+    const created = repo.toPublicCreation(record);
+    created.canEdit = true;
+    return { creation: created, x: placement.x, z: placement.z };
+  }
+
+  /** Edit metadata, anchor, appearance spec, or behaviour. Creator/PopPop/owner rules are enforced. */
+  editCreation(id: number, patch: EditCreationInput, access: CreationAccess): Creation {
+    const record = repo.getCreationRecord(this.db, id);
+    if (!record || record.status !== 'active') throw new HttpError(404, 'not_found', 'No such creation.');
+    this.requireEditAccess(record, access);
+    const behaviorInputs = this.parseBehaviorInputs(patch);
+    const ts = new Date().toISOString();
+    const title = patch.title !== undefined ? truncate(sanitizeText(patch.title, 80), 80) : record.title;
+    if (!title) throw new HttpError(400, 'invalid_title', 'A creation needs a short title.');
+    const description = patch.description !== undefined ? sanitizeText(patch.description, 500) : record.description;
+    const accent =
+      patch.accent !== undefined ? (/^#[0-9a-fA-F]{6}$/.test(patch.accent) ? patch.accent.toLowerCase() : record.accent) : record.accent;
+
+    let anchor: CreationAnchor = { ...record.anchor };
+    const clamp = (value: number | undefined, lo: number, hi: number, fallback: number) =>
+      typeof value === 'number' && Number.isFinite(value) ? Math.max(lo, Math.min(hi, value)) : fallback;
+    const hasWorld = patch.worldX !== undefined || patch.worldY !== undefined || patch.worldZ !== undefined;
+    if (hasWorld) {
+      anchor = {
+        place: patch.anchor?.place && patch.anchor.place in PLACES ? patch.anchor.place : record.anchor.place,
+        offsetX: clamp(patch.worldX ?? patch.anchor?.offsetX, -MAX_WORLD_COORD, MAX_WORLD_COORD, record.anchor.offsetX),
+        offsetY: clamp(patch.worldY ?? patch.anchor?.offsetY, MIN_WORLD_Y, MAX_WORLD_Y, record.anchor.offsetY ?? 0),
+        offsetZ: clamp(patch.worldZ ?? patch.anchor?.offsetZ, -MAX_WORLD_COORD, MAX_WORLD_COORD, record.anchor.offsetZ),
+        freeCoords: true,
+      };
+    } else if (patch.anchor) {
+      const freeCoords = patch.anchor.freeCoords ?? record.anchor.freeCoords ?? false;
+      const hLimit = freeCoords ? MAX_WORLD_COORD : MAX_CREATION_OFFSET;
+      anchor = {
+        place: patch.anchor.place && patch.anchor.place in PLACES ? patch.anchor.place : record.anchor.place,
+        offsetX: clamp(patch.anchor.offsetX, -hLimit, hLimit, record.anchor.offsetX),
+        offsetY: clamp(patch.anchor.offsetY, MIN_WORLD_Y, MAX_WORLD_Y, record.anchor.offsetY ?? 0),
+        offsetZ: clamp(patch.anchor.offsetZ, -hLimit, hLimit, record.anchor.offsetZ),
+        freeCoords,
+      };
+    }
+
+    let data = record.data;
+    if (patch.spec) {
+      if (record.kind !== 'object') throw new HttpError(400, 'invalid_spec', 'Only 3D primitive objects accept a shape spec.');
+      data = JSON.stringify(patch.spec);
+    }
+    const traits = behaviorInputs.traits ?? record.traits;
+    const parts = behaviorInputs.parts ?? record.parts;
+    const collider = behaviorInputs.collider ?? record.collider;
+    const state = behaviorInputs.traits ? syncStateWithTraits(traits, record.state) : record.state;
+    const updated = transactional(this.db, () => {
+      const next = repo.updateCreationRecord(this.db, record.id, {
+        title,
+        description,
+        accent,
+        anchor,
+        data,
+        traits,
+        parts,
+        collider,
+        state,
+        createdBy: record.createdBy,
+        source: record.source,
+        note: `Edited by ${sanitizeText(access.actorName, 32)}`,
+        ts,
+      });
+      if (next) {
+        repo.addEvent(this.db, {
+          ts,
+          kind: 'creation_edit',
+          summary: `${sanitizeText(access.actorName, 32)} changed "${next.title}" (v${next.version}).`,
+          data: { creationId: next.id, actor: access.actorKey },
+          source: access.isPop ? 'atelier' : 'visitor',
+        });
+      }
+      return next;
+    });
+    if (!updated) throw new HttpError(404, 'not_found', 'No such creation.');
+    this.broadcastSnapshot();
+    const pub = repo.toPublicCreation(updated);
+    pub.canEdit = true;
+    return pub;
+  }
+
+  deleteCreation(id: number, access: CreationAccess): { ok: true; id: number } {
+    const record = repo.getCreationRecord(this.db, id);
+    if (!record || record.status !== 'active') throw new HttpError(404, 'not_found', 'No such creation.');
+    this.requireEditAccess(record, access);
+    const ts = new Date().toISOString();
+    transactional(this.db, () => {
+      repo.deleteCreationRecord(this.db, record.id, ts);
+      repo.addEvent(this.db, {
+        kind: 'atelier',
+        summary: `Took down "${record.title}".`,
+        data: { creationId: record.id, action: 'remove', actor: access.actorKey },
+        source: access.isPop ? 'atelier' : 'visitor',
+        ts,
+      });
+    });
+    this.broadcastSnapshot();
+    return { ok: true, id };
+  }
+
+  remixCreation(id: number, access: CreationAccess, overrides?: { title?: string; prompt?: string }): { creation: Creation; x: number; z: number } {
+    const rate = this.limiter.consume('conjure', access.actorKey, Date.now());
+    if (!rate.allowed) {
+      throw new HttpError(429, 'rate_limited', `Wait ${rate.retryAfterSeconds}s before remixing another creation.`, rate.retryAfterSeconds);
+    }
+    const record = repo.getCreationRecord(this.db, id);
+    if (!record || record.status !== 'active') throw new HttpError(404, 'not_found', 'No such creation.');
+    const existing = repo.listPublicCreations(this.db, MAX_ACTIVE_CREATIONS);
+    if (existing.length >= MAX_ACTIVE_CREATIONS) {
+      throw new HttpError(400, 'clearing_full', 'The clearing is full of creations right now.');
+    }
+    const placement = this.resolvePlacementFields({ place: record.anchor.place, offsetX: record.anchor.offsetX + 0.8, offsetZ: record.anchor.offsetZ + 0.8 }, existing);
+    const anchor = record.anchor.freeCoords
+      ? { ...record.anchor, offsetX: record.anchor.offsetX + 0.8, offsetZ: record.anchor.offsetZ + 0.8 }
+      : placement.anchor;
+    const actorName = sanitizeText(access.actorName || 'a visitor', 32) || 'a visitor';
+    const title = truncate(sanitizeText(overrides?.title ?? `${record.title} (remix)`, 80), 80);
+    const ts = new Date().toISOString();
+    const created = transactional(this.db, () => {
+      const copy = repo.createCreationRecord(this.db, {
+        kind: record.kind,
+        title,
+        description: sanitizeText(overrides?.prompt ?? `Remixed by ${actorName} from "${record.title}".`, 500),
+        accent: record.accent,
+        anchor,
+        data: record.data,
+        createdBy: access.isPop ? 'pop' : access.actorKey,
+        source: 'remix',
+        traits: record.traits,
+        parts: record.parts,
+        collider: record.collider,
+        state: defaultStateForTraits(record.traits),
+        note: `Remixed from #${record.id} by ${actorName}`,
+        ts,
+      });
+      repo.addEvent(this.db, {
+        ts,
+        kind: 'creation_remix',
+        summary: `${actorName} remixed "${record.title}" into "${title}".`,
+        data: { creationId: copy.id, fromId: record.id, actor: access.actorKey },
+        source: 'visitor',
+      });
+      return copy;
+    });
+    this.broadcastSnapshot();
+    const pub = repo.toPublicCreation(created);
+    pub.canEdit = true;
+    return { creation: pub, x: placement.x, z: placement.z };
+  }
+
+  /** Server-authoritative interaction entry point (visitors, agents and PopPop alike). */
+  interactCreation(
+    id: number,
+    input: { verb: string; params?: Record<string, unknown>; actorKey: string; actorName: string; nowMs?: number; playId?: string; skipRateLimit?: boolean },
+  ): InteractionResult {
+    if (!input.skipRateLimit) {
+      const rate = this.limiter.consume('interact', input.actorKey, input.nowMs ?? Date.now());
+      if (!rate.allowed) {
+        throw new HttpError(429, 'rate_limited', `Easy there — try again in ${rate.retryAfterSeconds}s.`, rate.retryAfterSeconds);
+      }
+    }
+    const verb = sanitizeText(input.verb ?? '', 32).toLowerCase();
+    if (!verb) throw new HttpError(400, 'invalid_verb', 'Say how you want to interact with it.');
+    const actorName = sanitizeText(input.actorName || 'a visitor', 32) || 'a visitor';
+    return this.creationWorld.interact({
+      creationId: id,
+      verb,
+      params: input.params,
+      actorKey: input.actorKey,
+      actorName,
+      nowMs: input.nowMs,
+      playId: input.playId,
+    });
+  }
+
+  private startPopPopPlay(act: ResolvedAct, planId: number, index: number, nowMs: number): void {
+    if (act.creationId === undefined) return;
+    const record = repo.getCreationRecord(this.db, act.creationId);
+    if (!record || record.status !== 'active' || record.traits.length === 0) return;
+    const verbs = creationVerbs(record.traits, record.state);
+    const verb = act.creationVerb && verbs.some((v) => v.id === act.creationVerb)
+      ? act.creationVerb
+      : primaryVerbFor(record.traits, record.state)?.id ?? verbs[0]?.id ?? 'use';
+    const key = `${planId}:${index}`;
+    const uses = Math.max(1, Math.min(3, Math.round(act.creationUses ?? 1)));
+    const play: PopPlayState = {
+      key,
+      planId,
+      index,
+      creationId: record.id,
+      title: record.title,
+      verb,
+      uses,
+      shots: 0,
+      hits: 0,
+      points: 0,
+      lines: [],
+      targets: new Set(),
+    };
+    this.popPlays.set(key, play);
+    const duration = Math.max(1500, act.endMs - act.startMs);
+    for (let i = 0; i < uses; i += 1) {
+      const delay = Math.min(duration * 0.65, i * Math.max(180, (duration * 0.55) / uses));
+      const timer = setTimeout(() => {
+        this.popShotTimers.delete(timer);
+        const current = this.popPlays.get(key);
+        if (!current) return;
+        current.shots += 1;
+        try {
+          this.interactCreation(current.creationId, {
+            verb: current.verb,
+            params: current.verb === 'fire' ? { pull: 0.78 } : {},
+            actorKey: 'pop',
+            actorName: repo.getCreature(this.db)?.name ?? 'PopPop',
+            nowMs: Date.now(),
+            playId: key,
+            skipRateLimit: true,
+          });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'nothing happened';
+          current.lines.push(message);
+        }
+      }, delay);
+      this.popShotTimers.add(timer);
+    }
+    void nowMs;
+  }
+
+  private handlePopPlayHit(playId: string, hit: { targetId: number | null; points: number; label: string; reaction: string }): void {
+    const play = this.popPlays.get(playId);
+    if (!play) return;
+    play.hits += 1;
+    play.points += hit.points;
+    play.lines.push(hit.label);
+    if (hit.targetId !== null) play.targets.add(`creation:${hit.targetId}`);
+  }
+
+  private handlePopHit(hit: { entityId: number; x: number; y: number; z: number; color: string; label: string }): void {
+    const creature = repo.getCreature(this.db);
+    if (!creature) return;
+    const now = Date.now();
+    if (now - this.lastPopBonkAt < 4000) return;
+    this.lastPopBonkAt = now;
+    const ts = new Date(now).toISOString();
+    transactional(this.db, () => {
+      repo.setMood(this.db, 'startled');
+      repo.addEvent(this.db, {
+        kind: 'creation_bonk',
+        summary: hit.label,
+        data: { entityId: hit.entityId },
+        source: 'system',
+        ts,
+      });
+      repo.addMemoriesWithMeta(
+        this.db,
+        [{ text: `${hit.label} It startled me, but it was only play.`, importance: 0.5, cue: 'play' }],
+        ts,
+      );
+    });
+    this.broadcastMeta();
+  }
+
+  private completePopPopPlay(act: ResolvedAct, planId: number, index: number, nowMs: number): void {
+    const key = `${planId}:${index}`;
+    const play = this.popPlays.get(key);
+    if (!play) return;
+    this.popPlays.delete(key);
+    const creature = repo.getCreature(this.db);
+    if (!creature) return;
+    const ts = new Date(nowMs).toISOString();
+    const uniqueTargets = [...new Set(play.lines.filter((line) => line.startsWith('Hit ')))].slice(0, 2);
+    const base = play.verb === 'fire'
+      ? `Played with "${play.title}": fired ${play.shots} shot${play.shots === 1 ? '' : 's'}, landed ${play.hits} hit${play.hits === 1 ? '' : 's'}${play.points > 0 ? ` for ${play.points} points` : ''}.`
+      : `Played with "${play.title}" (${play.verb}${play.shots > 1 ? ` ×${play.shots}` : ''}).`;
+    const summary = [base, ...uniqueTargets, ...play.lines.filter((line) => !line.startsWith('Hit ')).slice(0, 1)]
+      .filter(Boolean)
+      .join(' ');
+    transactional(this.db, () => {
+      if (play.points > 0 || play.hits > 0) repo.setMood(this.db, 'delighted');
+      else if (play.verb === 'fire') repo.setMood(this.db, 'playful');
+      repo.addEvent(this.db, {
+        kind: 'activity_outcome',
+        summary,
+        data: { activity: 'use_creation', creationId: play.creationId, verb: play.verb, shots: play.shots, hits: play.hits, points: play.points },
+        source: 'brain',
+        ts,
+      });
+      repo.addMemoriesWithMeta(
+        this.db,
+        [
+          {
+            text: summary,
+            importance: play.points > 0 || play.hits > 0 ? 0.74 : 0.6,
+            cue: 'play',
+            entityRef: `creation:${play.creationId}`,
+          },
+        ],
+        ts,
+      );
+      if (play.points > 0) {
+        const events: { kind: string; summary: string; data?: unknown }[] = [];
+        awardSkills(this.db, creature, { making: 1, noticing: 1 }, ts, events);
+        for (const event of events) repo.addEvent(this.db, { ...event, source: 'system', ts });
+      }
+    });
+    this.broadcastMeta();
+  }
+
   spawnPromptObject(
     input: { prompt: string; name?: string; place?: PlaceId; offsetX?: number; offsetZ?: number },
     ip: string,
@@ -2267,65 +2916,19 @@ export class Runtime {
     if (!rate.allowed) {
       throw new HttpError(429, 'rate_limited', `Wait ${rate.retryAfterSeconds}s before conjuring another object.`);
     }
-    const existing = repo.listPublicCreations(this.db, 80);
-    if (existing.length >= 80) {
-      throw new HttpError(400, 'clearing_full', 'The clearing is full of creations right now.');
-    }
-    const { title, accent, spec } = synthesizePrompt3D(prompt);
-    const place: PlaceId = input.place && input.place in PLACES ? input.place : 'garden';
-    const clampOffset = (v: number | undefined, fallback: number) =>
-      Number.isFinite(v) ? Math.max(-12, Math.min(12, v as number)) : fallback;
-    const angle = ((existing.length * 1.618 + Date.now() * 0.001) % (Math.PI * 2));
-    const dist = 1.6 + (existing.length % 3) * 0.7;
-    let offsetX = clampOffset(input.offsetX, Number((Math.cos(angle) * dist).toFixed(2)));
-    let offsetZ = clampOffset(input.offsetZ, Number((Math.sin(angle) * dist).toFixed(2)));
-    // Keep conjured pieces from stacking on top of each other at the same anchor point.
-    const occupied = existing
-      .filter((c) => !c.anchor.freeCoords && c.anchor.place === place)
-      .map((c) => ({ x: c.anchor.offsetX, z: c.anchor.offsetZ }));
-    if (occupied.some((o) => Math.hypot(o.x - offsetX, o.z - offsetZ) < 0.9)) {
-      for (let step = 1; step <= 6; step += 1) {
-        const a = angle + step * 1.05;
-        const d = 1.6 + (step % 3) * 0.7;
-        const cx = Number((Math.cos(a) * d).toFixed(2));
-        const cz = Number((Math.sin(a) * d).toFixed(2));
-        if (!occupied.some((o) => Math.hypot(o.x - cx, o.z - cz) < 0.9)) {
-          offsetX = cx;
-          offsetZ = cz;
-          break;
-        }
-      }
-    }
     const visitor = input.name?.trim().slice(0, 32) || 'a visitor';
-    const ts = new Date().toISOString();
-
-    const record = repo.createCreationRecord(this.db, {
-      kind: 'object',
-      title,
-      description: `Conjured for the clearing by ${visitor}: "${prompt}"`,
-      accent,
-      anchor: { place, offsetX, offsetY: 0, offsetZ },
-      data: JSON.stringify(spec),
-      note: `Conjured by ${visitor}`,
-      ts,
-    });
-    repo.addEvent(this.db, {
-      ts,
-      kind: 'visitor_spawn',
-      summary: `${visitor} conjured "${title}" near ${PLACES[place].name}.`,
-      data: { creationId: record.id, prompt, visitor },
-      source: 'visitor',
-    });
-    repo.addMemoriesWithMeta(
-      this.db,
-      [{ text: `${visitor} conjured "${title}" near ${PLACES[place].name} for me to discover.`, importance: 0.65, cue: place, entityRef: `creation:${record.id}` }],
-      ts,
+    const result = this.createCreationUnchecked(
+      {
+        prompt,
+        name: visitor,
+        place: input.place,
+        offsetX: input.offsetX,
+        offsetZ: input.offsetZ,
+        source: 'visitor',
+      } as CreateCreationInput & { name?: string },
+      { actorKey: `ip:${ipHash}`, actorName: visitor, source: 'visitor' },
     );
-    this.broadcastSnapshot();
-    // Let the creature eye what was conjured on its next wake.
-    void this.gazeRunner.capture();
-    const base = PLACES[place].feature;
-    return { id: record.id, title, x: base.x + offsetX, z: base.z + offsetZ };
+    return { id: result.creation.id, title: result.creation.title, x: result.x, z: result.z };
   }
 
   /**

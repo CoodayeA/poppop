@@ -51,6 +51,8 @@ export interface Config {
   ai3dApiKey: string;
   ai3dBaseUrl: string;
   ai3dModel: string;
+  /** Autonomous mesh builds PopPop may spend per clearing per UTC day (0 disables paid mesh). */
+  meshDailyAllowance: number;
 }
 
 const envSchema = z.object({
@@ -98,6 +100,7 @@ const envSchema = z.object({
   AI3D_API_KEY: z.string().default(''),
   AI3D_BASE_URL: z.string().default(''),
   AI3D_MODEL: z.string().default(''),
+  AI3D_DAILY_ALLOWANCE: z.coerce.number().int().min(0).max(200).default(0),
 });
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -172,5 +175,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ai3dApiKey: e.AI3D_API_KEY.trim(),
     ai3dBaseUrl: e.AI3D_BASE_URL.trim().replace(/\/$/, ''),
     ai3dModel: e.AI3D_MODEL.trim(),
+    meshDailyAllowance: e.AI3D_DAILY_ALLOWANCE,
   };
 }

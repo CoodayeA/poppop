@@ -6,6 +6,7 @@ import * as repo from '../repo';
 import type { MemoryRow } from '../repo';
 import { getGrowthInfo } from '../growth';
 import { computeEvolutionInfo } from '../evolution';
+import { hasPlayableTraits } from '../../shared/interactive';
 import { MAX_ACTIVE_PROJECTS, PLACES, type EvolutionEpoch, type PlaceId } from '../../shared/catalog';
 import type { CreatureRecord, Weather } from '../../shared/types';
 import {
@@ -139,7 +140,11 @@ export function assembleWakeContext(params: {
   const unseenOfferings = repo.unseenOfferings(db, 20);
   const journal = repo.listJournal(db, 3);
   const events = repo.listRecentEvents(db, 24).filter(event => event.kind !== 'landscape_trace');
-  const creations = repo.listPublicCreations(db, 12);
+  const creationsAll = repo.listPublicCreations(db, 40);
+  const creations = [
+    ...creationsAll.filter((c) => hasPlayableTraits(c.traits ?? [])),
+    ...creationsAll.filter((c) => !hasPlayableTraits(c.traits ?? [])),
+  ].slice(0, 14);
   const library = repo.listPublicLibrary(db, 10);
   const growth = getGrowthInfo(db, now);
   const coreProposals = config.proposalsEnabled ? repo.listPublicProposals(db, 5) : [];
@@ -173,7 +178,7 @@ export function assembleWakeContext(params: {
     ...projects.map((p) => `${p.title} ${p.intention} ${p.kind}`),
     ...unseenNotes.map((n) => `${n.visitorName ?? ''} ${n.body}`),
     ...unseenOfferings.map((o) => `${o.visitorName ?? ''} ${o.item} ${o.body ?? ''}`),
-    ...creations.map((c) => `${c.title} ${c.description}`),
+    ...creations.map((c) => `${c.title} ${c.description} ${(c.traits ?? []).map((t) => t.type).join(' ')}`),
     ...library.map((entry) => `${entry.title} ${entry.summary}`),
   ].join(' ');
 

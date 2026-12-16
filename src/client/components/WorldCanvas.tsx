@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import type { VisitorWisp, WorldSnapshot } from '../../shared/types';
+import type { CreationLiveEvent } from '../../shared/interactive';
 import type { DreamScene } from '../../shared/dreams';
 import type { LiveState } from '../lib/live';
-import { WorldScene, type CameraMode, type GazeMode, type MinimapState } from '../scene/WorldScene';
+import { WorldScene, type AimPreview, type CameraMode, type GazeMode, type MinimapState } from '../scene/WorldScene';
 
 interface WorldCanvasProps {
   snapshot: WorldSnapshot | null;
@@ -41,6 +42,11 @@ interface WorldCanvasProps {
   touchMove?: { x: number; y: number } | null;
   spawnPicking?: boolean;
   onSpawnPoint?: (point: { x: number; z: number }) => void;
+  /** Creation currently armed for drag-to-aim in the clearing. */
+  armedCreationId?: number | null;
+  liveEvent?: { data: CreationLiveEvent; seq: number } | null;
+  onAimPreview?: (aim: AimPreview | null) => void;
+  onAimRelease?: (aim: AimPreview) => void;
 }
 
 export function WorldCanvas({
@@ -79,6 +85,10 @@ export function WorldCanvas({
   touchMove = null,
   spawnPicking = false,
   onSpawnPoint,
+  armedCreationId = null,
+  liveEvent = null,
+  onAimPreview,
+  onAimRelease,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
@@ -100,6 +110,8 @@ export function WorldCanvas({
     onMinimapUpdate,
     onWhistle,
     onSpawnPoint,
+    onAimPreview,
+    onAimRelease,
   });
   callbacksRef.current = {
     onSelectNote,
@@ -119,6 +131,8 @@ export function WorldCanvas({
     onMinimapUpdate,
     onWhistle,
     onSpawnPoint,
+    onAimPreview,
+    onAimRelease,
   };
   const [sceneState, setSceneState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const gazeRef = useRef<GazeMode | null>(gaze);
@@ -150,6 +164,8 @@ export function WorldCanvas({
         onMinimapUpdate: (state) => callbacksRef.current.onMinimapUpdate?.(state),
         onWhistle: () => callbacksRef.current.onWhistle?.(),
         onSpawnPoint: (point) => callbacksRef.current.onSpawnPoint?.(point),
+        onAimPreview: (aim) => callbacksRef.current.onAimPreview?.(aim),
+        onAimRelease: (aim) => callbacksRef.current.onAimRelease?.(aim),
         onReady: () => setSceneState('ready'),
       });
       sceneRef.current = scene;
@@ -235,6 +251,14 @@ export function WorldCanvas({
   useEffect(() => {
     if (waveEvent) sceneRef.current?.triggerVisitorWaveAt(waveEvent.x, waveEvent.z);
   }, [waveEvent]);
+
+  useEffect(() => {
+    sceneRef.current?.setArmedCreation(armedCreationId ?? null);
+  }, [armedCreationId]);
+
+  useEffect(() => {
+    if (liveEvent) sceneRef.current?.applyLiveEvent(liveEvent.data);
+  }, [liveEvent]);
 
   if (sceneState === 'failed') {
     return (

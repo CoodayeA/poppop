@@ -6,6 +6,7 @@ import type {
   LibraryEntry,
   ObjectCreationSpec,
 } from '../../shared/types';
+import type { CreationCollider, CreationParts, CreationTrait } from '../../shared/interactive';
 import { idOf } from './utils';
 
 // ---------------------------------------------------------------------------
@@ -21,6 +22,12 @@ export interface CreationRecord {
   data: string;
   version: number;
   status: 'active' | 'deleted';
+  createdBy: string;
+  source: string;
+  traits: CreationTrait[];
+  parts: CreationParts;
+  collider: CreationCollider | null;
+  state: Record<string, unknown>;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -40,12 +47,28 @@ type CreationDbRow = {
   data: string;
   version: number;
   status: string;
+  created_by?: string;
+  source?: string;
+  traits_json?: string;
+  parts_json?: string;
+  collider_json?: string | null;
+  state_json?: string;
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
 };
 
+function parseJson<T>(raw: string | null | undefined, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
 function mapCreationRecord(row: CreationDbRow): CreationRecord {
+  const traits = parseJson<CreationTrait[]>(row.traits_json, []);
   return {
     id: row.id,
     kind: row.kind as CreationKind,
@@ -62,28 +85,48 @@ function mapCreationRecord(row: CreationDbRow): CreationRecord {
     data: row.data,
     version: row.version,
     status: row.status === 'deleted' ? 'deleted' : 'active',
+    createdBy: row.created_by || 'pop',
+    source: row.source || 'atelier',
+    traits,
+    parts: parseJson<CreationParts>(row.parts_json, {}),
+    collider: parseJson<CreationCollider | null>(row.collider_json, null),
+    state: parseJson<Record<string, unknown>>(row.state_json, {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
   };
 }
 
-export function createCreationRecord(db: Db, input: {
+export interface CreationWriteInput {
   kind: CreationKind;
   title: string;
   description: string;
   accent: string;
   anchor: CreationAnchor;
   data: string;
+  createdBy?: string;
+  source?: string;
+  traits?: CreationTrait[];
+  parts?: CreationParts;
+  collider?: CreationCollider | null;
+  state?: Record<string, unknown>;
   note?: string | null;
   ts?: string;
-}): CreationRecord {
+}
+
+export function createCreationRecord(db: Db, input: CreationWriteInput): CreationRecord {
   const ts = input.ts ?? new Date().toISOString();
   const offsetY = input.anchor.offsetY ?? 0;
   const freeCoords = input.anchor.freeCoords ? 1 : 0;
+  const createdBy = input.createdBy ?? 'pop';
+  const source = input.source ?? 'atelier';
+  const traitsJson = JSON.stringify(input.traits ?? []);
+  const partsJson = JSON.stringify(input.parts ?? {});
+  const colliderJson = input.collider ? JSON.stringify(input.collider) : null;
+  const stateJson = JSON.stringify(input.state ?? {});
   const result = db.prepare(
-    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, version, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?)`,
+    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, version, status, created_by, source, traits_json, parts_json, collider_json, state_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     input.kind,
     input.title,
@@ -95,13 +138,19 @@ export function createCreationRecord(db: Db, input: {
     input.anchor.offsetZ,
     freeCoords,
     input.data,
+    createdBy,
+    source,
+    traitsJson,
+    partsJson,
+    colliderJson,
+    stateJson,
     ts,
     ts,
   );
   const id = idOf(result);
   db.prepare(
-    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, note, created_at)
-     VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, note, created_by, traits_json, parts_json, collider_json, created_at)
+     VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     input.title,
@@ -114,6 +163,10 @@ export function createCreationRecord(db: Db, input: {
     freeCoords,
     input.data,
     input.note ?? null,
+    createdBy,
+    traitsJson,
+    partsJson,
+    colliderJson,
     ts,
   );
   return getCreationRecord(db, id)!;
@@ -125,6 +178,12 @@ export function updateCreationRecord(db: Db, id: number, input: {
   accent: string;
   anchor: CreationAnchor;
   data: string;
+  createdBy?: string;
+  source?: string;
+  traits?: CreationTrait[];
+  parts?: CreationParts;
+  collider?: CreationCollider | null;
+  state?: Record<string, unknown>;
   note?: string | null;
   ts?: string;
 }): CreationRecord | null {
@@ -134,8 +193,15 @@ export function updateCreationRecord(db: Db, id: number, input: {
   const version = existing.version + 1;
   const offsetY = input.anchor.offsetY ?? 0;
   const freeCoords = input.anchor.freeCoords ? 1 : 0;
+  const traits = input.traits ?? existing.traits;
+  const parts = input.parts ?? existing.parts;
+  const collider = input.collider !== undefined ? input.collider : existing.collider;
+  const state = input.state ?? existing.state;
+  const traitsJson = JSON.stringify(traits);
+  const partsJson = JSON.stringify(parts);
+  const colliderJson = collider ? JSON.stringify(collider) : null;
   db.prepare(
-    `UPDATE creations SET title = ?, description = ?, accent = ?, anchor_place = ?, anchor_x = ?, anchor_y = ?, anchor_z = ?, free_coords = ?, data = ?, version = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE creations SET title = ?, description = ?, accent = ?, anchor_place = ?, anchor_x = ?, anchor_y = ?, anchor_z = ?, free_coords = ?, data = ?, version = ?, traits_json = ?, parts_json = ?, collider_json = ?, state_json = ?, updated_at = ? WHERE id = ?`,
   ).run(
     input.title,
     input.description,
@@ -147,12 +213,16 @@ export function updateCreationRecord(db: Db, id: number, input: {
     freeCoords,
     input.data,
     version,
+    traitsJson,
+    partsJson,
+    colliderJson,
+    JSON.stringify(state),
     ts,
     id,
   );
   db.prepare(
-    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, note, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO creation_versions (creation_id, version, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, note, created_by, traits_json, parts_json, collider_json, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     version,
@@ -166,9 +236,18 @@ export function updateCreationRecord(db: Db, id: number, input: {
     freeCoords,
     input.data,
     input.note ?? null,
+    input.createdBy ?? existing.createdBy,
+    traitsJson,
+    partsJson,
+    colliderJson,
     ts,
   );
   return getCreationRecord(db, id);
+}
+
+/** Persist runtime state (scores, on/off, ammo, cooldown) without creating a content version. */
+export function updateCreationStateRecord(db: Db, id: number, state: Record<string, unknown>): void {
+  db.prepare('UPDATE creations SET state_json = ? WHERE id = ?').run(JSON.stringify(state), id);
 }
 
 export function deleteCreationRecord(db: Db, id: number, ts = new Date().toISOString()): CreationRecord | null {
@@ -218,6 +297,12 @@ export function toPublicCreation(record: CreationRecord): Creation {
     spec,
     renderUrl: record.kind === 'web' ? `/api/creations/${record.id}/render` : null,
     meshUrl: record.kind === 'mesh' ? `/api/creations/${record.id}/mesh` : null,
+    createdBy: record.createdBy,
+    source: record.source,
+    traits: record.traits,
+    parts: record.parts,
+    collider: record.collider ?? undefined,
+    state: record.state,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
   };

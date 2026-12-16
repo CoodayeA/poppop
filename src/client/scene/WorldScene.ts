@@ -14,13 +14,14 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { NudgeKind } from '../../shared/catalog';
 import { PLACES, PROJECT_KINDS } from '../../shared/catalog';
 import type { Creation, NudgeEvent, Vec2, VisitorWisp, Weather, WorldFeature, WorldSnapshot } from '../../shared/types';
+import type { CreationLiveEvent, WorldEntity } from '../../shared/interactive';
 import { pondSpeciesForSky } from '../../shared/pond';
 import { fishingResult } from '../../shared/activity-result';
 import { Sky, computeTimeStyle, type TimeStyle } from './sky';
 import { Environment } from './environment';
 import { lineOfSightClear, objectInView } from './visibility';
 import { Creature } from './creature';
-import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectsGroup } from './props';
+import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectileMesh, buildProjectsGroup } from './props';
 import { buildWorldFeaturesGroup } from './world-features';
 import { createBlobShadow, disposeObject3D } from './utils';
 import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } from './overhead';
@@ -48,8 +49,21 @@ export interface WorldSceneCallbacks {
   onMinimapUpdate?: (state: MinimapState) => void;
   onWhistle?: () => void;
   onSpawnPoint?: (point: { x: number; z: number }) => void;
+  /** Live aim preview while dragging a launcher's pouch in the clearing. */
+  onAimPreview?: (aim: AimPreview | null) => void;
+  /** Released pull on a launcher: the app sends the authoritative fire interaction. */
+  onAimRelease?: (aim: AimPreview) => void;
   /** Fired once after the scene has rendered its first frame. */
   onReady?: () => void;
+}
+
+export interface AimPreview {
+  creationId: number;
+  pull: number;
+  yaw: number;
+  pitch: number;
+  x: number;
+  z: number;
 }
 
 export type GazeMode = 'wide' | 'creature';
@@ -197,10 +211,244 @@ export class WorldScene {
   private creationPopId: number | null = null;
   private creationPopT = 1;
 
+  // Interactive creations: live projectile entities, reaction bursts, and drag-to-aim launch.
+  private readonly creationById = new Map<number, Creation>();
+  private readonly entityMeshes = new Map<number, { mesh: THREE.Mesh; target: THREE.Vector3 }>();
+  private readonly burstParticles: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number; maxLife: number }[] = [];
+  private readonly liveLights: { light: THREE.PointLight; life: number; maxLife: number; intensity: number }[] = [];
+  private readonly creationReactions = new Map<number, { kind: 'hit' | 'fire'; reaction: string; t: number; duration: number }>();
+  private armedCreationId: number | null = null;
+  private aimDrag: { creationId: number; startX: number; startY: number; pull: number; yaw: number; pitch: number } | null = null;
+  private aimLine: THREE.Line | null = null;
+  private aimMarker: THREE.Mesh | null = null;
+  private lastAim: AimPreview | null = null;
+
   /** When active, the next ground click reports a conjure placement point instead of selecting. */
   setSpawnPicking(picking: boolean): void {
     this.spawnPicking = picking;
     this.renderer.domElement.style.cursor = picking ? 'crosshair' : '';
+  }
+
+  /** Arm a launcher creation so dragging its pouch in the clearing aims and fires it. */
+  setArmedCreation(id: number | null): void {
+    if (this.armedCreationId === id) return;
+    if (this.aimDrag) this.cancelAimDrag();
+    this.armedCreationId = id;
+    if (this.gazeMode === null) this.controls.enabled = true;
+    this.renderer.domElement.style.cursor = id !== null ? 'crosshair' : '';
+  }
+
+  private cancelAimDrag(): void {
+    const drag = this.aimDrag;
+    this.aimDrag = null;
+    this.lastAim = null;
+    if (this.aimLine) this.aimLine.visible = false;
+    if (this.aimMarker) this.aimMarker.visible = false;
+    if (this.gazeMode === null) this.controls.enabled = true;
+    if (drag) this.callbacks.onAimPreview?.(null);
+  }
+
+  /** Reconcile live projectile meshes with the server's authoritative entity list. */
+  setEntities(entities: WorldEntity[]): void {
+    const alive = new Set<number>();
+    for (const entity of entities) {
+      alive.add(entity.id);
+      const target = new THREE.Vector3(entity.x, entity.y, entity.z);
+      const existing = this.entityMeshes.get(entity.id);
+      if (existing) {
+        existing.target.copy(target);
+        continue;
+      }
+      const mesh = buildProjectileMesh(entity.visual);
+      mesh.position.copy(target);
+      if (entity.visual.shape === 'arrow') mesh.lookAt(target.x + entity.vx, target.y + entity.vy, target.z + entity.vz);
+      this.scene.add(mesh);
+      this.entityMeshes.set(entity.id, { mesh, target });
+    }
+    for (const [id, entry] of [...this.entityMeshes]) {
+      if (alive.has(id)) continue;
+      this.scene.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
+      (entry.mesh.material as THREE.Material).dispose();
+      this.entityMeshes.delete(id);
+    }
+  }
+
+  private spawnBurst(x: number, y: number, z: number, color: string, count = 10, speed = 2.4): void {
+    if (this.gentleMotion) count = Math.min(count, 4);
+    const total = Math.min(count, 30);
+    while (this.burstParticles.length + total > 90) {
+      const old = this.burstParticles.shift();
+      if (old) {
+        this.scene.remove(old.mesh);
+        old.mesh.geometry.dispose();
+        (old.mesh.material as THREE.Material).dispose();
+      }
+    }
+    for (let i = 0; i < total; i += 1) {
+      const geo = new THREE.OctahedronGeometry(0.07 + Math.random() * 0.06, 0);
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, y, z);
+      this.scene.add(mesh);
+      const angle = Math.random() * Math.PI * 2;
+      const up = 0.8 + Math.random() * 2.2;
+      const sp = speed * (0.5 + Math.random() * 0.8);
+      this.burstParticles.push({
+        mesh,
+        vx: Math.cos(angle) * sp,
+        vy: up,
+        vz: Math.sin(angle) * sp,
+        life: 0.55 + Math.random() * 0.45,
+        maxLife: 1,
+      });
+    }
+  }
+
+  private spawnLiveLight(x: number, y: number, z: number, color: string, intensity: number): void {
+    while (this.liveLights.length >= 4) {
+      const old = this.liveLights.shift();
+      if (old) this.scene.remove(old.light);
+    }
+    const light = new THREE.PointLight(color, intensity, 9, 2);
+    light.position.set(x, y, z);
+    this.scene.add(light);
+    this.liveLights.push({ light, life: 0.9, maxLife: 0.9, intensity });
+  }
+
+  private reactCreation(id: number, kind: 'hit' | 'fire', reaction = 'wobble'): void {
+    this.creationReactions.set(id, {
+      kind,
+      reaction,
+      t: 0,
+      duration: kind === 'fire' ? 0.34 : reaction === 'topple' ? 1.1 : reaction === 'ring' ? 0.8 : 0.55,
+    });
+  }
+
+  /** Play a network-synced creation event: sounds, bursts, hits, toggle flashes. */
+  applyLiveEvent(event: CreationLiveEvent): void {
+    if (event.kind === 'use') {
+      if (event.verb === 'fire') {
+        clearingAudio.playLaunchTwang();
+        this.reactCreation(event.id, 'fire');
+      } else if (event.sound === 'instrument' || event.verb === 'play') {
+        const notes = event.notes && event.notes.length > 0 ? event.notes : [440];
+        notes.slice(0, 6).forEach((freq, i) => clearingAudio.playCreationNote(event.timbre ?? 'chime', freq, i * 120));
+        this.reactCreation(event.id, 'hit', 'ring');
+      } else if (event.verb === 'toggle') {
+        clearingAudio.playCreationNote(event.sound === 'on' ? 'chime' : 'bell', event.sound === 'on' ? 587.33 : 293.66);
+      }
+      return;
+    }
+    if (event.kind === 'hit') {
+      this.spawnBurst(event.x, event.y, event.z, event.color, event.reaction === 'burst' ? 20 : 10, event.reaction === 'topple' ? 3.2 : 2.4);
+      clearingAudio.playHitThump(event.reaction === 'topple' || event.reaction === 'burst');
+      if (event.targetKind === 'pop') {
+        this.env.triggerPulseAt(event.x, event.z, event.color);
+        this.creature?.triggerWave();
+        this.earTwitchTimer = 0.6;
+      } else if (event.id !== null) {
+        this.reactCreation(event.id, 'hit', event.reaction);
+      }
+      return;
+    }
+    if (event.kind === 'fx') {
+      if (event.fx === 'burst') this.spawnBurst(event.x, event.y, event.z, event.color ?? '#f1c46b', event.count ?? 10);
+      else if (event.fx === 'light') this.spawnLiveLight(event.x, event.y, event.z, event.color ?? '#ffd584', event.intensity ?? 1.8);
+      else if (event.fx === 'sound') clearingAudio.playCreationNote(event.timbre ?? 'chime', 392);
+    }
+  }
+
+  private creationWorldPoint(creation: Creation): THREE.Vector3 {
+    const place = PLACES[creation.anchor.place];
+    const free = creation.anchor.freeCoords;
+    return new THREE.Vector3(
+      free ? creation.anchor.offsetX : (place?.feature.x ?? 0) + creation.anchor.offsetX,
+      creation.anchor.offsetY ?? 0,
+      free ? creation.anchor.offsetZ : (place?.feature.z ?? 0) + creation.anchor.offsetZ,
+    );
+  }
+
+  private updateAimFromPointer(clientX: number, clientY: number): void {
+    const drag = this.aimDrag;
+    if (!drag) return;
+    const creation = this.creationById.get(drag.creationId);
+    if (!creation) {
+      this.cancelAimDrag();
+      return;
+    }
+    const origin = this.creationWorldPoint(creation);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -(origin.y + 0.9));
+    const hitPt = new THREE.Vector3();
+    const hit = this.raycaster.ray.intersectPlane(plane, hitPt);
+    const dx = origin.x - (hit ? hitPt.x : origin.x);
+    const dz = origin.z - (hit ? hitPt.z : origin.z - 1);
+    const yaw = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : 0;
+    drag.pull = Math.max(0.1, Math.min(1, Math.hypot(clientX - drag.startX, clientY - drag.startY) / 150));
+    drag.yaw = yaw;
+    drag.pitch = 0.24 + drag.pull * 0.34;
+    this.drawAimPreview(creation, drag.pull, drag.yaw, drag.pitch);
+    const aim: AimPreview = {
+      creationId: drag.creationId,
+      pull: Number(drag.pull.toFixed(2)),
+      yaw: Number(drag.yaw.toFixed(3)),
+      pitch: Number(drag.pitch.toFixed(3)),
+      x: origin.x,
+      z: origin.z,
+    };
+    this.lastAim = aim;
+    this.callbacks.onAimPreview?.(aim);
+  }
+
+  private drawAimPreview(creation: Creation, pull: number, yaw: number, pitch: number): void {
+    const launcher = (creation.traits ?? []).find((trait) => trait.type === 'launcher');
+    const minSpeed = launcher && launcher.type === 'launcher' ? launcher.minSpeed : 4.5;
+    const maxSpeed = launcher && launcher.type === 'launcher' ? launcher.maxSpeed : 15;
+    const gravityScale = launcher && launcher.type === 'launcher' ? launcher.gravityScale : 0.85;
+    const origin = this.creationWorldPoint(creation);
+    origin.y += 1.25;
+    const speed = minSpeed + (maxSpeed - minSpeed) * pull;
+    const cp = Math.cos(pitch);
+    const dir = new THREE.Vector3(Math.sin(yaw) * cp, Math.sin(pitch), Math.cos(yaw) * cp);
+    const gravity = 9.8 * gravityScale;
+    const points: THREE.Vector3[] = [];
+    for (let i = 0; i < 22; i += 1) {
+      const t = i * 0.085;
+      points.push(
+        new THREE.Vector3(
+          origin.x + dir.x * speed * t,
+          Math.max(origin.y - 0.4, origin.y + dir.y * speed * t - 0.5 * gravity * t * t),
+          origin.z + dir.z * speed * t,
+        ),
+      );
+    }
+    if (!this.aimLine) {
+      const geometry = new THREE.BufferGeometry().setFromPoints(points);
+      const material = new THREE.LineDashedMaterial({ color: '#ffd584', dashSize: 0.16, gapSize: 0.12, transparent: true, opacity: 0.85 });
+      this.aimLine = new THREE.Line(geometry, material);
+      this.aimLine.frustumCulled = false;
+      this.scene.add(this.aimLine);
+    } else {
+      this.aimLine.geometry.dispose();
+      this.aimLine.geometry = new THREE.BufferGeometry().setFromPoints(points);
+      this.aimLine.computeLineDistances();
+      this.aimLine.visible = true;
+    }
+    if (!this.aimMarker) {
+      this.aimMarker = new THREE.Mesh(
+        new THREE.SphereGeometry(0.1, 10, 8),
+        new THREE.MeshBasicMaterial({ color: '#ffd584', transparent: true, opacity: 0.85 }),
+      );
+      this.scene.add(this.aimMarker);
+    }
+    this.aimMarker.visible = true;
+    this.aimMarker.position.copy(points[points.length - 1]);
   }
   private savedOrbitCam: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
   private minimapAcc = 0;
@@ -649,8 +897,14 @@ export class WorldScene {
       this.creationsGroup = built.group;
       this.creationAnimate = built.animate;
       this.scene.add(this.creationsGroup);
+      this.creationById.clear();
+      for (const creation of snapshot.creations) this.creationById.set(creation.id, creation);
+      if (this.aimDrag && !this.creationById.has(this.aimDrag.creationId)) this.cancelAimDrag();
       this.rebuildClickables();
     }
+    // Keep toggle state fresh even when the geometry did not change.
+    for (const creation of snapshot.creations) this.creationById.set(creation.id, creation);
+    if (snapshot.entities) this.setEntities(snapshot.entities);
 
     // Shaped terrain, islands, underground caverns, and cosmos features.
     const wfSig = JSON.stringify([
@@ -1194,6 +1448,104 @@ export class WorldScene {
       }
       if (this.creationPopT >= 1) this.creationPopId = null;
     }
+    // Playable creations: toggle dimming, recoil/hit reactions, projectiles, bursts and flashes.
+    if (this.creationsGroup) {
+      const childrenById = new Map<number, THREE.Object3D>();
+      for (const child of this.creationsGroup.children) {
+        if (child.userData?.kind === 'creation' && typeof child.userData.id === 'number') {
+          childrenById.set(child.userData.id as number, child);
+        }
+      }
+      for (const creation of this.creationById.values()) {
+        const toggle = (creation.traits ?? []).find((trait) => trait.type === 'toggle');
+        if (!toggle || toggle.type !== 'toggle') continue;
+        const child = childrenById.get(creation.id);
+        if (!child) continue;
+        const on = creation.state?.on !== false;
+        const factor = on ? 1 : 0.04;
+        child.traverse((obj) => {
+          const light = obj as THREE.PointLight;
+          if (light.isPointLight) {
+            const base = typeof light.userData?.baseIntensity === 'number' ? light.userData.baseIntensity : light.intensity;
+            light.userData.baseIntensity = base;
+            light.intensity = base * factor;
+          }
+          const mesh = obj as THREE.Mesh;
+          if (mesh.isMesh) {
+            const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            for (const material of materials) {
+              const std = material as THREE.MeshStandardMaterial;
+              const base = typeof obj.userData?.baseEmissive === 'number' ? obj.userData.baseEmissive : 0;
+              if (std.emissive && base > 0) std.emissiveIntensity = base * factor;
+            }
+          }
+        });
+      }
+      for (const [id, reaction] of [...this.creationReactions]) {
+        const child = childrenById.get(id);
+        reaction.t += dt;
+        const p = Math.min(1, reaction.t / reaction.duration);
+        if (!child || p >= 1) {
+          if (child) {
+            child.rotation.x = 0;
+            child.rotation.z = 0;
+            if (reaction.kind === 'fire' && this.creationPopId !== id) child.scale.setScalar(1);
+          }
+          this.creationReactions.delete(id);
+          continue;
+        }
+        if (reaction.kind === 'fire') {
+          const squash = Math.sin(p * Math.PI);
+          child.scale.set(1 + squash * 0.1, 1 - squash * 0.14, 1 + squash * 0.1);
+          child.rotation.x = -squash * 0.12;
+        } else if (reaction.reaction === 'topple') {
+          child.rotation.x = Math.sin(p * Math.PI) * -0.62;
+          child.rotation.z = Math.sin(p * Math.PI * 2) * 0.08;
+        } else {
+          const decay = 1 - p;
+          child.rotation.z = Math.sin(reaction.t * 30) * 0.14 * decay;
+          child.rotation.x = Math.cos(reaction.t * 24) * 0.07 * decay;
+        }
+      }
+    }
+    for (const [id, entry] of this.entityMeshes) {
+      void id;
+      entry.mesh.position.lerp(entry.target, Math.min(1, dt * 20));
+    }
+    for (let i = this.burstParticles.length - 1; i >= 0; i -= 1) {
+      const particle = this.burstParticles[i];
+      particle.life -= dt;
+      if (particle.life <= 0) {
+        this.scene.remove(particle.mesh);
+        particle.mesh.geometry.dispose();
+        (particle.mesh.material as THREE.Material).dispose();
+        this.burstParticles.splice(i, 1);
+        continue;
+      }
+      particle.vy -= 6.5 * dt;
+      particle.mesh.position.x += particle.vx * dt;
+      particle.mesh.position.y += particle.vy * dt;
+      particle.mesh.position.z += particle.vz * dt;
+      if (particle.mesh.position.y < 0.05) {
+        particle.mesh.position.y = 0.05;
+        particle.vy = Math.abs(particle.vy) * 0.3;
+        particle.vx *= 0.6;
+        particle.vz *= 0.6;
+      }
+      particle.mesh.rotation.x += dt * 5;
+      particle.mesh.rotation.y += dt * 3;
+      (particle.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, particle.life / particle.maxLife);
+    }
+    for (let i = this.liveLights.length - 1; i >= 0; i -= 1) {
+      const entry = this.liveLights[i];
+      entry.life -= dt;
+      if (entry.life <= 0) {
+        this.scene.remove(entry.light);
+        this.liveLights.splice(i, 1);
+        continue;
+      }
+      entry.light.intensity = entry.intensity * (entry.life / entry.maxLife);
+    }
     this.guestCreature?.update(this.elapsed, dt);
     if (this.dreamWorld.isOpen()) {
       this.dreamWorld.update(this.elapsed, dt);
@@ -1612,6 +1964,42 @@ export class WorldScene {
   }
 
   private handlePointerDown = (event: PointerEvent): void => {
+    if (
+      this.armedCreationId !== null &&
+      event.button === 0 &&
+      !this.inside &&
+      this.creationsGroup &&
+      this.gazeMode === null
+    ) {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      const ndc = new THREE.Vector2(
+        ((event.clientX - rect.left) / rect.width) * 2 - 1,
+        -((event.clientY - rect.top) / rect.height) * 2 + 1,
+      );
+      this.raycaster.setFromCamera(ndc, this.camera);
+      const hits = this.raycaster.intersectObjects([this.creationsGroup], true);
+      for (const hit of hits) {
+        const interactive = this.findInteractive(hit.object);
+        if (interactive?.kind === 'creation' && interactive.id === this.armedCreationId) {
+          this.aimDrag = {
+            creationId: interactive.id,
+            startX: event.clientX,
+            startY: event.clientY,
+            pull: 0.1,
+            yaw: 0,
+            pitch: 0.28,
+          };
+          this.controls.enabled = false;
+          try {
+            this.renderer.domElement.setPointerCapture?.(event.pointerId);
+          } catch {
+            // ignore capture failures
+          }
+          this.updateAimFromPointer(event.clientX, event.clientY);
+          return;
+        }
+      }
+    }
     this.pointerDown = { x: event.clientX, y: event.clientY, button: event.button };
     if (this.cameraMode === 'walk' && event.button === 0) {
       this.walkDragLast = { x: event.clientX, y: event.clientY };
@@ -1619,6 +2007,25 @@ export class WorldScene {
   };
 
   private handlePointerUp = (event: PointerEvent): void => {
+    if (this.aimDrag) {
+      this.updateAimFromPointer(event.clientX, event.clientY);
+      this.aimDrag = null;
+      if (this.aimLine) this.aimLine.visible = false;
+      if (this.aimMarker) this.aimMarker.visible = false;
+      if (this.gazeMode === null) this.controls.enabled = true;
+      this.pointerDown = null;
+      this.walkDragLast = null;
+      try {
+        this.renderer.domElement.releasePointerCapture?.(event.pointerId);
+      } catch {
+        // ignore release failures
+      }
+      const aim = this.lastAim;
+      this.lastAim = null;
+      this.callbacks.onAimPreview?.(null);
+      if (aim) this.callbacks.onAimRelease?.(aim);
+      return;
+    }
     const down = this.pointerDown;
     this.pointerDown = null;
     this.walkDragLast = null;
@@ -1628,6 +2035,10 @@ export class WorldScene {
   };
 
   private handlePointerMove = (event: PointerEvent): void => {
+    if (this.aimDrag) {
+      this.updateAimFromPointer(event.clientX, event.clientY);
+      return;
+    }
     if (this.cameraMode === 'walk' && this.walkDragLast && event.buttons === 1) {
       const dx = event.clientX - this.walkDragLast.x;
       const dy = event.clientY - this.walkDragLast.y;
@@ -1697,6 +2108,31 @@ export class WorldScene {
     this.home.dispose();
     for (const highlight of this.highlights) highlight.dispose();
     this.highlights = [];
+    for (const entry of this.entityMeshes.values()) {
+      this.scene.remove(entry.mesh);
+      entry.mesh.geometry.dispose();
+      (entry.mesh.material as THREE.Material).dispose();
+    }
+    this.entityMeshes.clear();
+    for (const particle of this.burstParticles) {
+      this.scene.remove(particle.mesh);
+      particle.mesh.geometry.dispose();
+      (particle.mesh.material as THREE.Material).dispose();
+    }
+    this.burstParticles.length = 0;
+    for (const entry of this.liveLights) this.scene.remove(entry.light);
+    this.liveLights.length = 0;
+    if (this.aimLine) {
+      this.scene.remove(this.aimLine);
+      this.aimLine.geometry.dispose();
+      (this.aimLine.material as THREE.Material).dispose();
+    }
+    if (this.aimMarker) {
+      this.scene.remove(this.aimMarker);
+      this.aimMarker.geometry.dispose();
+      (this.aimMarker.material as THREE.Material).dispose();
+    }
+    this.controls.enabled = true;
     this.overheadLayer.dispose();
     this.fadeEl.remove();
     this.scene.traverse((object) => {

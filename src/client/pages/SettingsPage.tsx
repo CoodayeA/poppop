@@ -9,7 +9,7 @@ import {
   type ClearingVisibility,
   type ProviderId,
 } from '../../shared/catalog';
-import type { ClearingSettingsPublic, ProviderTestResult } from '../../shared/types';
+import type { ClearingSettingsPublic, CreationEditPolicy, ProviderTestResult } from '../../shared/types';
 import {
   deleteClearing,
   exportClearingBundle,
@@ -47,6 +47,9 @@ export function SettingsPage({
   const [maxCallsPerHour, setMaxCallsPerHour] = useState(18);
   const [maxCallsPerDay, setMaxCallsPerDay] = useState(120);
   const [maxTokensPerDay, setMaxTokensPerDay] = useState(1_000_000);
+  const [creationEditPolicy, setCreationEditPolicy] = useState<CreationEditPolicy>('default');
+  const [creationEditorsText, setCreationEditorsText] = useState('');
+  const [meshDailyAllowance, setMeshDailyAllowance] = useState(0);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ProviderTestResult | null>(null);
   const [saving, setSaving] = useState(false);
@@ -73,6 +76,9 @@ export function SettingsPage({
         setMaxCallsPerHour(data.maxCallsPerHour);
         setMaxCallsPerDay(data.maxCallsPerDay);
         setMaxTokensPerDay(data.maxTokensPerDay);
+        setCreationEditPolicy(data.creationEditPolicy ?? 'default');
+        setCreationEditorsText((data.creationEditors ?? []).join(', '));
+        setMeshDailyAllowance(data.meshDailyAllowance ?? 0);
         setLoading(false);
       })
       .catch((err) => {
@@ -136,6 +142,13 @@ export function SettingsPage({
         maxCallsPerHour,
         maxCallsPerDay,
         maxTokensPerDay,
+        creationEditPolicy,
+        creationEditors: creationEditorsText
+          .split(/[,\n]/)
+          .map((entry) => entry.trim())
+          .filter(Boolean)
+          .slice(0, 50),
+        meshDailyAllowance,
       });
       setSettings(updated);
       setNewApiKey('');
@@ -260,6 +273,51 @@ export function SettingsPage({
               <label className="checkbox-row">
                 <input type="checkbox" checked={paused} onChange={(e) => setPaused(e.target.checked)} />
                 <span>Pause autonomous wakes (creature rests quietly without spending tokens)</span>
+              </label>
+            </section>
+
+            <section className="form-section">
+              <h2>Creations &amp; play</h2>
+              <p className="field-hint">
+                Anyone can play with creations in a clearing. Choose who besides its maker, PopPop, and you may edit,
+                move, retune, or take them down. Everyone else can Remix their own copy.
+              </p>
+              <label className="field">
+                <span className="field-label">Who can edit creations</span>
+                <select
+                  value={creationEditPolicy}
+                  onChange={(e) => setCreationEditPolicy(e.target.value as CreationEditPolicy)}
+                >
+                  <option value="default">Maker, PopPop, caretaker and listed editors</option>
+                  <option value="everyone">Everyone who visits</option>
+                  <option value="owner_only">Only PopPop and the caretaker</option>
+                </select>
+              </label>
+              {creationEditPolicy === 'default' && (
+                <label className="field">
+                  <span className="field-label">Additional editors <span className="optional">optional</span></span>
+                  <textarea
+                    rows={2}
+                    value={creationEditorsText}
+                    onChange={(e) => setCreationEditorsText(e.target.value)}
+                    placeholder="usernames or visitor names, separated by commas — e.g. cody, Mira"
+                  />
+                </label>
+              )}
+              <label className="field">
+                <span className="field-label">PopPop’s daily sculpted-mesh allowance</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  step={1}
+                  value={meshDailyAllowance}
+                  onChange={(e) => setMeshDailyAllowance(Math.max(0, Math.min(200, Number(e.target.value) || 0)))}
+                />
+                <span className="field-hint">
+                  Paid AI-mesh builds PopPop may spend per day (0 = free primitive builds only). Requires a configured
+                  AI3D provider; free tiers are always used first.
+                </span>
               </label>
             </section>
 

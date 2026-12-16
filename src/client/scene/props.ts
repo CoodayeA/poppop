@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Artifact, Creation, Note, ObjectCreationSpec, Offering, Project } from '../../shared/types';
+import type { ProjectileSpec } from '../../shared/interactive';
 import { OFFERINGS, PLACES, PROJECT_KINDS, type PlaceId } from '../../shared/catalog';
 import { canvasTexture, flatStandard, mulberry32, pick } from './utils';
 
@@ -825,6 +826,7 @@ function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, anima
     mesh.scale.set(shape.scale[0], shape.scale[1], shape.scale[2]);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    mesh.userData = { ...(shape.part ? { part: shape.part } : {}), baseEmissive: material.emissiveIntensity };
     inner.add(mesh);
     if ((shape.animation && shape.animation !== 'none') || shape.emissive) {
       animations.push({
@@ -842,6 +844,7 @@ function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, anima
   for (const l of allLights) {
     const light = new THREE.PointLight(l.color, l.intensity, l.distance ?? 12, 2);
     light.position.set(l.position[0], l.position[1], l.position[2]);
+    light.userData = { baseIntensity: l.intensity };
     inner.add(light);
   }
   // Grounding + sanity scale: authors work center-origin, so pieces often sink slightly or hover.
@@ -989,11 +992,38 @@ export function buildCreationsGroup(creations: Creation[]): {
       for (const anim of animations) {
         if (anim.type === 'none') {
           const material = anim.mesh.material as THREE.MeshStandardMaterial;
-          if (material.emissive && material.emissiveIntensity > 0) {
-            material.emissiveIntensity = 0.55 + Math.sin(elapsed * 1.2 + anim.phase) * 0.2;
+          const base = typeof anim.mesh.userData?.baseEmissive === 'number' ? anim.mesh.userData.baseEmissive : 0;
+          if (material.emissive && base > 0) {
+            material.emissiveIntensity = base * (0.8 + Math.sin(elapsed * 1.2 + anim.phase) * 0.2);
           }
         }
       }
     },
   };
+}
+
+/** A small, pooled-style projectile mesh for server-simulated launched entities. */
+export function buildProjectileMesh(visual: ProjectileSpec): THREE.Mesh {
+  const shape = visual.shape;
+  let geometry: THREE.BufferGeometry;
+  if (shape === 'box') geometry = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+  else if (shape === 'cone') geometry = new THREE.ConeGeometry(0.16, 0.36, 10);
+  else if (shape === 'star') geometry = new THREE.OctahedronGeometry(0.22, 0);
+  else if (shape === 'gem') geometry = new THREE.OctahedronGeometry(0.2, 0);
+  else if (shape === 'acorn') geometry = new THREE.SphereGeometry(0.16, 10, 8);
+  else if (shape === 'arrow') geometry = new THREE.ConeGeometry(0.06, 0.44, 6).rotateX(Math.PI / 2);
+  else if (shape === 'pebble') geometry = new THREE.IcosahedronGeometry(0.17, 0);
+  else geometry = new THREE.SphereGeometry(0.17, 14, 10);
+  const material = new THREE.MeshStandardMaterial({
+    color: visual.color,
+    emissive: new THREE.Color(visual.emissive ?? '#000000'),
+    emissiveIntensity: visual.emissive ? 1.1 : 0,
+    roughness: 0.7,
+    metalness: 0.05,
+  });
+  const mesh = new THREE.Mesh(geometry, material);
+  const scale = Math.max(0.5, Math.min(2.4, visual.size / 0.22));
+  mesh.scale.setScalar(scale);
+  mesh.castShadow = true;
+  return mesh;
 }

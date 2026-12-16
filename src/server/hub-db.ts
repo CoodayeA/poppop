@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { PROVIDER_IDS, type BenchPolicy, type BiomeId, type ClearingVisibility, type ProviderId } from '../shared/catalog';
-import type { PublicUser } from '../shared/types';
+import type { CreationEditPolicy, PublicUser } from '../shared/types';
 import type { ThinkingEffort } from './config';
 
 export type HubDb = DatabaseSync;
@@ -127,6 +127,11 @@ const HUB_MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   CREATE INDEX idx_sky_signals_to ON sky_signals(to_slug, delivered);
+  `,
+  `
+  ALTER TABLE clearings ADD COLUMN creation_edit_policy TEXT NOT NULL DEFAULT 'default';
+  ALTER TABLE clearings ADD COLUMN creation_editors_json TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE clearings ADD COLUMN mesh_daily_allowance INTEGER NOT NULL DEFAULT 0;
   `,
 ];
 
@@ -323,6 +328,9 @@ export interface ClearingRecord {
   maxTokensPerDay: number;
   benchTalkPolicy: BenchPolicy;
   paused: boolean;
+  creationEditPolicy: CreationEditPolicy;
+  creationEditors: string[];
+  meshDailyAllowance: number;
   ed25519PublicKey: string;
   ed25519PrivateKeyEnc: string;
   createdAt: string;
@@ -352,6 +360,9 @@ type ClearingDbRow = {
   max_tokens_per_day: number;
   bench_talk_policy: string;
   paused: number;
+  creation_edit_policy?: string;
+  creation_editors_json?: string;
+  mesh_daily_allowance?: number;
   ed25519_public_key: string;
   ed25519_private_key_enc: string;
   created_at: string;
@@ -372,6 +383,15 @@ function mapClearing(row: ClearingDbRow): ClearingRecord {
       : 'everyone';
   const validBiomes: BiomeId[] = ['meadow', 'autumn_grove', 'moonlit_fen', 'cherry_blossom', 'coastal_cove', 'alpine_glade'];
   const biome: BiomeId = validBiomes.includes(row.biome as BiomeId) ? (row.biome as BiomeId) : 'meadow';
+  const creationEditPolicy: CreationEditPolicy =
+    row.creation_edit_policy === 'everyone' || row.creation_edit_policy === 'owner_only' ? row.creation_edit_policy : 'default';
+  let creationEditors: string[] = [];
+  try {
+    const parsed = JSON.parse(row.creation_editors_json ?? '[]');
+    if (Array.isArray(parsed)) creationEditors = parsed.filter((v): v is string => typeof v === 'string').slice(0, 50);
+  } catch {
+    creationEditors = [];
+  }
   return {
     id: row.id,
     slug: row.slug,
@@ -395,6 +415,9 @@ function mapClearing(row: ClearingDbRow): ClearingRecord {
     maxTokensPerDay: row.max_tokens_per_day,
     benchTalkPolicy,
     paused: row.paused === 1,
+    creationEditPolicy,
+    creationEditors,
+    meshDailyAllowance: Math.max(0, Math.min(200, Number(row.mesh_daily_allowance ?? 0))),
     ed25519PublicKey: row.ed25519_public_key,
     ed25519PrivateKeyEnc: row.ed25519_private_key_enc,
     createdAt: row.created_at,
@@ -426,6 +449,9 @@ export function createClearingRecord(
     maxTokensPerDay: number;
     benchTalkPolicy?: BenchPolicy;
     paused?: boolean;
+    creationEditPolicy?: CreationEditPolicy;
+    creationEditors?: string[];
+    meshDailyAllowance?: number;
     ed25519PublicKey: string;
     ed25519PrivateKeyEnc: string;
     ts?: string;
@@ -438,9 +464,10 @@ export function createClearingRecord(
         slug, owner_user_id, db_path, is_flagship, visibility, biome, directory_listed, ambient_discoverable, world_tz,
         brain_mode, provider, provider_base_url, provider_model, api_key_enc, api_key_last4,
         thinking_effort, max_calls_per_hour, max_calls_per_day, max_tokens_per_day,
-        bench_talk_policy, paused, ed25519_public_key, ed25519_private_key_enc,
+        bench_talk_policy, paused, creation_edit_policy, creation_editors_json, mesh_daily_allowance,
+        ed25519_public_key, ed25519_private_key_enc,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.slug.toLowerCase(),
@@ -464,6 +491,9 @@ export function createClearingRecord(
       input.maxTokensPerDay,
       input.benchTalkPolicy ?? 'everyone',
       input.paused ? 1 : 0,
+      input.creationEditPolicy ?? 'default',
+      JSON.stringify((input.creationEditors ?? []).slice(0, 50)),
+      Math.max(0, Math.min(200, input.meshDailyAllowance ?? 0)),
       input.ed25519PublicKey,
       input.ed25519PrivateKeyEnc,
       ts,
@@ -534,6 +564,9 @@ export function updateClearingRecord(
     maxTokensPerDay: number;
     benchTalkPolicy: BenchPolicy;
     paused: boolean;
+    creationEditPolicy: CreationEditPolicy;
+    creationEditors: string[];
+    meshDailyAllowance: number;
     ownerUserId: number | null;
   }>,
   ts = new Date().toISOString(),
@@ -558,6 +591,9 @@ export function updateClearingRecord(
     maxTokensPerDay: patch.maxTokensPerDay ?? existing.maxTokensPerDay,
     benchTalkPolicy: patch.benchTalkPolicy ?? existing.benchTalkPolicy,
     paused: patch.paused ?? existing.paused,
+    creationEditPolicy: patch.creationEditPolicy ?? existing.creationEditPolicy,
+    creationEditors: patch.creationEditors ?? existing.creationEditors,
+    meshDailyAllowance: patch.meshDailyAllowance ?? existing.meshDailyAllowance,
     ownerUserId: patch.ownerUserId !== undefined ? patch.ownerUserId : existing.ownerUserId,
   };
   db.prepare(
@@ -566,7 +602,8 @@ export function updateClearingRecord(
       provider = ?, provider_base_url = ?, provider_model = ?,
       api_key_enc = ?, api_key_last4 = ?, thinking_effort = ?,
       max_calls_per_hour = ?, max_calls_per_day = ?, max_tokens_per_day = ?,
-      bench_talk_policy = ?, paused = ?, owner_user_id = ?, updated_at = ?
+      bench_talk_policy = ?, paused = ?, creation_edit_policy = ?, creation_editors_json = ?, mesh_daily_allowance = ?,
+      owner_user_id = ?, updated_at = ?
      WHERE id = ?`,
   ).run(
     next.visibility,
@@ -586,6 +623,9 @@ export function updateClearingRecord(
     next.maxTokensPerDay,
     next.benchTalkPolicy,
     next.paused ? 1 : 0,
+    next.creationEditPolicy,
+    JSON.stringify(next.creationEditors.slice(0, 50)),
+    Math.max(0, Math.min(200, next.meshDailyAllowance)),
     next.ownerUserId,
     ts,
     existing.id,

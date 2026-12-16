@@ -1,6 +1,6 @@
 import { PLACES, PROJECT_KINDS, type PlaceId } from '../shared/catalog';
 import { findPath, NAV_NODES, pathLength, pointAlongPath } from '../shared/nav';
-import type { Project, PublicAct, RawAct, ResolvedAct, Vec2 } from '../shared/types';
+import type { Creation, Project, PublicAct, RawAct, ResolvedAct, Vec2 } from '../shared/types';
 import { MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { activityEventKey } from '../shared/activity-result';
 
@@ -19,6 +19,7 @@ const DEFAULT_DURATION: Record<string, number> = {
   paint: 60,
   write: 45,
   build: 60,
+  use_creation: 18,
 };
 
 export function clamp(value: number, lo: number, hi: number): number {
@@ -63,6 +64,8 @@ function actLabel(act: ResolvedAct): string {
       return 'writing in its journal';
     case 'build':
       return 'building';
+    case 'use_creation':
+      return `playing with ${act.creationTitle ?? 'a creation'}`;
   }
 }
 
@@ -92,6 +95,8 @@ function targetPlaceFor(raw: RawAct, currentPlace: PlaceId, projects: Project[])
     case 'eat':
     case 'play':
       return raw.at ?? null;
+    case 'use_creation':
+      return null;
     default:
       return currentPlace;
   }
@@ -105,6 +110,8 @@ export interface ResolveOptions {
   projects: Project[];
   /** Current land radius (m); wander_to destinations clamp inside it. Defaults to 14. */
   landRadius?: number;
+  /** Playable creations the creature can walk up to with a use_creation act. */
+  creations?: Creation[];
 }
 
 export interface ResolvedPlan {
@@ -154,6 +161,73 @@ export function resolvePlan(rawActs: RawAct[], opts: ResolveOptions): ResolvedPl
       cursor += walkMsW;
       awakeMs += walkMsW;
       place = nearest;
+      continue;
+    }
+    if (raw.type === 'use_creation') {
+      const creation = opts.creations?.find((c) => c.id === raw.creation_id);
+      if (!creation) continue;
+      const maxR = Math.max(4, (opts.landRadius ?? 14) * 0.92);
+      const anchor = creation.anchor;
+      const baseX = anchor.freeCoords ? 0 : PLACES[anchor.place]?.feature.x ?? 0;
+      const baseZ = anchor.freeCoords ? 0 : PLACES[anchor.place]?.feature.z ?? 0;
+      const cx = baseX + anchor.offsetX;
+      const cz = baseZ + anchor.offsetZ;
+      const fromCenter = Math.hypot(cx, cz);
+      const stand = 1.35;
+      let sx = cx;
+      let sz = cz;
+      if (fromCenter > 0.25) {
+        sx = cx - (cx / fromCenter) * stand;
+        sz = cz - (cz / fromCenter) * stand;
+      } else {
+        sz = cz + stand;
+      }
+      const standMag = Math.hypot(sx, sz);
+      if (standMag > maxR && standMag > 0) {
+        sx = (sx / standMag) * maxR;
+        sz = (sz / standMag) * maxR;
+      }
+      const dest = { x: Number(sx.toFixed(2)), z: Number(sz.toFixed(2)) };
+      const currentPos = acts.length > 0 ? pointAlongPath(NAV_NODES[place] ? [{ x: NAV_NODES[place].x, z: NAV_NODES[place].z }, dest] : [dest], 0) : { x: 0, z: 0 };
+      const start = NAV_NODES[place] ? { x: NAV_NODES[place].x, z: NAV_NODES[place].z } : currentPos;
+      const path = [start, dest];
+      const remainingU = maxAwakeMs - awakeMs;
+      if (remainingU <= 0) break;
+      const walkWanted = Math.max(1000, Math.round((pathLength(path) / WALK_SPEED_UNITS_PER_SECOND) * 1000));
+      const walkMsU = Math.min(walkWanted, remainingU);
+      let nearestU: PlaceId = place;
+      let bestU = Infinity;
+      for (const id of Object.keys(NAV_NODES) as PlaceId[]) {
+        const n = NAV_NODES[id];
+        const d = Math.hypot(n.x - dest.x, n.z - dest.z);
+        if (d < bestU) {
+          bestU = d;
+          nearestU = id;
+        }
+      }
+      push({ type: 'walk', startMs: cursor, endMs: cursor + walkMsU, place: nearestU, path, thought: null });
+      cursor += walkMsU;
+      awakeMs += walkMsU;
+      place = nearestU;
+      const remainingU2 = maxAwakeMs - awakeMs;
+      if (remainingU2 <= 0) break;
+      let durationMsU = Math.round(clamp(raw.duration ?? DEFAULT_DURATION.use_creation, 10, 120) * 1000);
+      if (durationMsU > remainingU2) durationMsU = remainingU2;
+      if (durationMsU < 5000 && acts.length > 0) break;
+      push({
+        type: 'use_creation',
+        startMs: cursor,
+        endMs: cursor + durationMsU,
+        place: nearestU,
+        path: [dest],
+        thought: raw.thought ?? null,
+        creationId: creation.id,
+        creationTitle: creation.title,
+        creationVerb: raw.verb,
+        creationUses: clamp(Math.round(raw.uses ?? 1), 1, 3),
+      });
+      cursor += durationMsU;
+      awakeMs += durationMsU;
       continue;
     }
     const isGoTo = raw.type === 'go_to';
@@ -262,6 +336,8 @@ export interface SimHooks {
   onPlanFinished: (planId: number) => void;
   /** `nowMs` is the simulation instant doing the catch-up, which may be well after `act.endMs`. */
   onActComplete?: (act: ResolvedAct, planId: number, index: number, nowMs: number) => void;
+  /** Fired when an act actually starts (not for stale acts resumed after a restart). */
+  onActStart?: (act: ResolvedAct, planId: number, index: number, nowMs: number) => void;
 }
 
 export class Simulation {
@@ -336,6 +412,10 @@ export class Simulation {
     this.index = idx;
     this.place = acts[idx].place ?? this.place;
     this.updatePosition(nowMs);
+    const startedAct = acts[idx];
+    if (startedAct && startedAct.startMs >= nowMs - 1500 && nowMs < startedAct.endMs) {
+      this.hooks.onActStart?.(startedAct, planId, idx, nowMs);
+    }
     this.hooks.onActChange(this.getCurrentAct(), planId);
     this.emitPosition(true);
     if (nowMs >= acts[acts.length - 1].endMs) {
@@ -355,6 +435,8 @@ export class Simulation {
       const span = Math.max(1, act.endMs - act.startMs);
       const t = clamp((nowMs - act.startMs) / span, 0, 1);
       this.position = pointAlongPath(act.path, t);
+    } else if (act.path && act.path.length > 0) {
+      this.position = { ...act.path[act.path.length - 1] };
     } else if (act.place) {
       this.position = { ...NAV_NODES[act.place] };
     }
@@ -391,6 +473,7 @@ export class Simulation {
     if (transitions > 0) {
       const act = this.acts[this.index];
       this.place = act.place ?? this.place;
+      this.hooks.onActStart?.(act, planId, this.index, nowMs);
       this.hooks.onActChange(this.getCurrentAct(), planId);
       if (act.thought && act.thought.trim()) {
         this.hooks.onThought({ body: act.thought.trim(), planId });

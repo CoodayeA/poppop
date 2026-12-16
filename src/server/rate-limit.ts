@@ -12,6 +12,13 @@ const LIMITS: Record<string, Window[]> = {
     { windowMs: 60_000, max: 2 },
     { windowMs: 600_000, max: 5 },
   ],
+  conjure: [
+    { windowMs: 60_000, max: 4 },
+    { windowMs: 600_000, max: 12 },
+  ],
+  interact: [
+    { windowMs: 10_000, max: 20 },
+  ],
 };
 
 export interface RateResult {
@@ -23,7 +30,7 @@ export interface RateResult {
 export class RateLimiter {
   private hits = new Map<string, number[]>();
 
-  consume(bucket: 'note' | 'offering', key: string, now = Date.now()): RateResult {
+  consume(bucket: 'note' | 'offering' | 'conjure' | 'interact', key: string, now = Date.now()): RateResult {
     const windows = LIMITS[bucket] ?? [];
     const maxWindow = Math.max(...windows.map((w) => w.windowMs), 0);
     const mapKey = `${bucket}:${key}`;

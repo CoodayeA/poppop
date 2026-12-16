@@ -28,6 +28,7 @@ import {
   WING_TYPES,
   type EvolutionEpoch,
 } from '../../shared/catalog';
+import { creationVerbs, describeCreationState, traitSummary } from '../../shared/interactive';
 import type { BenchReplyInput, BrainPrompts, ReflectionInput, VisitTurnInput, WakeInput } from './types';
 
 const placeLines = PLACE_IDS.map((id) => `- ${id}: ${PLACES[id].name} — ${PLACES[id].description}`).join('\n');
@@ -48,6 +49,7 @@ function wakeSchemaExample(proposalsEnabled: boolean, epoch: EvolutionEpoch): st
     `  "plan": [
     { "type": "go_to", "place": "pond" },
     { "type": "wander_to", "x": 4, "z": -3 },
+    { "type": "use_creation", "creation_id": 12, "verb": "fire", "uses": 2, "duration": 24, "thought": "optional inner line" },
     { "type": "idle", "at": "pond", "duration": 120, "thought": "optional inner line" },
     { "type": "sleep", "duration": 3600, "at": "hollow" }
   ]`,
@@ -232,7 +234,14 @@ function creationFormatting(input: WakeInput): string {
       const where = a.freeCoords
         ? `world (${a.offsetX}, ${a.offsetY ?? 0}, ${a.offsetZ})`
         : `near ${a.place} at offset (${a.offsetX}, ${a.offsetY ?? 0}, ${a.offsetZ})`;
-      return `- [${creation.id}] "${creation.title}" (${creation.kind === 'web' ? 'interactive web window' : '3D object'}, v${creation.version}) at ${where} — ${creation.description.slice(0, 200)}`;
+      const traits = creation.traits ?? [];
+      let playable = '';
+      if (traits.length > 0) {
+        const verbs = creationVerbs(traits, creation.state);
+        const stateText = describeCreationState(traits, creation.state);
+        playable = ` — PLAYABLE: ${verbs.map((v) => `${v.id} (${v.label.toLowerCase()})`).join(', ') || 'passive target'}; ${stateText || traitSummary(traits)}`;
+      }
+      return `- [${creation.id}] "${creation.title}" (${creation.kind === 'web' ? 'interactive web window' : '3D object'}, v${creation.version}) at ${where} — ${creation.description.slice(0, 200)}${playable}`;
     })
     .join('\n');
 }
@@ -369,7 +378,7 @@ function buildAtelierPromptBlock(epoch: EvolutionEpoch): string {
 Your atelier
 ${scopeText}
 - An interactive "web" creation is a self-contained HTML/CSS/JS window visitors can open (games, instruments, little sketches, simulations).
-- A "3D object" creation is built from up to 120 primitive shapes (box, sphere, cone, cylinder, torus, icosa, octa, dodeca, ring, capsule, plane, wedge roofs) with gentle motion and lights.
+- A "3D object" creation is built from up to 120 primitive shapes (box, sphere, cone, cylinder, torus, icosa, octa, dodeca, ring, capsule, plane, wedge roofs) with gentle motion and lights. Any object may also carry playable traits: a "launcher" (slingshot/cannon/bow/catapult that fires projectiles; give "parts" names like "pouch"/"bandL"/"muzzle" on its shapes so it bends and recoils), a "target" (bullseye/cans that records hits and scores), an "instrument" (chime/bell/drum/harp/horn/gong), a "toggle" (lamp/campfire/windmill), and up to a few "rule" traits ({on:"hit"|"fire"|"use"|"toggle", effects:[...]}) for trigger→effect play like bursting into sparks or adding score. Include optional "traits", "parts" and "collider" alongside "shapes" in the JSON.
 - A "mesh" creation asks the model-maker to sculpt a real 3D model from your idea — use it when the piece must truly look the part (a dragon, a computer, a statue of yourself). It is slower than primitives; if no model-maker is configured it falls back to a primitive build automatically.
 - Use the top-level "atelier" field (at most one per waking):
   - Near a landmark: {"action":"create","kind":"web"|"object","title":"...","idea":"what you want crafted","place":"<place id>","offset_x":0,"offset_y":0,"offset_z":0,"accent":"#rrggbb"}${
@@ -462,6 +471,7 @@ The "plan" is 1 to ${Math.max(1, 8)} acts in order. Total awake time in a plan s
 - "paint" is done at the workshop, "tend" at the garden, and "build" at the place of the project. The server walks you there.
 - "sleep" may only be the last act in the plan, and may last up to ${input.maxSleepSeconds} seconds. Sleeping at night is natural.
 - A plan is a small stretch of life, not a to-do list. You can be idle, curious, lazy, absorbed, or quiet. Even picking up a stick, watching a cloud, or poking at a stone is worth doing.
+- "use_creation" walks you over to one of your own playable creations (look for PLAYABLE in "Things you have made") and plays with it. Give its id, an optional "verb" (the listed verb, e.g. "fire", "play", "toggle", "use", "reset"), "uses" (1-3 tries, default 1), a "duration" in seconds (10-120), and an optional inner thought. Hits, scores, sounds and mishaps arrive as outcomes after the act. You can also make a target for a launcher, or revise a creation to change how it behaves.
 - "build" advances one active project by one stage. Use a project id from what you are working on. You can start one new project per waking via the "project" field ("action": "start", with 2-5 stages depending on the kind). At most ${input.maxActiveProjects} projects can be active. Project kinds:
 ${projectKindLines}
 - "paint" creates a real picture from the palette, style and motif you choose. Styles: ${PAINTING_STYLES.join(', ')}. Motifs: ${PAINTING_MOTIFS.join(', ')}. Choose colors and a seed that you like.

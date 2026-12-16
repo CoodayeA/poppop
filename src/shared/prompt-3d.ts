@@ -63,7 +63,60 @@ export function synthesizePrompt3D(rawPrompt: string): {
   const em = (hex: string, intensity = 0.75) => (isGlowing ? { emissive: hex, emissiveIntensity: intensity } : {});
   const shapes: ObjectShapeSpec[] = [];
 
-  if (/\b(telescope|spyglass|observatory)\b/i.test(lower)) {
+  if (/\b(slingshot|catapult|ballista|bow|cannon|launcher|pea ?shooter)\b/i.test(lower)) {
+    const band = matchedColors[0] ?? '#b5523b';
+    const isCannon = /\b(cannon|mortar)\b/i.test(lower);
+    const isBow = /\bbow\b/i.test(lower);
+    const isCatapult = /\b(catapult|trebuchet|ballista)\b/i.test(lower);
+    if (isBow) {
+      shapes.push(
+        { type: 'torus', part: 'bow', position: [0, 0.9, 0], rotation: [0, Math.PI / 2, 0], scale: [0.72, 0.72, 0.18], color: wood },
+        { type: 'cylinder', part: 'string', position: [0, 0.9, 0], rotation: [Math.PI / 2, 0, 0], scale: [0.06, 1.36, 0.06], color: cream },
+        { type: 'box', part: 'pouch', position: [0, 0.9, 0], scale: [0.12, 0.12, 0.1], color: band },
+      );
+    } else if (isCannon) {
+      shapes.push(
+        { type: 'cylinder', part: 'base', position: [0, 0.25, 0], scale: [0.95, 0.5, 0.95], color: wood },
+        { type: 'cylinder', part: 'barrel', position: [0, 0.78, 0.15], rotation: [1.15, 0, 0], scale: [0.48, 1.55, 0.48], color: '#4b4f57' },
+        { type: 'torus', part: 'barrel', position: [0, 1.28, 0.92], rotation: [1.15, 0, 0], scale: [0.52, 0.52, 0.16], color: '#2f3339' },
+        { type: 'torus', part: 'base', position: [-0.58, 0.28, 0], rotation: [0, Math.PI / 2, 0], scale: [0.44, 0.44, 0.16], color: wood },
+        { type: 'torus', part: 'base', position: [0.58, 0.28, 0], rotation: [0, Math.PI / 2, 0], scale: [0.44, 0.44, 0.16], color: wood },
+        { type: 'sphere', part: 'pouch', position: [0, 1.36, 1.02], scale: [0.26, 0.26, 0.26], color: '#3a3c45' },
+      );
+    } else if (isCatapult) {
+      shapes.push(
+        { type: 'box', part: 'base', position: [0, 0.18, 0], scale: [1.25, 0.24, 0.85], color: wood },
+        { type: 'cylinder', part: 'base', position: [-0.55, 0.24, 0], rotation: [Math.PI / 2, 0, 0], scale: [0.42, 0.22, 0.42], color: '#664932' },
+        { type: 'cylinder', part: 'base', position: [0.55, 0.24, 0], rotation: [Math.PI / 2, 0, 0], scale: [0.42, 0.22, 0.42], color: '#664932' },
+        { type: 'box', part: 'arm', position: [0, 1.05, -0.18], rotation: [-0.5, 0, 0], scale: [0.18, 1.7, 0.16], color: wood },
+        { type: 'cylinder', part: 'band', position: [0, 1.72, -0.65], rotation: [0, 0, Math.PI / 2], scale: [0.08, 1.05, 0.08], color: band },
+        { type: 'sphere', part: 'pouch', position: [0, 1.74, -0.72], scale: [0.38, 0.2, 0.38], color: '#6f4a32' },
+      );
+    } else {
+      // Classic Y-fork slingshot with two elastic bands and a pouch the player can pull back.
+      shapes.push(
+        { type: 'cylinder', part: 'fork', position: [0, 0.48, 0], scale: [0.16, 0.96, 0.16], color: wood },
+        { type: 'cylinder', part: 'forkL', position: [-0.24, 1.18, 0], rotation: [0, 0, -0.38], scale: [0.13, 0.78, 0.13], color: wood },
+        { type: 'cylinder', part: 'forkR', position: [0.24, 1.18, 0], rotation: [0, 0, 0.38], scale: [0.13, 0.78, 0.13], color: wood },
+        { type: 'sphere', part: 'forkL', position: [-0.38, 1.52, 0], scale: [0.17, 0.17, 0.17], color: '#6f4a32' },
+        { type: 'sphere', part: 'forkR', position: [0.38, 1.52, 0], scale: [0.17, 0.17, 0.17], color: '#6f4a32' },
+        { type: 'plane', part: 'bandL', position: [-0.28, 1.44, -0.2], rotation: [0.1, 0.28, 0], scale: [0.07, 0.06, 0.62], color: band },
+        { type: 'plane', part: 'bandR', position: [0.28, 1.44, -0.2], rotation: [0.1, -0.28, 0], scale: [0.07, 0.06, 0.62], color: band },
+        { type: 'box', part: 'pouch', position: [0, 1.41, -0.5], scale: [0.34, 0.18, 0.16], color: '#6f4a32' },
+        { type: 'sphere', part: 'pouch', position: [0, 1.5, -0.57], scale: [0.2, 0.2, 0.2], color: '#8f6544' },
+      );
+    }
+  } else if (/\b(target|bullseye|bull's-eye|tin cans?|can stack|archery|dartboard)\b/i.test(lower)) {
+    const rings = [primary, cream, secondary, cream];
+    shapes.push(
+      { type: 'cylinder', part: 'base', position: [0, 0.42, 0], scale: [0.14, 0.84, 0.14], color: wood },
+      { type: 'cylinder', part: 'target', position: [0, 1.28, 0], rotation: [Math.PI / 2, 0, 0], scale: [1.12, 0.16, 1.12], color: cream },
+      { type: 'cylinder', part: 'target', position: [0, 1.28, 0.09], rotation: [Math.PI / 2, 0, 0], scale: [0.88, 0.06, 0.88], color: rings[0] },
+      { type: 'cylinder', part: 'target', position: [0, 1.28, 0.12], rotation: [Math.PI / 2, 0, 0], scale: [0.64, 0.06, 0.64], color: rings[1] },
+      { type: 'cylinder', part: 'target', position: [0, 1.28, 0.15], rotation: [Math.PI / 2, 0, 0], scale: [0.4, 0.06, 0.4], color: rings[2] },
+      { type: 'cylinder', part: 'target', position: [0, 1.28, 0.18], rotation: [Math.PI / 2, 0, 0], scale: [0.16, 0.05, 0.16], color: rings[3] },
+    );
+  } else if (/\b(telescope|spyglass|observatory)\b/i.test(lower)) {
     shapes.push(
       { type: 'cylinder', position: [-0.22, 0.38, 0.18], rotation: [0.22, 0, -0.25], scale: [0.05, 0.8, 0.05], color: wood },
       { type: 'cylinder', position: [0.22, 0.38, 0.18], rotation: [0.22, 0, 0.25], scale: [0.05, 0.8, 0.05], color: wood },

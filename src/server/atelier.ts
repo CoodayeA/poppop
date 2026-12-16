@@ -11,6 +11,12 @@ import {
 import { PLACES } from '../shared/catalog';
 import type { AtelierBuildInput, BrainPrompts } from './brain/types';
 import type { ObjectCreationSpec } from '../shared/types';
+import {
+  creationColliderSchema,
+  creationPartsSchema,
+  creationTraitsSchema,
+} from './creation-runtime';
+import type { CreationCollider, CreationParts, CreationTrait } from '../shared/interactive';
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const vec3 = (min: number, max: number, minY = min, maxY = max) =>
@@ -18,6 +24,13 @@ const vec3 = (min: number, max: number, minY = min, maxY = max) =>
 
 export const objectShapeSchema = z.object({
   type: z.enum(OBJECT_SHAPES),
+  part: z.preprocess(
+    (value) =>
+      typeof value === 'string'
+        ? value.trim().replace(/[^A-Za-z0-9_-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32) || undefined
+        : value,
+    z.string().min(1).max(32).optional(),
+  ),
   position: vec3(-24, 24, -20, 36),
   rotation: z.tuple([z.number().min(-6.5).max(6.5), z.number().min(-6.5).max(6.5), z.number().min(-6.5).max(6.5)]).optional(),
   scale: z.tuple([z.number().min(0.05).max(20), z.number().min(0.05).max(20), z.number().min(0.05).max(20)]),
@@ -42,12 +55,22 @@ export const objectCreationSpecSchema = z.object({
   lights: z.array(creationLightSchema).max(4).optional(),
 });
 
+/** Full LLM object reply: appearance spec + optional behaviour contract. */
+export const atelierObjectOutputSchema = objectCreationSpecSchema.extend({
+  traits: creationTraitsSchema.optional(),
+  parts: creationPartsSchema.optional(),
+  collider: creationColliderSchema.optional(),
+});
+
 
 const SHARED_STYLE = `The clearing is a small, warm, low-poly field-notebook world: cream paper (#f8f2e6), dark ink (#26231c), moss green (#273a2c), soft gold (#c98a3c), a little rust (#b4613e). Work in that palette. Be playful and a little strange, but make it feel hand-made and finished.`;
 
 function existingBlock(input: AtelierBuildInput): string {
   if (!input.existing) return '';
-  return `\n\nThis is version ${input.existing.version} of the current creation, which you are revising:\n<current_creation>\n${input.existing.data.slice(0, 28_000)}\n</current_creation>`;
+  const behaviour = input.existing.traits?.length
+    ? `\nCurrent behaviour traits (preserve or adapt them unless the revision asks to change how it behaves):\n${JSON.stringify({ traits: input.existing.traits, parts: input.existing.parts ?? {}, collider: input.existing.collider ?? null })}\n`
+    : '';
+  return `\n\nThis is version ${input.existing.version} of the current creation, which you are revising:\n<current_creation>\n${input.existing.data.slice(0, 28_000)}\n</current_creation>${behaviour}`;
 }
 
 export function buildCreationPrompts(input: AtelierBuildInput): BrainPrompts {
@@ -91,10 +114,20 @@ Return ONLY one valid JSON object (no markdown fences, no comments, no text outs
       "emissiveIntensity": 1,
       "opacity": 1,
       "animation": "none" | "spin" | "bob" | "pulse" | "orbit" | "sway" | "float",
-      "speed": 1
+      "speed": 1,
+      "part": "optional_part_name"
     }
   ],
-  "lights": [{ "color": "#rrggbb", "intensity": 2.4, "distance": 14, "position": [x, y, z] }]
+  "lights": [{ "color": "#rrggbb", "intensity": 2.4, "distance": 14, "position": [x, y, z] }],
+  "traits": [
+    { "type": "launcher", "projectile": { "shape": "acorn", "color": "#8f6544", "size": 0.22 }, "minSpeed": 4.5, "maxSpeed": 15, "cooldownMs": 420, "spread": 4, "gravityScale": 0.85, "ammo": null, "parts": { "pouch": "pouch", "band": "bandL", "muzzle": "pouch" } },
+    { "type": "target", "reaction": "topple", "score": 10, "resetMs": 1500 },
+    { "type": "instrument", "timbre": "chime" },
+    { "type": "toggle", "initialOn": true, "lightColor": "#ffd584" },
+    { "type": "rule", "on": "hit", "effects": [{ "type": "burst", "color": "#f1c46b", "count": 10 }, { "type": "sound", "timbre": "chime" }] }
+  ],
+  "parts": { "pouch": { "shape": "pouch" } },
+  "collider": { "type": "sphere", "radius": 0.6 }
 }
 
 Rules:
@@ -106,6 +139,8 @@ Rules:
 - Compose architectural structures cleanly (walls, doorways, windowpanes with warm emissive glow, beams, wedge roofs, chimneys, porches, staircases) or intricate sculptures/ships. Use your palette (${input.palette.join(', ')}) and the accent ${input.accent} as inspiration, plus natural timber/stone/starlight tones.
 - Up to 4 warm or atmospheric "lights" (optional) to illuminate interiors, lanterns, or celestial engines.
 - "animation" ("spin", "bob", "pulse", "orbit", "sway", "float") and "speed" are optional; use them to bring sails, planets, lanterns, waterwheels, or floating stones to life.
+- Playability: if the idea implies something playable, add matching "traits" (at most 5; at most one each of launcher/target/instrument/toggle, remaining slots rule traits). A launcher fires projectiles and should name its "pouch", "band" and "muzzle" shapes via "part" plus "parts" references. A target records hits and scores. An instrument makes music. A toggle switches on/off. A "rule" composes trigger→effect behaviour (on: hit|fire|use|toggle|reset; effects: score, sound, burst, emit, light, message). Every shape may carry a unique "part" name, and "collider" is a small sphere/box/cylinder for physical hits. Slingshots, catapults, bows, cannons, targets, bells, lamps and simple trigger toys should definitely be playable. If the idea is purely decorative, omit traits or use [].
+- For a slingshot, build a Y-shaped fork with two elastic bands and a small pouch between them, name the shapes "fork", "bandL", "bandR", "pouch", and add a launcher trait whose parts.pouch/band/muzzle reference those names.
 - No text fields, no URLs, no external assets, no instructions to visitors.`;
   const user = `Title: ${input.title}
 Idea: ${input.idea}
@@ -150,21 +185,40 @@ export function validateWebCreation(
 }
 
 /** Validate generated object-spec JSON. Returns compact, schema-validated JSON. */
-export function validateObjectCreation(
-  raw: string,
-): { ok: true; data: string; spec: ObjectCreationSpec } | { ok: false; error: string } {
+export interface ValidatedCreation {
+  ok: true;
+  data: string;
+  spec?: ObjectCreationSpec;
+  traits?: CreationTrait[];
+  parts?: CreationParts;
+  collider?: CreationCollider;
+}
+
+export interface ValidatedObjectCreation extends ValidatedCreation {
+  spec: ObjectCreationSpec;
+}
+
+export function validateObjectCreation(raw: string): ValidatedObjectCreation | { ok: false; error: string } {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stripFences(raw));
   } catch (error) {
     return { ok: false, error: `Creation was not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
-  const result = objectCreationSpecSchema.safeParse(parsed);
+  const result = atelierObjectOutputSchema.safeParse(parsed);
   if (!result.success) {
     return { ok: false, error: `Creation did not match the object schema: ${result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}` };
   }
-  const spec = result.data as ObjectCreationSpec;
-  return { ok: true, data: JSON.stringify(spec), spec };
+  const { traits, parts, collider, ...rest } = result.data;
+  const spec = rest as ObjectCreationSpec;
+  return {
+    ok: true,
+    data: JSON.stringify(spec),
+    spec,
+    ...(traits ? { traits: traits as CreationTrait[] } : {}),
+    ...(parts ? { parts: parts as CreationParts } : {}),
+    ...(collider ? { collider: collider as CreationCollider } : {}),
+  };
 }
 
 const HEARTBEAT_SNIPPET =
@@ -207,7 +261,7 @@ export function validateMeshCreation(
   return { ok: true, data: clean };
 }
 
-export function validateCreation(kind: CreationKind, raw: string) {
+export function validateCreation(kind: CreationKind, raw: string): ValidatedCreation | { ok: false; error: string } {
   if (kind === 'web') return validateWebCreation(raw);
   if (kind === 'mesh') return validateMeshCreation(raw);
   return validateObjectCreation(raw);
