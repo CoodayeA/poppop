@@ -549,3 +549,77 @@ BASE_URL=https://poppop.itsmecody.com pnpm smoke:ui
   `PCFSoftShadowMap` but warning-free.
 - Mesh bytes still never enter snapshots; library now costs one extra request only when the Mind tab
   is opened.
+
+## Interactive creations & play (prompted conjuring)
+
+**Behaviour is decoupled from appearance.** Any creation can carry validated `traits` (launcher,
+target, instrument, toggle, and trigger→effect `rule` traits: `hit | fire | use | toggle | reset`
+→ `score | sound | burst | emit | light | message`), named `parts`, a `collider`, persisted `state`,
+`createdBy` and `source`. Shared definitions live in `src/shared/interactive.ts`; server validation
+and deterministic prompt inference (`inferTraitsFromPrompt`) live in `src/server/creator-runtime.ts`
+(`src/server/creation-runtime.ts`).
+
+**Server-authoritative runtime** (`CreationWorld` in `src/server/creation-runtime.ts`):
+
+- 30 Hz active-only projectile toy physics (zero new dependencies), swept sphere collision against
+  creation colliders and PopPop, ground bounce/roll, entity caps (40) and TTL. Idle servers run no
+  timer. Ephemeral entities are in snapshots (`entities`) and streamed at 15 Hz via WS
+  `{ type: 'entities' }`; state/use/hit/fx events arrive as `{ type: 'creation' }`.
+- Verbs: `fire` (also `pull`/`release`; params `pull` 0.1–1, optional `yaw`/`pitch` or `dirX/Y/Z`,
+  otherwise auto-aims at the nearest target), `play`, `toggle`, `use`, `reset`, `reload`. Cooldowns
+  (429 `cooldown`), ammo (409 `empty`), interaction rate limit (20 / 10 s / actor), and projectile
+  caps are enforced server-side. Projectiles can bonk PopPop (startle mood + memory).
+- Legacy creations with `behavior_version = 0` are inferred once at DB setup
+  (`backfillLegacyCreationBehaviors`) so old pieces like a Bazooka or crystal chime become playable.
+
+**Routes** (mirrored at `/api` and `/api/clearings/:slug`):
+
+- `POST /creations` (`prompt`, optional `title`, `accent`, `place`, `offsetX/Y/Z`, `worldX/Y/Z`,
+  `spec`, `traits`, `parts`, `collider`) — 201 with the creation plus `x`/`z`.
+- `PATCH /creations/:id` (title, description, accent, anchor/world coords, spec, traits, parts,
+  collider), `DELETE /creations/:id`, `POST /creations/:id/remix`, `POST /creations/:id/interact`.
+- Existing `POST /spawn-object` goes through the same pipeline and returns `{ id, title, x, z }`.
+
+**Permissions:** anyone can play. Edit/move/retune/take-down is allowed for the creation's maker
+(`createdBy`), PopPop, the clearing owner, and (under the default policy) allowlisted editors. The
+owner picks `creationEditPolicy`: `default | everyone | owner_only`, plus `creationEditors` in
+Settings → Creations & play. Others can always Remix. Broadcast snapshots omit per-viewer `canEdit`;
+`src/client/lib/world-snapshot.ts` preserves personalized edit rights across broadcasts.
+
+**PopPop:**
+
+- Wake context & prompts list playable creations with verbs/state; new `use_creation` plan act
+  (`creation_id`, optional `verb`, `uses` 1–3, `duration`) resolves to a walk + play act in `sim.ts`.
+  Act start fires the verb (auto-aimed); hits accumulate and the act outcome becomes an
+  `activity_outcome` event + memory + mood/skill XP. If PopPop is hit, a `creation_bonk` event,
+  startle mood and memory are recorded.
+- Atelier object schema accepts `traits`, `parts`, `collider`, and shapes may carry `part`; prompts
+  describe the trait catalogue and preserve current traits on revise. Revise merges new traits with
+  old.
+- Paid mesh builds require `AI3D_PROVIDER` + key **and** `meshDailyAllowance > 0` (Settings or
+  `AI3D_DAILY_ALLOWANCE` for flagship); otherwise PopPop falls back to free primitives.
+
+**Client:**
+
+- `CreationModal` shows playable verbs (pull-strength slider, Pull & fire, Drag to aim in clearing,
+  Reload), Tune behaviour (launcher power/spread/cooldown/projectile shape+colour, target
+  reaction/score, instrument voice, toggle glow), Move pad, Rename, accent swatches, Remix, Take
+  down.
+- Arming a launcher closes the modal and shows a HUD above the dock; drag the launcher on the
+  clearing canvas to aim (dashed trajectory preview + pull %) and release to fire; `Space` fires
+  auto-aimed, `Esc` disarms.
+- `WorldScene` renders streamed projectile entities, burst particles, flashes, target
+  wobble/topple/ring reactions, launcher recoil, toggle dimming, and plays procedural instrument/
+  launch/hit sounds via `clearingAudio`.
+- `prompt-3d.ts` builds a named-part Y-fork slingshot (fork, bandL/R, pouch), bow, cannon/catapult
+  and bullseye/tin-can target, and infers traits for slingshot/catapult/cannon/bazooka/bow/bubble
+  wand, targets, instruments, lamps/lanterns/campfires/windmills/fountains, and "bursts when hit".
+
+**Agents / MCP:** `tools/mcp-server.ts` adds `spawn_creation`, `edit_creation`,
+`interact_creation`, `remix_creation`, `delete_creation` (alongside `conjure_object` and
+`world_snapshot`, which now includes traits, states, entities and edit policy). `DEV_API` state
+counts include `entities` and `playableCreations`.
+
+**Tests:** `tests/creation-play.test.ts` covers inference/validation, LLM output schema, physics
+and hits, PopPop bonk, instruments/toggles/use rules, ownership/permissions, HTTP routes,
+`use_creation` resolution, wake prompt listing, PopPop firing and legacy backfill.
