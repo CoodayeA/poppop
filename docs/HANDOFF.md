@@ -451,3 +451,101 @@ breathing + head look-at, F1 receipt states + away digest, F2 verdict surfacing.
   landed, merging is the next lever only if numbers demand it.
 - **Dream souvenir (F3):** dream clicks are client-tracked only; a server payoff needs a designed memory
   rule, not a quick patch.
+
+---
+
+## Hardening pass (2026-12-15, third pass)
+
+All items from the hardening plan are implemented and covered by `pnpm typecheck`, `pnpm test`
+(260 tests / 54 files) and the new browser smoke harness. Deploy notes are below.
+
+**Reliability / correctness fixes**
+
+- **Atelier receiver bug:** `src/server/runners/atelier-runner.ts` now calls
+  `this.deps.brain.streamBuild(...)` / `generateMesh(...)` through the brain receiver. LiveBrain's
+  prototype methods read `this.llm`, so the old detached call crashed every live atelier run.
+  `tests/atelier.test.ts` includes a class-shaped `ReceiverBrain` regression test.
+- **Model text clamping:** `src/server/brain/schema.ts` trims/clamps (rather than rejects) all
+  model-written strings in wake/reflection/bench/visit/proposal schemas via `clamped(max)` /
+  `clampedText(max)`. User-facing API request schemas still reject invalid input. Covered in
+  `tests/schema.test.ts`.
+- **Truthful world readiness:** `WorldCanvas` exposes `data-scene="loading|ready|failed"` and
+  `data-ready="true"` only after `WorldScene` has rendered its first frame (`onReady` signal).
+  WebGL failure renders `.world-fallback` with `data-scene="failed"`. The eyes worker can trust this.
+- **Error boundaries & chunk recovery:** `ErrorBoundary` wraps the app, world canvas, and routes
+  with retry/reload actions; `WorldLoading` is the Suspense fallback; `main.tsx` handles
+  `vite:preloadError` with a one-shot reload and idle-prefetches the world chunk on `/` and `/c/:slug`.
+- **Three.js deprecations removed:** `THREE.Timer` replaces `THREE.Clock`; `PCFShadowMap` replaces
+  the removed `PCFSoftShadowMap`. Console is warning-free on load.
+- **PWA basics:** `public/manifest.webmanifest` with `icon-192.png` / `icon-512.png` and
+  `apple-touch-icon` / manifest links in `index.html`.
+
+**Mobile / UI polish**
+
+- **Bottom dock:** on ≤900px only primary actions show (Notebook, Note, Pond, Spawn, plus Dream
+  while sleeping) with a More button; secondary actions (Offering, Bench, Chime, Sandbox, Lantern,
+  Sound/Mute) live in a bottom-sheet (`Modal sheet`). Presence moved to a chip above the bar; the
+  bar fits 390px and 320px without horizontal overflow.
+- **Tap targets:** primary dock buttons 56px tall, nav pills / toggles / modal close / panel tabs /
+  tool buttons ≥44px on small screens. Panel tabs scroll horizontally.
+- **Masthead:** collapsed by default on ≤720px (name/species/status + chevron); details, growth and
+  Right Now expand on demand. Hidden behind the Field Notes sheet when open; expanded card uses a
+  solid background to avoid see-through overlap with world bubbles.
+- **Dialogs / intro:** `dvh`-based max heights with `overscroll-behavior: contain`; intro card has a
+  sticky primary CTA (visible at 320×568 without scrolling) while the copy scrolls.
+- **Loading visuals:** radial-gradient skeleton with pulsing dot ("Waking the clearing…").
+
+**Performance**
+
+- **Library split out of snapshots:** `library` is no longer in `/api/world` / WebSocket snapshots.
+  `GET /api/library` (and `GET /api/clearings/:slug/library` in multi mode) returns the 24 entries.
+  The Mind tab lazily fetches it when Field Notes opens, with loading / error+retry / empty states,
+  cached per clearing. Snapshot payload dropped ~95% on prod-scale data.
+- **Overhead labels:** cached measurements in `OverheadLayer` (re-measured on content changes, resize,
+  and `document.fonts` loading); no per-frame layout reads.
+- **Frame allocations:** hoisted walk vectors and cloud tint colors in `WorldScene`.
+- **Fonts:** italic imports `@fontsource-variable/fraunces/wght-italic.css` — latin italic is 45.5 KB
+  instead of the 147 KB full italic bundle.
+- **Adaptive quality:** five tiers (pixel ratios down to 0.75, shadows 1024 → 512 → off) requiring
+  two consecutive slow windows and an 8 s dwell between changes.
+
+**Eyes tab**
+
+- Snapshot now carries `eyesEnabled` (from `EYES_ENABLED`). When false the Eyes tab is omitted from
+  Field Notes and `activeTab` falls back to Mind; set `EYES_ENABLED=1` to restore it. Eyes remain
+  intentionally disabled in prod; readiness now correctly signals when frames are capturable.
+
+**Smoke harness**
+
+```bash
+# Mock server (no API key needed), on a scratch data dir:
+PORT=3199 HOST=127.0.0.1 BRAIN_MODE=mock DATA_DIR=/tmp/pp-smoke-data \
+  CLIENT_DIST=dist/client WORLD_TZ=UTC EYES_ENABLED=0 PROPOSALS_ENABLED=0 pnpm start &
+pnpm build && BASE_URL=http://127.0.0.1:3199 SMOKE_SHOTS=/tmp/pp-smoke-shots pnpm smoke:ui
+
+# Production:
+BASE_URL=https://poppop.itsmecody.com pnpm smoke:ui
+```
+
+- Uses Playwright with `channel: 'chrome'` by default (`PLAYWRIGHT_CHANNEL=chromium` to use bundled
+  Chromium). Optional `SMOKE_REPORT=/path/report.json` writes checks/metrics (payload bytes,
+  first-load transfer, layout metrics).
+- Checks desktop 1440×900 (canvas truth, no console errors/warnings, dock, italic subset), phone
+  390×844 (dock fit, 44px targets, masthead collapse/expand, More sheet secondary actions + sound
+  toggle + Escape, Field Notes sheet, lazy library fetch), and 320×568 (intro CTA above the fold,
+  collapsed masthead, dock fit). The `/api/world` payload budget is 70 KB raw / 25 KB gz.
+
+**AI3D mesh tier activation (still dormant)**
+
+- No `AI3D_PROVIDER` / `AI3D_API_KEY` is configured in prod or local env. To enable generative GLB
+  conjuring, set `AI3D_PROVIDER=meshy` (or `tripo`) and `AI3D_API_KEY=...` in `/srv/poppop/.env`
+  (optionally `AI3D_BASE_URL`, `AI3D_MODEL`), restart `poppop`, then spawn a mesh via UI/atelier and
+  verify a `kind: 'mesh'` creation plus `GET /api/creations/:id/mesh` returns a GLB. Without a key,
+  dragon/robot/rocket/etc. parametric templates are used automatically.
+
+**Tradeoffs**
+
+- `PCFShadowMap` is used (VSM was rejected for halo cost); shadows are slightly crisper than
+  `PCFSoftShadowMap` but warning-free.
+- Mesh bytes still never enter snapshots; library now costs one extra request only when the Mind tab
+  is opened.
