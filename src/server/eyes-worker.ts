@@ -109,7 +109,7 @@ async function handleCaptureIsolated(body: Record<string, unknown>) {
         await page.waitForTimeout(300);
         image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 60_000, animations: 'disabled' });
       } catch {
-        const cdp = await instance.newCDPSession(page);
+        const cdp = await page.context().newCDPSession(page);
         try {
           const shot = (await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })) as { data: string };
           image = Buffer.from(shot.data, 'base64');
