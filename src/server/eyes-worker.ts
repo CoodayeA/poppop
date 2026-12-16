@@ -99,8 +99,24 @@ async function handleCaptureIsolated(body: Record<string, unknown>) {
       // is the reliable readiness signal — visibility checks flake under swiftshader layout churn.
       await page.waitForSelector('.world-wrap[data-ready="true"]', { state: 'attached', timeout: 90_000 });
       await page.waitForTimeout(2_000);
-      // Software-GL framebuffer readback is slow; the 30s default times out on a live 3D scene.
-      const image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 120_000, animations: 'disabled' });
+      // A live RAF loop under software GL starves screenshot capture (it never sees a stable
+      // frame). Freeze future frames, let one present, then shoot; fall back to CDP capture.
+      let image: Buffer;
+      try {
+        await page.evaluate(() => {
+          window.requestAnimationFrame = () => 0;
+        });
+        await page.waitForTimeout(300);
+        image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 60_000, animations: 'disabled' });
+      } catch {
+        const cdp = await instance.newCDPSession(page);
+        try {
+          const shot = (await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })) as { data: string };
+          image = Buffer.from(shot.data, 'base64');
+        } finally {
+          await cdp.detach().catch(() => undefined);
+        }
+      }
       captures.push({
         angle,
         caption: DEFAULT_CAPTIONS[angle] ?? 'A look at the clearing.',
