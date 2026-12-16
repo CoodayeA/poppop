@@ -208,8 +208,9 @@ export class AtelierRunner {
     session.creationId = existing?.id ?? null;
     publish();
 
-    const streamBuild = this.deps.brain.streamBuild;
-    if (!streamBuild && !(kind === 'mesh' && this.deps.brain.generateMesh)) {
+    // Call brain methods through the receiver: LiveBrain methods read `this.llm`, so a detached
+    // reference would throw once the live brain runs a build.
+    if (!this.deps.brain.streamBuild && !(kind === 'mesh' && this.deps.brain.generateMesh)) {
       fail('This brain has no atelier yet.');
       return;
     }
@@ -229,14 +230,13 @@ export class AtelierRunner {
       fail('The atelier has no budget left for this hour.');
       return;
     }
-    const generateMesh = this.deps.brain.generateMesh;
     try {
-      if (kind === 'mesh' && generateMesh) {
+      if (kind === 'mesh' && this.deps.brain.generateMesh) {
         session.message = 'Sculpting a real model from the idea… (this can take a minute)';
         publish();
-        result = await generateMesh({ prompt: idea, title });
+        result = await this.deps.brain.generateMesh({ prompt: idea, title });
       } else {
-      result = await streamBuild!(
+      result = await this.deps.brain.streamBuild!(
         {
           creatureName: creature.name,
           species: creature.species,

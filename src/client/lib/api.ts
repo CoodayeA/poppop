@@ -9,6 +9,7 @@ import type {
   FriendInviteRecord,
   FriendsOverviewResponse,
   HatchInput,
+  LibraryEntry,
   NeighborRecord,
   Note,
   NoteInput,
@@ -56,6 +57,10 @@ function clearingApiBase(slug?: string): string {
 
 export function getWorld(slug?: string): Promise<WorldSnapshot> {
   return request<WorldSnapshot>(`${clearingApiBase(slug)}/world`);
+}
+
+export function getLibrary(slug?: string): Promise<LibraryEntry[]> {
+  return request<LibraryEntry[]>(`${clearingApiBase(slug)}/library`);
 }
 
 export function postNote(input: NoteInput, slug?: string): Promise<Note> {

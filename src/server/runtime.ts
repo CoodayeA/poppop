@@ -78,6 +78,7 @@ import type {
   CreatureRecord,
   Identity,
   JournalEntry,
+  LibraryEntry,
   LiveAtelierState,
   Note,
   NoteInput,
@@ -777,6 +778,11 @@ export class Runtime {
     return url;
   }
 
+  /** The public research library is loaded on demand (it is too large for every snapshot broadcast). */
+  getLibrary(): LibraryEntry[] {
+    return repo.listPublicLibrary(this.db, 24);
+  }
+
   getSnapshot(opts: { isOwner?: boolean; actorKey?: string } = {}): WorldSnapshot {
     const now = new Date();
     if (!this.paused && this.started && this.lazyTick && this.sim.isActive()) {
@@ -799,6 +805,7 @@ export class Runtime {
       siteName: this.config.siteName,
       ownerName: this.config.ownerName,
       proposalsEnabled: this.config.proposalsEnabled,
+      eyesEnabled: this.config.eyesEnabled,
       slug: this.slug,
       apiBase: this.apiBase,
       deploymentMode: this.deploymentMode,
@@ -861,7 +868,6 @@ export class Runtime {
       thoughts: repo.listThoughts(this.db, 60),
       creations: [],
       liveAtelier: this.atelierRunner.getLiveState(),
-      library: repo.listPublicLibrary(this.db, 24),
       growth: null,
       gaze,
       proposals: repo.listPublicProposals(this.db, 8),

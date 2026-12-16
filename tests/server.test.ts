@@ -32,6 +32,34 @@ describe('HTTP API', () => {
     }
   });
 
+  it('serves the library on its own route instead of inside every snapshot', async () => {
+    const { runtime, db } = makeRuntime();
+    repo.addLibraryEntry(db, {
+      kind: 'search',
+      title: 'Fireflies',
+      url: 'https://example.com/fireflies',
+      summary: 'They glow because of luciferin.',
+      content: 'Longer page content.',
+      query: 'why do fireflies glow',
+    });
+    const app = await buildApp(runtime);
+    try {
+      const world = await app.inject({ method: 'GET', url: '/api/world' });
+      const snapshot = world.json();
+      expect(snapshot.library).toBeUndefined();
+      expect(snapshot.eyesEnabled).toBe(false);
+
+      const library = await app.inject({ method: 'GET', url: '/api/library' });
+      expect(library.statusCode).toBe(200);
+      expect(library.json()).toHaveLength(1);
+      expect(library.json()[0].title).toBe('Fireflies');
+    } finally {
+      await app.close();
+      runtime.stop();
+      db.close();
+    }
+  });
+
   it('validates note and offering payloads, creates them, and rate limits abuse', async () => {
     const { runtime, db } = makeRuntime();
     const app = await buildApp(runtime);

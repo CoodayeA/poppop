@@ -215,6 +215,19 @@ class AtelierBrain implements Brain {
   }
 }
 
+/** Mirrors LiveBrain: streamBuild is a prototype method that reads `this.llm`. */
+class ReceiverBrain extends AtelierBrain {
+  private readonly llm = { greeting: 'Hello' };
+  override async streamBuild(
+    input: { title: string },
+    onDelta: (delta: string) => void,
+  ): Promise<{ data: string; usage: { inputTokens: number; outputTokens: number } }> {
+    const content = html.replace('Hello', `${this.llm.greeting} ${input.title}`);
+    onDelta(content);
+    return { data: content, usage: { inputTokens: 1, outputTokens: 1 } };
+  }
+}
+
 const flush = async (ms = 0) => {
   await vi.advanceTimersByTimeAsync(ms);
   for (let i = 0; i < 20; i += 1) await Promise.resolve();
@@ -237,7 +250,8 @@ describe('runtime atelier integration', () => {
       expect(snapshot.creations).toHaveLength(1);
       expect(snapshot.creations[0].title).toBe('A tiny firefly window');
       expect(snapshot.creations[0].renderUrl).toBe('/api/creations/1/render');
-      expect(snapshot.library.length).toBeGreaterThan(0);
+      expect('library' in snapshot).toBe(false);
+      expect(runtime.getLibrary().length).toBeGreaterThan(0);
       expect(snapshot.growth?.xp).toBeGreaterThan(0);
       expect(snapshot.proposals).toHaveLength(1);
       expect(snapshot.proposals[0].status).toBe('ready');
@@ -247,6 +261,25 @@ describe('runtime atelier integration', () => {
       const events = repo.listRecentEvents(db, 50).map((event) => event.kind);
       expect(events).toContain('atelier');
       expect(events).toContain('research');
+    } finally {
+      runtime.stop();
+      db.close();
+    }
+  });
+
+  it('calls streamBuild through the brain receiver', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const brain = new ReceiverBrain();
+    const { runtime, db } = makeRuntime({ worldTz: 'UTC', proposalsEnabled: false }, brain, { testEpochFloor: 4 });
+    try {
+      runtime.start();
+      await flush(20);
+      await flush(50);
+      const snapshot = runtime.getSnapshot();
+      expect(snapshot.liveAtelier?.status).toBe('done');
+      expect(snapshot.liveAtelier?.message ?? '').not.toContain('could not finish');
+      expect(snapshot.creations).toHaveLength(1);
     } finally {
       runtime.stop();
       db.close();

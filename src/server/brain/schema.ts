@@ -57,6 +57,15 @@ const paletteSchema = z
 
 const placeSchema = z.enum(PLACE_IDS);
 
+// Model-written text is clamped rather than rejected: one overlong field must never fail a
+// whole wake / reflection / atelier reply. User-facing API schemas keep strict .max() checks.
+const clamped = (max: number, min = 1) =>
+  z.preprocess((value) => (typeof value === 'string' ? value.trim().slice(0, max) : value), z.string().min(min));
+
+/** Clamped free text that may be empty (optional/defaulted fields). */
+const clampedText = (max: number) =>
+  z.preprocess((value) => (typeof value === 'string' ? value.trim().slice(0, max) : value), z.string());
+
 export const bodySpecSchema = z.object({
   body: z.enum(BODY_TYPES),
   ears: z.enum(EAR_TYPES),
@@ -69,16 +78,16 @@ export const bodySpecSchema = z.object({
 });
 
 export const identitySchema = z.object({
-  name: z.string().trim().min(1).max(24),
-  species: z.string().trim().min(2).max(40),
+  name: clamped(24),
+  species: clamped(40, 2),
   body: bodySpecSchema,
   palette: paletteSchema,
-  traits: z.array(z.string().trim().min(1).max(30)).length(3),
-  longing: z.string().trim().min(1).max(240),
-  fear: z.string().trim().min(1).max(240),
+  traits: z.array(clamped(30)).length(3),
+  longing: clamped(240),
+  fear: clamped(240),
   favorite_place: placeSchema,
-  birth_note: z.string().trim().min(1).max(600),
-  first_thought: z.string().trim().min(1).max(240),
+  birth_note: clamped(600),
+  first_thought: clamped(240),
 });
 
 const durationSchema = z.number().finite().optional();
@@ -86,7 +95,7 @@ const durationSchema = z.number().finite().optional();
 const baseAct = {
   duration: durationSchema,
   at: placeSchema.optional(),
-  thought: z.string().trim().max(300).optional(),
+  thought: clampedText(300).optional(),
 };
 
 export const rawActSchema = z.discriminatedUnion('type', [
@@ -95,7 +104,7 @@ export const rawActSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('think'),
     ...baseAct,
-    text: z.string().trim().max(400).optional(),
+    text: clampedText(400).optional(),
   }),
   z.object({ type: z.literal('sleep'), ...baseAct }),
   z.object({ type: z.literal('eat'), ...baseAct }),
@@ -106,8 +115,8 @@ export const rawActSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tend'), ...baseAct }),
   z.object({
     type: z.literal('paint'),
-    title: z.string().trim().min(1).max(100),
-    caption: z.string().trim().max(400).optional().default(''),
+    title: clamped(100),
+    caption: clampedText(400).optional().default(''),
     palette: paletteSchema,
     style: z.enum(PAINTING_STYLES),
     motif: z.enum(PAINTING_MOTIFS),
@@ -116,15 +125,15 @@ export const rawActSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     type: z.literal('write'),
-    title: z.string().trim().min(1).max(120),
-    body: z.string().trim().min(1).max(1400),
+    title: clamped(120),
+    body: clamped(1400),
     duration: durationSchema,
     at: placeSchema.optional(),
   }),
   z.object({
     type: z.literal('build'),
     project_id: z.coerce.number().int().positive(),
-    stage_note: z.string().trim().max(300).optional(),
+    stage_note: clampedText(300).optional(),
     duration: durationSchema,
   }),
   z.object({
@@ -135,31 +144,31 @@ export const rawActSchema = z.discriminatedUnion('type', [
 ]);
 
 const memoryDraftSchema = z.object({
-  text: z.string().trim().min(1).max(400),
+  text: clamped(400),
   importance: z.number().min(0).max(1).default(0.6),
 });
 
 const projectDraftSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('start'),
-    title: z.string().trim().min(1).max(80),
-    intention: z.string().trim().min(1).max(300),
+    title: clamped(80),
+    intention: clamped(300),
     kind: z.enum(PROJECT_KIND_IDS),
-    stages: z.array(z.string().trim().min(1).max(120)).min(1).max(6),
+    stages: z.array(clamped(120)).min(1).max(6),
   }),
   z.object({ action: z.literal('abandon'), project_id: z.coerce.number().int().positive() }),
 ]);
 
 const replySchema = z.object({
   to: z.string().regex(/^(note|offering):\d+$/, 'to must be "note:<id>" or "offering:<id>"'),
-  text: z.string().trim().min(1).max(600),
+  text: clamped(600),
 });
 
 const atelierRequestSchema = z.object({
   action: z.enum(CREATION_ACTIONS),
   kind: z.enum(CREATION_KINDS).optional(),
-  title: z.string().trim().min(1).max(80).optional(),
-  idea: z.string().trim().min(1).max(1600).optional(),
+  title: clamped(80).optional(),
+  idea: clamped(1600).optional(),
   creation_id: z.coerce.number().int().positive().optional(),
   place: placeSchema.optional(),
   offset_x: z.number().min(-MAX_CREATION_OFFSET).max(MAX_CREATION_OFFSET).optional(),
@@ -172,9 +181,9 @@ const atelierRequestSchema = z.object({
 });
 
 const cosmosBodyDraftSchema = z.object({
-  name: z.string().trim().min(1).max(80),
+  name: clamped(80),
   body_kind: z.enum(COSMOS_BODY_KINDS),
-  description: z.string().trim().max(300).optional(),
+  description: clampedText(300).optional(),
   color: hexColor.optional(),
   secondary_color: hexColor.optional(),
   size: z.number().min(1).max(12).optional(),
@@ -190,12 +199,12 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
     radius_delta: z.number().min(0.5).max(10).optional(),
     turf_color: hexColor.optional(),
     earth_color: hexColor.optional(),
-    reason: z.string().trim().max(240).optional(),
+    reason: clampedText(240).optional(),
   }),
   z.object({
     action: z.literal('add_island'),
-    name: z.string().trim().min(1).max(80),
-    description: z.string().trim().max(300).optional(),
+    name: clamped(80),
+    description: clampedText(300).optional(),
     x: z.number().min(-50).max(50),
     y: z.number().min(-14).max(32),
     z: z.number().min(-50).max(50),
@@ -207,8 +216,8 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('dig'),
-    name: z.string().trim().min(1).max(80),
-    description: z.string().trim().max(300).optional(),
+    name: clamped(80),
+    description: clampedText(300).optional(),
     x: z.number().min(-30).max(30),
     z: z.number().min(-30).max(30),
     depth: z.number().min(2).max(20),
@@ -222,8 +231,8 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('sculpt'),
     subkind: z.enum(SCULPT_SUBKINDS),
-    name: z.string().trim().min(1).max(80),
-    description: z.string().trim().max(300).optional(),
+    name: clamped(80),
+    description: clampedText(300).optional(),
     x: z.number().min(-35).max(35),
     y: z.number().min(-4).max(14).optional(),
     z: z.number().min(-35).max(35),
@@ -243,10 +252,10 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('expedition'),
     realm: z.enum(EXPEDITION_REALMS),
-    destination: z.string().trim().min(1).max(120),
-    vessel: z.string().trim().max(80).optional(),
-    discovery: z.string().trim().min(1).max(400),
-    relic_title: z.string().trim().max(80).optional(),
+    destination: clamped(120),
+    vessel: clampedText(80).optional(),
+    discovery: clamped(400),
+    relic_title: clampedText(80).optional(),
     sky_body: cosmosBodyDraftSchema.pick({
       name: true,
       body_kind: true,
@@ -257,9 +266,9 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('build_settlement'),
-    name: z.string().trim().min(1).max(80),
+    name: clamped(80),
     style: z.enum(SETTLEMENT_STYLES),
-    description: z.string().trim().max(300).optional(),
+    description: clampedText(300).optional(),
     x: z.number().min(-48).max(48),
     y: z.number().min(-10).max(28).optional(),
     z: z.number().min(-48).max(48),
@@ -270,23 +279,23 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
   }),
   z.object({
     action: z.literal('spawn_companion'),
-    name: z.string().trim().min(1).max(32),
-    species: z.string().trim().min(2).max(48),
-    role: z.string().trim().max(48).optional(),
-    personality: z.string().trim().max(240).optional(),
+    name: clamped(32),
+    species: clamped(48, 2),
+    role: clampedText(48).optional(),
+    personality: clampedText(240).optional(),
     body: bodySpecSchema.partial().optional(),
     palette: paletteSchema.optional(),
     outfit: z
       .object({
-        name: z.string().trim().min(1).max(48),
-        description: z.string().trim().max(200).optional(),
+        name: clamped(48),
+        description: clampedText(200).optional(),
         hat: z.enum(OUTFIT_HATS).optional(),
         cloak: z.enum(OUTFIT_CLOAKS).optional(),
         accessory: z.enum(OUTFIT_ACCESSORIES).optional(),
         primaryColor: hexColor,
         secondaryColor: hexColor,
         accentColor: hexColor,
-        designedBy: z.string().trim().max(48).optional(),
+        designedBy: clampedText(48).optional(),
       })
       .nullable()
       .optional(),
@@ -331,74 +340,74 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('rename_feature'),
     feature_id: z.coerce.number().int().positive(),
-    name: z.string().trim().min(1).max(80),
+    name: clamped(80),
   }),
 ]);
 
 export const outfitSpecSchema = z.object({
-  name: z.string().trim().min(1).max(48),
-  description: z.string().trim().max(200).optional(),
+  name: clamped(48),
+  description: clampedText(200).optional(),
   hat: z.enum(OUTFIT_HATS).optional(),
   cloak: z.enum(OUTFIT_CLOAKS).optional(),
   accessory: z.enum(OUTFIT_ACCESSORIES).optional(),
   primaryColor: hexColor,
   secondaryColor: hexColor,
   accentColor: hexColor,
-  designedBy: z.string().trim().max(48).optional(),
+  designedBy: clampedText(48).optional(),
 });
 
 export const selfEvolveSchema = z.object({
   appearance: z
     .object({
-      species: z.string().trim().min(2).max(40).optional(),
+      species: clamped(40, 2).optional(),
       body: bodySpecSchema.partial().optional(),
       palette: paletteSchema.optional(),
-      traits: z.array(z.string().trim().min(1).max(30)).min(1).max(4).optional(),
+      traits: z.array(clamped(30)).min(1).max(4).optional(),
     })
     .optional(),
   outfit: outfitSpecSchema.nullable().optional(),
   grant_ability: z
     .object({
-      name: z.string().trim().min(1).max(60),
-      description: z.string().trim().min(1).max(240),
+      name: clamped(60),
+      description: clamped(240),
       visual: z.enum(ABILITY_VISUALS).optional(),
     })
     .optional(),
   gift_outfit: z
     .object({
-      to_handle: z.string().trim().min(1).max(160),
+      to_handle: clamped(160),
       outfit: outfitSpecSchema,
-      note: z.string().trim().max(240).optional(),
+      note: clampedText(240).optional(),
     })
     .optional(),
 });
 
 const coreProposalRequestSchema = z.object({
-  title: z.string().trim().min(1).max(100),
-  idea: z.string().trim().min(1).max(1400),
-  file: z.string().trim().min(1).max(200).optional(),
+  title: clamped(100),
+  idea: clamped(1400),
+  file: clamped(200).optional(),
 });
 
 const researchRequestSchema = z
   .object({
-    question: z.string().trim().min(1).max(400).optional(),
-    query: z.string().trim().min(1).max(200).optional(),
-    url: z.string().trim().min(1).max(2048).optional(),
-    source: z.string().trim().min(1).max(200).optional(),
+    question: clamped(400).optional(),
+    query: clamped(200).optional(),
+    url: clamped(2048).optional(),
+    source: clamped(200).optional(),
   })
   .refine((value) => Boolean(value.question || value.query || value.url || value.source), {
     message: 'research needs at least one of question, query, url, or source',
   });
 
 export const wakeResponseSchema = z.object({
-  mood: z.string().trim().min(1).max(40),
-  thought: z.string().trim().min(1).max(240),
+  mood: clamped(40),
+  thought: clamped(240),
   plan: z.array(rawActSchema).min(1).max(MAX_PLAN_ACTS),
   memories: z.array(memoryDraftSchema).max(3).optional().default([]),
   project: projectDraftSchema.nullable().optional(),
   replies: z.array(replySchema).max(3).optional().default([]),
   journal: z
-    .object({ title: z.string().trim().min(1).max(120), body: z.string().trim().min(1).max(1400) })
+    .object({ title: clamped(120), body: clamped(1400) })
     .nullable()
     .optional(),
   atelier: atelierRequestSchema.nullable().optional(),
@@ -408,13 +417,13 @@ export const wakeResponseSchema = z.object({
     .discriminatedUnion('action', [
       z.object({
         action: z.literal('send_postcard'),
-        to_handle: z.string().trim().min(1).max(160),
-        message: z.string().trim().min(1).max(400),
+        to_handle: clamped(160),
+        message: clamped(400),
       }),
       z.object({
         action: z.literal('visit'),
-        to_handle: z.string().trim().min(1).max(160),
-        greeting: z.string().trim().min(1).max(280),
+        to_handle: clamped(160),
+        greeting: clamped(280),
       }),
     ])
     .nullable()
@@ -427,7 +436,7 @@ export const wakeResponseSchema = z.object({
         action: z.literal('install'),
         kind: z.enum(PART_KINDS),
         at: placeSchema,
-        name: z.string().trim().min(1).max(40),
+        name: clamped(40),
         link_to: z.coerce.number().int().positive().nullable().optional(),
         shape: z.enum(COLLECTOR_SHAPES).optional(),
       }),
@@ -438,15 +447,15 @@ export const wakeResponseSchema = z.object({
   decorate: z
     .discriminatedUnion('action', [
       z.object({ action: z.literal('place'), item: z.string().trim().regex(/^(home:\d+|offering:\d+|find:[A-Za-z0-9:_.-]{1,120})$/), spot: z.enum(HOME_SPOTS) }),
-      z.object({ action: z.literal('make'), kind: z.enum(FURNISHING_KINDS), name: z.string().trim().min(1).max(40), spot: z.enum(HOME_SPOTS) }),
+      z.object({ action: z.literal('make'), kind: z.enum(FURNISHING_KINDS), name: clamped(40), spot: z.enum(HOME_SPOTS) }),
       z.object({ action: z.literal('store'), item: z.string().trim().regex(/^home:\d+$/) }),
     ])
     .nullable()
     .optional(),
   wonder: z
     .object({
-      question: z.string().trim().min(1).max(200),
-      guess: z.string().trim().min(1).max(200),
+      question: clamped(200),
+      guess: clamped(200),
       watch: z.string().trim().regex(/^(part:\d+|patch:(ridge|meadow|reed_bank|pond))$/),
       expect: z.enum(['rise', 'fall', 'same']),
       hours: z.number().int().min(1).max(24),
@@ -467,7 +476,7 @@ export const wakeResponseSchema = z.object({
       z.object({
         action: z.literal('decline'),
         offer_id: z.coerce.number().int().positive(),
-        reason: z.string().trim().max(160).optional(),
+        reason: clampedText(160).optional(),
       }),
       z.object({ action: z.literal('cancel'), offer_id: z.coerce.number().int().positive() }),
       z.object({
@@ -475,7 +484,7 @@ export const wakeResponseSchema = z.object({
         to: z.string().trim().regex(/^companion:\d+$/),
         item: z.enum(MARKET_GOODS),
         qty: z.number().int().min(1).max(10),
-        note: z.string().trim().max(140).optional(),
+        note: clampedText(140).optional(),
       }),
     ])
     .nullable()
@@ -488,20 +497,20 @@ export const wakeResponseSchema = z.object({
     .discriminatedUnion('action', [
       z.object({
         action: z.literal('signal'),
-        pair_ref: z.string().trim().min(1).max(64),
-        rhythm: z.string().trim().min(1).max(80),
+        pair_ref: clamped(64),
+        rhythm: clamped(80),
         clue_wonder_id: z.coerce.number().int().positive().optional(),
       }),
-      z.object({ action: z.literal('name_star'), pair_ref: z.string().trim().min(1).max(64), name: z.string().trim().min(1).max(40) }),
-      z.object({ action: z.literal('test_clue'), pair_ref: z.string().trim().min(1).max(64), clue_key: z.string().trim().min(1).max(80) }),
-      z.object({ action: z.literal('go_quiet'), pair_ref: z.string().trim().min(1).max(64) }),
+      z.object({ action: z.literal('name_star'), pair_ref: clamped(64), name: clamped(40) }),
+      z.object({ action: z.literal('test_clue'), pair_ref: clamped(64), clue_key: clamped(80) }),
+      z.object({ action: z.literal('go_quiet'), pair_ref: clamped(64) }),
     ])
     .nullable()
     .optional(),
   world_law: z
     .discriminatedUnion('action', [
-      z.object({ action: z.literal('enact'), law: z.enum(PHYSICAL_LAWS), reason: z.string().trim().max(180).optional() }),
-      z.object({ action: z.literal('reverse'), law: z.enum(PHYSICAL_LAWS), reason: z.string().trim().max(180).optional() }),
+      z.object({ action: z.literal('enact'), law: z.enum(PHYSICAL_LAWS), reason: clampedText(180).optional() }),
+      z.object({ action: z.literal('reverse'), law: z.enum(PHYSICAL_LAWS), reason: clampedText(180).optional() }),
     ])
     .nullable()
     .optional(),
@@ -511,12 +520,12 @@ export const reflectionResponseSchema = z.object({
   beliefs: z
     .array(
       z.object({
-        text: z.string().trim().min(1).max(240),
+        text: clamped(240),
         confidence: z.number().min(0).max(1),
       }),
     )
     .max(16),
-  self_story: z.string().trim().min(1).max(2000),
+  self_story: clamped(2000),
 });
 
 export type ParsedWakeResponse = z.infer<typeof wakeResponseSchema>;
@@ -546,9 +555,9 @@ export function formatZodError(error: z.ZodError): string {
 }
 
 export const coreProposalDraftSchema = z.object({
-  title: z.string().trim().min(1).max(120),
-  summary: z.string().trim().min(1).max(1600),
-  file: z.string().trim().min(1).max(200),
+  title: clamped(120),
+  summary: clamped(1600),
+  file: clamped(200),
   content: z.string().min(1).max(200_000),
 });
 
@@ -567,14 +576,14 @@ export const sketchSpecSchema = z.object({
 });
 
 export const benchReplySchema = z.object({
-  reply: z.string().trim().min(1).max(360),
-  mood: z.string().trim().min(1).max(40).optional().nullable(),
+  reply: clamped(360),
+  mood: clamped(40).optional().nullable(),
   wander_off: z.boolean().optional().default(false),
 });
 
 export const visitTurnSchema = z.object({
-  reply: z.string().trim().min(1).max(280),
-  mood: z.string().trim().min(1).max(40),
+  reply: clamped(280),
+  mood: clamped(40),
   goodbye: z.boolean().optional().default(false),
-  memory: z.string().trim().min(1).max(220).nullable().optional(),
+  memory: clamped(220).nullable().optional(),
 });

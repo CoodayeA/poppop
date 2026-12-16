@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ReactionCounts, WorldSnapshot } from '../../shared/types';
+import type { LibraryEntry, ReactionCounts, WorldSnapshot } from '../../shared/types';
 import { OFFERINGS, PLACES, PROJECT_KINDS, REACTION_KINDS, REACTION_META, type ReactionKind } from '../../shared/catalog';
 import { capitalize, formatAge, formatDateTime, formatRelative } from '../lib/format';
 import { navigate } from '../lib/router';
@@ -16,11 +16,13 @@ import { LAW_META } from '../../shared/world-laws';
 import { useWorldSky } from '../lib/world-sky';
 import { computeMoodArc } from '../../shared/needs';
 import { composeClearingDialogue } from '../../shared/dialogues';
+import { getLibrary } from '../lib/api';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
 
 interface SidePanelProps {
   snapshot: WorldSnapshot;
+  slug?: string;
   activeTab: PanelTab;
   onTabChange: (tab: PanelTab) => void;
   open: boolean;
@@ -138,7 +140,76 @@ function GrowthMini({ snapshot }: { snapshot: WorldSnapshot }) {
   );
 }
 
-function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
+function LibrarySection({ slug, active }: { slug?: string; active: boolean }) {
+  const [entries, setEntries] = useState<LibraryEntry[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    setEntries(null);
+    setError(null);
+  }, [slug]);
+
+  useEffect(() => {
+    if (!active || entries !== null) return;
+    let cancelled = false;
+    getLibrary(slug)
+      .then((list) => {
+        if (!cancelled) setEntries(list);
+      })
+      .catch((err) => {
+        if (!cancelled) setError(err instanceof Error ? err.message : 'Could not load the library.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, entries, slug, attempt]);
+
+  return (
+    <section className="panel-section">
+      <h2 className="eyebrow">Readings &amp; notes</h2>
+      {error ? (
+        <div className="library-error">
+          <Empty>{error}</Empty>
+          <button type="button" className="btn btn-paper" onClick={() => setAttempt((n) => n + 1)}>
+            Try again
+          </button>
+        </div>
+      ) : entries === null ? (
+        <Empty>Opening its reading notes…</Empty>
+      ) : entries.length === 0 ? (
+        <Empty>Its library is empty for now. Ask it something later.</Empty>
+      ) : (
+        <ul className="library-list">
+          {entries.map((entry) => {
+            const safeUrl = safeExternalUrl(entry.url);
+            return (
+              <li key={entry.id} className="library-item">
+                <div className="library-meta">
+                  <span className="library-kind">{entry.kind}</span>
+                  <span>{formatRelative(entry.createdAt)}</span>
+                </div>
+                <h3>
+                  {safeUrl ? (
+                    <a href={safeUrl} target="_blank" rel="noreferrer noopener">
+                      {entry.title}
+                    </a>
+                  ) : (
+                    entry.title
+                  )}
+                </h3>
+                <p>{entry.summary}</p>
+                {entry.query && <span className="library-query">searched: {entry.query}</span>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function MindTab({ snapshot, slug, active }: { snapshot: WorldSnapshot; slug?: string; active: boolean }) {
   const latest = snapshot.lastThought ?? snapshot.thoughts[0] ?? null;
   const stream = snapshot.thoughts.filter((thought) => thought.id !== latest?.id);
   return (
@@ -279,6 +350,8 @@ function MindTab({ snapshot }: { snapshot: WorldSnapshot }) {
           </ul>
         </section>
       )}
+
+      <LibrarySection key={slug ?? 'home'} slug={slug} active={active} />
     </div>
   );
 }
@@ -597,9 +670,11 @@ function CodeStream({ code, status }: { code: string; status: string }) {
 function AtelierTab({
   snapshot,
   onOpenCreation,
+  active,
 }: {
   snapshot: WorldSnapshot;
   onOpenCreation: (id: number) => void;
+  active: boolean;
 }) {
   const creatureName = snapshot.creature?.name ?? 'the creature';
   const ownerName = snapshot.ownerName || 'the caretaker';
@@ -721,37 +796,6 @@ function AtelierTab({
         </section>
       )}
 
-      <section className="panel-section">
-        <h2 className="eyebrow">Readings &amp; notes</h2>
-        {snapshot.library.length === 0 ? (
-          <Empty>Its library is empty for now. Ask it something later.</Empty>
-        ) : (
-          <ul className="library-list">
-            {snapshot.library.map((entry) => {
-              const safeUrl = safeExternalUrl(entry.url);
-              return (
-                <li key={entry.id} className="library-item">
-                  <div className="library-meta">
-                    <span className="library-kind">{entry.kind}</span>
-                    <span>{formatRelative(entry.createdAt)}</span>
-                  </div>
-                  <h3>
-                    {safeUrl ? (
-                      <a href={safeUrl} target="_blank" rel="noreferrer noopener">
-                        {entry.title}
-                      </a>
-                    ) : (
-                      entry.title
-                    )}
-                  </h3>
-                  <p>{entry.summary}</p>
-                  {entry.query && <span className="library-query">searched: {entry.query}</span>}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
     </div>
   );
 }
@@ -1619,6 +1663,7 @@ function WorldTab({
 
 export function SidePanel({
   snapshot,
+  slug,
   activeTab,
   onTabChange,
   open,
@@ -1641,6 +1686,12 @@ export function SidePanel({
     bodyRef.current?.scrollTo({ top: 0 });
   }, [activeTab]);
 
+  const visibleTabs = snapshot.eyesEnabled === false ? TABS.filter((tab) => tab.id !== 'eyes') : TABS;
+
+  useEffect(() => {
+    if (activeTab === 'eyes' && snapshot.eyesEnabled === false) onTabChange('mind');
+  }, [activeTab, snapshot.eyesEnabled, onTabChange]);
+
   return (
     <aside className={`panel${open ? ' open' : ''}`} aria-label="Field notes" inert={!open}>
       <div className="panel-head">
@@ -1650,7 +1701,7 @@ export function SidePanel({
         </button>
       </div>
       <nav className="tabs" role="tablist" aria-label="Field notes">
-        {TABS.map((tab) => (
+        {visibleTabs.map((tab) => (
           <button
             key={tab.id}
             type="button"
@@ -1666,15 +1717,15 @@ export function SidePanel({
         ))}
       </nav>
       <div className="tab-body" ref={bodyRef} role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
-        {activeTab === 'mind' && <MindTab snapshot={snapshot} />}
+        {activeTab === 'mind' && <MindTab snapshot={snapshot} slug={slug} active={open} />}
         {activeTab === 'journal' && <JournalTab snapshot={snapshot} onToggleReaction={onToggleReaction} />}
         {activeTab === 'projects' && <ProjectsTab snapshot={snapshot} />}
         {activeTab === 'artifacts' && (
           <ArtifactsTab snapshot={snapshot} onOpenArtifact={onOpenArtifact} onToggleReaction={onToggleReaction} />
         )}
-        {activeTab === 'atelier' && <AtelierTab snapshot={snapshot} onOpenCreation={onOpenCreation} />}
+        {activeTab === 'atelier' && <AtelierTab snapshot={snapshot} onOpenCreation={onOpenCreation} active={open} />}
         {activeTab === 'world' && <WorldTab snapshot={snapshot} onFocusPoint={onFocusPoint} onEnterDream={onEnterDream} />}
-        {activeTab === 'eyes' && <EyesTab snapshot={snapshot} />}
+        {activeTab === 'eyes' && snapshot.eyesEnabled !== false && <EyesTab snapshot={snapshot} />}
         {activeTab === 'visitors' && (
           <VisitorsTab snapshot={snapshot} onOpenNote={onOpenNote} onOpenOffering={onOpenOffering} />
         )}

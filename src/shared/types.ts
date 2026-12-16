@@ -892,6 +892,8 @@ export interface WorldSnapshot {
   siteName: string;
   ownerName: string;
   proposalsEnabled: boolean;
+  /** Whether the eyes/vision sidecar is active for this clearing. */
+  eyesEnabled?: boolean;
   slug?: string;
   apiBase?: string;
   deploymentMode?: 'single' | 'multi';
@@ -951,7 +953,6 @@ export interface WorldSnapshot {
   thoughts: Thought[];
   creations: Creation[];
   liveAtelier: LiveAtelierState | null;
-  library: LibraryEntry[];
   growth: GrowthInfo | null;
   gaze: GazeFrame[];
   proposals: CoreProposal[];

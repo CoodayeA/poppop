@@ -526,6 +526,16 @@ export async function buildApp(target: Runtime | ClearingManager) {
       }
     });
 
+    app.get(`${prefix}/library`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        reply.header('cache-control', 'no-store');
+        return runtime.getLibrary();
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
     app.get(`${prefix}/journal`, async (request, reply) => {
       try {
         const { runtime } = resolveClearing(slugOf(request), currentUser(request));
