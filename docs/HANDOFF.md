@@ -556,8 +556,7 @@ BASE_URL=https://poppop.itsmecody.com pnpm smoke:ui
 target, instrument, toggle, and trigger→effect `rule` traits: `hit | fire | use | toggle | reset`
 → `score | sound | burst | emit | light | message`), named `parts`, a `collider`, persisted `state`,
 `createdBy` and `source`. Shared definitions live in `src/shared/interactive.ts`; server validation
-and deterministic prompt inference (`inferTraitsFromPrompt`) live in `src/server/creator-runtime.ts`
-(`src/server/creation-runtime.ts`).
+and deterministic prompt inference (`inferTraitsFromPrompt`) live in `src/server/creation-runtime.ts`.
 
 **Server-authoritative runtime** (`CreationWorld` in `src/server/creation-runtime.ts`):
 
