@@ -1033,6 +1033,10 @@ export class WorldScene {
   setGazeMode(mode: GazeMode | null): void {
     if (mode !== null) this.leaveHome();
     this.gazeMode = mode;
+    // Headless software-GL captures: shadow-map rendering every frame is the main cost.
+    // Drop shadows + pixel ratio while a gaze capture is active; restore on exit.
+    this.sunLight.castShadow = mode === null;
+    this.renderer.setPixelRatio(mode === null ? this.basePixelRatio : 0.75);
     this.overheadLayer.setHidden(mode !== null);
     this.controls.enabled = mode === null;
     if (mode === 'wide') {
@@ -1300,6 +1304,7 @@ export class WorldScene {
 
   /** Steps pixel ratio / shadow resolution down on slow frames, back up when headroom returns. */
   private updateAdaptiveQuality(dt: number): void {
+    if (this.gazeMode !== null) return;
     this.frameEmaMs = this.frameEmaMs * 0.95 + dt * 1000 * 0.05;
     this.qualityFrames += 1;
     if (this.qualityFrames < 90) return;

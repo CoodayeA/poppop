@@ -129,21 +129,29 @@ export class GazeService {
         await page.waitForTimeout(2_000);
         const fileName = `gaze-${Date.now()}-${view.angle}.jpg`;
         const absolute = path.join(this.gazeDir, fileName);
-        let image: Buffer;
-        try {
-          await page.evaluate(() => {
+        let image: Buffer | null = null;
+        await page
+          .evaluate(() => {
             window.requestAnimationFrame = () => 0;
-          });
-          await page.waitForTimeout(300);
-          image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 60_000, animations: 'disabled' });
-        } catch {
+          })
+          .catch(() => undefined);
+        await page.waitForTimeout(300);
+        try {
           const cdp = await page.context().newCDPSession(page);
           try {
-            const shot = (await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 82 })) as { data: string };
+            const shot = (await Promise.race([
+              cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 82, fromSurface: false }),
+              new Promise<never>((_, reject) => setTimeout(() => reject(new Error('cdp capture timeout')), 60_000)),
+            ])) as { data: string };
             image = Buffer.from(shot.data, 'base64');
           } finally {
             await cdp.detach().catch(() => undefined);
           }
+        } catch {
+          image = null;
+        }
+        if (!image) {
+          image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 60_000, animations: 'disabled' });
         }
         atomicWriteFile(absolute, image);
         captures.push({ angle: view.angle, caption: view.caption, filePath: path.posix.join('gaze', fileName) });
