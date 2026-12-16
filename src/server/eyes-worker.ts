@@ -89,7 +89,7 @@ async function handleCaptureIsolated(body: Record<string, unknown>) {
   const instance = await getBrowser();
   const captures: { angle: string; caption: string; jpegBase64: string }[] = [];
   for (const angle of angles) {
-    const page = await instance.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+    const page = await instance.newPage({ viewport: { width: 1024, height: 640 }, deviceScaleFactor: 1 });
     try {
       await page.goto(`${TARGET_URL}${pathPrefix}/?gaze=${encodeURIComponent(angle)}`, {
         waitUntil: 'domcontentloaded',
@@ -99,7 +99,8 @@ async function handleCaptureIsolated(body: Record<string, unknown>) {
       // is the reliable readiness signal — visibility checks flake under swiftshader layout churn.
       await page.waitForSelector('.world-wrap[data-ready="true"]', { state: 'attached', timeout: 90_000 });
       await page.waitForTimeout(2_000);
-      const image = await page.screenshot({ type: 'jpeg', quality: 82 });
+      // Software-GL framebuffer readback is slow; the 30s default times out on a live 3D scene.
+      const image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 120_000, animations: 'disabled' });
       captures.push({
         angle,
         caption: DEFAULT_CAPTIONS[angle] ?? 'A look at the clearing.',

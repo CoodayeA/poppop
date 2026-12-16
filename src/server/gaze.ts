@@ -72,7 +72,7 @@ export class GazeService {
   private async captureViaSidecar(pathPrefix = ''): Promise<GazeCapture[]> {
     const controller = new AbortController();
     // Sidecar captures queue across clearings and software-GL page loads are slow; 90s was too tight.
-    const timeout = setTimeout(() => controller.abort(), 300_000);
+    const timeout = setTimeout(() => controller.abort(), 600_000);
     try {
       const response = await fetch(`${this.config.eyesServiceUrl}/capture`, {
         method: 'POST',
@@ -118,7 +118,7 @@ export class GazeService {
     await mkdir(this.gazeDir, { recursive: true });
     const captures: GazeCapture[] = [];
     for (const view of VIEWS) {
-      const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
+      const page = await browser.newPage({ viewport: { width: 1024, height: 640 }, deviceScaleFactor: 1 });
       try {
         await page.goto(`${this.baseUrl}${pathPrefix}/?gaze=${encodeURIComponent(view.angle)}`, {
           waitUntil: 'domcontentloaded',
@@ -129,7 +129,7 @@ export class GazeService {
         await page.waitForTimeout(2_000);
         const fileName = `gaze-${Date.now()}-${view.angle}.jpg`;
         const absolute = path.join(this.gazeDir, fileName);
-        const image = await page.screenshot({ type: 'jpeg', quality: 82 });
+        const image = await page.screenshot({ type: 'jpeg', quality: 82, timeout: 120_000, animations: 'disabled' });
         atomicWriteFile(absolute, image);
         captures.push({ angle: view.angle, caption: view.caption, filePath: path.posix.join('gaze', fileName) });
       } catch (error) {
