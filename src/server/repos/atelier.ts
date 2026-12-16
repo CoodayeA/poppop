@@ -125,8 +125,8 @@ export function createCreationRecord(db: Db, input: CreationWriteInput): Creatio
   const colliderJson = input.collider ? JSON.stringify(input.collider) : null;
   const stateJson = JSON.stringify(input.state ?? {});
   const result = db.prepare(
-    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, version, status, created_by, source, traits_json, parts_json, collider_json, state_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, version, status, created_by, source, traits_json, parts_json, collider_json, state_json, behavior_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
   ).run(
     input.kind,
     input.title,

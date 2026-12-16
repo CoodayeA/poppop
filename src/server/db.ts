@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { inferTraitsFromPrompt, syncStateWithTraits, type CreationTrait } from '../shared/interactive';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
@@ -812,8 +813,48 @@ export const MIGRATIONS: string[] = [
   ALTER TABLE creation_versions ADD COLUMN traits_json TEXT NOT NULL DEFAULT '[]';
   ALTER TABLE creation_versions ADD COLUMN parts_json TEXT NOT NULL DEFAULT '{}';
   ALTER TABLE creation_versions ADD COLUMN collider_json TEXT;
+  ALTER TABLE creations ADD COLUMN behavior_version INTEGER NOT NULL DEFAULT 0;
   `,
 ];
+
+/**
+ * One-time upgrade for creations conjured before behaviour traits existed: infer playable traits
+ * from their title/description (and named shape parts) so old pieces like a "Bazooka" or
+ * "Floating crystal chime" become playable too. New creations record behaviour_version = 1 so a
+ * deliberately static object is never inferred later.
+ */
+export function backfillLegacyCreationBehaviors(db: Db): void {
+  const rows = db
+    .prepare('SELECT id, kind, title, description, data, traits_json FROM creations WHERE behavior_version = 0')
+    .all() as { id: number; kind: string; title: string; description: string; data: string; traits_json: string }[];
+  if (rows.length === 0) return;
+  const update = db.prepare(
+    'UPDATE creations SET traits_json = ?, parts_json = ?, state_json = ?, behavior_version = 1 WHERE id = ?',
+  );
+  for (const row of rows) {
+    let existing: CreationTrait[] = [];
+    try {
+      const parsed = JSON.parse(row.traits_json || '[]');
+      if (Array.isArray(parsed)) existing = parsed as CreationTrait[];
+    } catch {
+      existing = [];
+    }
+    const inferred = row.kind === 'web' ? { traits: [], parts: {}, collider: { type: 'sphere' as const, radius: 0.6 } } : inferTraitsFromPrompt(`${row.title} ${row.description}`);
+    const traits = existing.length > 0 ? existing : inferred.traits;
+    const parts: Record<string, { shape?: string }> = { ...inferred.parts };
+    if (row.kind === 'object') {
+      try {
+        const spec = JSON.parse(row.data) as { shapes?: { part?: string }[] };
+        for (const shape of spec.shapes ?? []) {
+          if (shape.part && !parts[shape.part]) parts[shape.part] = { shape: shape.part };
+        }
+      } catch {
+        // malformed old spec: ignore named parts
+      }
+    }
+    update.run(JSON.stringify(traits), JSON.stringify(parts), JSON.stringify(syncStateWithTraits(traits, {})), row.id);
+  }
+}
 
 export function migrate(db: Db): void {
   const current = Number((db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version);
@@ -835,6 +876,7 @@ export function setupDb(db: Db): Db {
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA busy_timeout = 5000');
   migrate(db);
+  backfillLegacyCreationBehaviors(db);
   return db;
 }
 

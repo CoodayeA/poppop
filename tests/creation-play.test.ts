@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
-import { openMemoryDb, type Db } from '../src/server/db';
+import { backfillLegacyCreationBehaviors, openMemoryDb, type Db } from '../src/server/db';
 import { Hub } from '../src/server/hub';
 import * as repo from '../src/server/repo';
 import { Runtime } from '../src/server/runtime';
@@ -794,5 +794,44 @@ describe('MCP agent surface', () => {
       expect.arrayContaining(['world_snapshot', 'conjure_object', 'spawn_creation', 'edit_creation', 'interact_creation', 'remix_creation', 'delete_creation']),
     );
     expect(testConfig().meshDailyAllowance).toBe(0);
+  });
+});
+
+describe('legacy creation backfill', () => {
+  it('infers playable traits for pre-trait creations once and leaves static pieces alone', () => {
+    const { runtime, db } = makeRuntime();
+    try {
+      const record = repo.createCreationRecord(db, {
+        kind: 'object',
+        title: 'Bazooka',
+        description: 'Conjured for the clearing by a visitor: "bazooka"',
+        accent: '#c98a3c',
+        anchor: { place: 'garden', offsetX: 0, offsetZ: 0 },
+        data: JSON.stringify(synthesizePrompt3D('bazooka').spec),
+      });
+      const statue = repo.createCreationRecord(db, {
+        kind: 'object',
+        title: 'A titan',
+        description: 'Conjured for the clearing by a visitor: "a titan"',
+        accent: '#c98a3c',
+        anchor: { place: 'garden', offsetX: 2, offsetZ: 0 },
+        data: JSON.stringify(synthesizePrompt3D('a titan').spec),
+      });
+      // Simulate rows created before the behaviour column existed.
+      db.prepare("UPDATE creations SET behavior_version = 0, traits_json = '[]', parts_json = '{}', state_json = '{}' WHERE id IN (?, ?)").run(record.id, statue.id);
+      backfillLegacyCreationBehaviors(db);
+      const gun = repo.getCreationRecord(db, record.id)!;
+      expect(gun.traits.some((trait) => trait.type === 'launcher')).toBe(true);
+      expect(gun.state.shots).toBe(0);
+      const plain = repo.getCreationRecord(db, statue.id)!;
+      expect(plain.traits).toEqual([]);
+      expect(plain.state).toEqual({ score: 0 });
+      // Renaming the static statue later does not silently grant it traits.
+      repo.updateCreationRecord(db, statue.id, { title: 'A lantern statue', description: 'now a lantern', accent: '#c98a3c', anchor: statue.anchor, data: statue.data });
+      expect(repo.getCreationRecord(db, statue.id)!.traits).toEqual([]);
+    } finally {
+      runtime.stop();
+      db.close();
+    }
   });
 });

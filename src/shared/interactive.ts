@@ -302,9 +302,9 @@ export function inferTraitsFromPrompt(rawPrompt: string): InferredBehavior {
   const traits: CreationTrait[] = [];
   const parts: CreationParts = {};
 
-  if (/\b(slingshot|slingshot|catapult|ballista|bow|cannon|launcher|pea ?shooter|bubble ?wand|confetti cannon|mortar|trebuchet)\b/i.test(lower)) {
+  if (/\b(slingshot|catapult|ballista|bow|cannon|bazooka|zooka|blaster|launcher|pea ?shooter|bubble ?wand|confetti cannon|mortar|trebuchet)\b/i.test(lower)) {
     const projectile = inferProjectile(prompt);
-    const isCannon = /\b(cannon|mortar)\b/i.test(lower);
+    const isCannon = /\b(cannon|mortar|bazooka|zooka|blaster)\b/i.test(lower);
     const isCatapult = /\b(catapult|trebuchet)\b/i.test(lower);
     const isBow = /\bbow\b/i.test(lower);
     const isWand = /\b(bubble|confetti) ?wand\b/i.test(lower);
