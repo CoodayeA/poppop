@@ -18,6 +18,8 @@ import {
   MAX_WORLD_Y,
   MIN_WORLD_Y,
   PLACE_IDS,
+  MAX_WISH_MESSAGE,
+  VISITOR_WISH_KINDS,
 } from '../shared/catalog';
 import { assertSameOrigin, registerAuthRoutes, resolveSessionUser } from './auth';
 import { testProviderConnection } from './brain/providers';
@@ -52,6 +54,12 @@ const offeringSchema = z.object({
     .regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'Must be a PNG, JPEG, or WebP image')
     .optional()
     .nullable(),
+});
+
+const wishSchema = z.object({
+  kind: z.enum(VISITOR_WISH_KINDS),
+  message: z.string().trim().max(MAX_WISH_MESSAGE).optional().nullable(),
+  name: z.string().trim().max(32).optional().nullable(),
 });
 
 const nudgeSchema = z.object({
@@ -977,6 +985,41 @@ export async function buildApp(target: Runtime | ClearingManager) {
           { key: actorKey, isCaretaker: isOwner },
         );
         return reply.code(201).send(note);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.get(`${prefix}/requests`, async (request, reply) => {
+      try {
+        const { runtime } = resolveClearing(slugOf(request), currentUser(request));
+        return repo.listVisitorRequests(runtime.db);
+      } catch (error) {
+        return sendRouteError(reply, error);
+      }
+    });
+
+    app.post(`${prefix}/requests`, async (request, reply) => {
+      assertSameOrigin(request, config);
+      const parsed = wishSchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: { code: 'invalid_wish', message: zodMessage(parsed.error) } });
+      }
+      try {
+        const user = currentUser(request);
+        const { runtime, isOwner } = resolveClearing(slugOf(request), user);
+        const actorKey = user ? `user:${user.id}` : `ip:${runtime.hashActorIp(request.ip)}`;
+        const wish = runtime.createWish(
+          {
+            kind: parsed.data.kind,
+            message: parsed.data.message ?? undefined,
+            name: parsed.data.name || user?.displayName || undefined,
+          },
+          request.ip,
+          new Date(),
+          { key: actorKey, isCaretaker: isOwner },
+        );
+        return reply.code(201).send(wish);
       } catch (error) {
         return sendRouteError(reply, error);
       }

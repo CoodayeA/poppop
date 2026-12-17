@@ -220,6 +220,12 @@ export class MockBrain implements Brain {
       : !kinds.includes('chime') ? { action: 'make', kind: 'chime', name: 'shell chime', spot: 'windowsill' }
       : null;
 
+    // Answer the newest open wish, so wishes visibly come true in mock mode too.
+    const wishMatch = input.visitorRequests ? /#(\d+) \((\w+)\)/.exec(input.visitorRequests) : null;
+    const wish: WakeResponse['wish'] = wishMatch
+      ? { request_id: Number(wishMatch[1]), reply: `I thought about your ${wishMatch[2]} wish all morning. Here is my answer, small but sincere.` }
+      : null;
+
     return {
       data: {
         mood,
@@ -235,6 +241,7 @@ export class MockBrain implements Brain {
         make,
         wonder,
         decorate,
+        wish,
       },
       usage: { inputTokens: 0, outputTokens: 0 },
     };

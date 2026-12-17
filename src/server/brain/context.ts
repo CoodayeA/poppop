@@ -54,6 +54,26 @@ export interface AssembledReflection {
   prompts: BrainPrompts;
 }
 
+function ageLabel(fromIso: string, nowMs: number): string {
+  const minutes = Math.max(0, Math.round((nowMs - Date.parse(fromIso)) / 60_000));
+  if (!Number.isFinite(minutes) || minutes < 60) return 'just now';
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours}h ago`;
+  return `${Math.round(hours / 24)}d ago`;
+}
+
+/** Compact text of the newest open visitor wishes (at most 5), or undefined when none wait. */
+export function describeVisitorRequestsForWake(db: Db, nowMs: number): string | undefined {
+  const open = repo.listOpenVisitorRequests(db, 5);
+  if (open.length === 0) return undefined;
+  // Visitor text sits inside an untrusted block: flatten it and strip angle brackets so it can never close the tag.
+  const clean = (text: string) => text.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
+  const lines = open.map(
+    (w) => `- #${w.id} (${w.kind}) ${clean(w.visitorName)}: ${JSON.stringify(clean(w.message))} (${ageLabel(w.createdAt, nowMs)})`,
+  );
+  return `Visitors have left wishes for you:\n${lines.join('\n')}`;
+}
+
 export function worldPhase(hour: number): WakeInput['phase'] {
   if (hour < 5) return 'night';
   if (hour < 8) return 'dawn';
@@ -260,6 +280,7 @@ export function assembleWakeContext(params: {
       visitorName: l.visitorName,
       message: l.message,
     })),
+    visitorRequests: describeVisitorRequestsForWake(db, now.getTime()),
   };
 
   const system = buildWakeSystemPrompt(input);

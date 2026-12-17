@@ -15,6 +15,7 @@ import {
   LEG_TYPES,
   MAX_CREATION_OFFSET,
   MAX_PLAN_ACTS,
+  MAX_WISH_REPLY,
   MAX_SKETCH_POINTS,
   MAX_SKETCH_STROKES,
   MAX_WORLD_COORD,
@@ -542,6 +543,14 @@ const wakeObjectSchema = z.object({
     ])
     .nullable()
     .optional(),
+  /** Answering one open visitor wish. Unknown or already-answered ids are ignored by the runtime. */
+  wish: z
+    .object({
+      request_id: z.coerce.number().int().positive(),
+      reply: clamped(MAX_WISH_REPLY),
+    })
+    .nullable()
+    .optional(),
 });
 
 /** Optional top-level wake blocks: a malformed one is dropped instead of failing the whole wake. */
@@ -561,6 +570,7 @@ const OPTIONAL_WAKE_BLOCKS = [
   'village_work',
   'sky',
   'world_law',
+  'wish',
 ] as const satisfies readonly (keyof typeof wakeObjectSchema.shape)[];
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

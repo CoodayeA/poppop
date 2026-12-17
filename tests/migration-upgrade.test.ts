@@ -48,8 +48,8 @@ describe('behaviour backfill migration', () => {
 });
 
 describe('creation yaw migration', () => {
-  it('adds a nullable anchor_yaw column as the latest migration', () => {
-    expect(MIGRATIONS[MIGRATIONS.length - 1].trim()).toBe('ALTER TABLE creations ADD COLUMN anchor_yaw REAL;');
+  it('adds a nullable anchor_yaw column as its own migration', () => {
+    expect(MIGRATIONS.some((m) => m.trim() === 'ALTER TABLE creations ADD COLUMN anchor_yaw REAL;')).toBe(true);
     const db = openMemoryDb();
     try {
       const columns = db.prepare('PRAGMA table_info(creations)').all() as { name: string; type: string; notnull: number }[];
@@ -64,8 +64,9 @@ describe('creation yaw migration', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'poppop-yaw-'));
     try {
       const early = new DatabaseSync(path.join(dir, 'poppop.db'));
-      for (const migration of MIGRATIONS.slice(0, -1)) early.exec(migration);
-      early.exec(`PRAGMA user_version = ${MIGRATIONS.length - 1}`);
+      const yawIndex = MIGRATIONS.findIndex((m) => m.includes('anchor_yaw'));
+      for (const migration of MIGRATIONS.slice(0, yawIndex)) early.exec(migration);
+      early.exec(`PRAGMA user_version = ${yawIndex}`);
       early
         .prepare(
           `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, version, status, created_at, updated_at)
@@ -83,6 +84,19 @@ describe('creation yaw migration', () => {
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('visitor wishes migration', () => {
+  it('creates the visitor_requests table as the latest migration', () => {
+    expect(MIGRATIONS[MIGRATIONS.length - 1]).toContain('CREATE TABLE visitor_requests');
+    const db = openMemoryDb();
+    try {
+      const columns = (db.prepare('PRAGMA table_info(visitor_requests)').all() as { name: string }[]).map((c) => c.name);
+      expect(columns).toEqual(['id', 'created_at', 'visitor_name', 'visitor_key', 'kind', 'message', 'status', 'reply', 'fulfilled_at']);
+    } finally {
+      db.close();
     }
   });
 });
