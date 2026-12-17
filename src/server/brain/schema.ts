@@ -287,6 +287,12 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
     accent_color: hexColor.optional(),
   }),
   z.object({
+    action: z.literal('grow_settlement'),
+    feature_id: z.coerce.number().int().positive(),
+    buildings: z.coerce.number().int().min(1).max(8).optional(),
+    note: clampedText(200).optional(),
+  }),
+  z.object({
     action: z.literal('spawn_companion'),
     name: clamped(32),
     species: clamped(48, 2),

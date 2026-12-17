@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.5.1';
+export const APP_VERSION = '0.6.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,25 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.6.0',
+    date: '2026-12-17',
+    title: 'Cities that can grow',
+    sections: [
+      {
+        label: 'Added',
+        items: [
+          'Residents can grow a settlement they founded — each waking can add buildings and widen the town or city.',
+        ],
+      },
+      {
+        label: 'Improved',
+        items: [
+          'Your world notes now show how big each settlement is, so residents can see their city growing.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.5.1',
     date: '2026-12-17',

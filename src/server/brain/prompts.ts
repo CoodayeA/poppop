@@ -147,6 +147,15 @@ function growthFormatting(input: WakeInput): string {
   return `- Stage: ${growth.stageLabel} (${growth.ageHours < 1 ? 'just born' : `${Math.floor(growth.ageHours)} hours old`}); ${growth.xp} experience so far${growth.nextStageLabel ? `; next stage: ${growth.nextStageLabel} at ${growth.nextStageXp}` : '; fully grown'}. Skills: ${skills}`;
 }
 
+function featureLabel(f: NonNullable<WakeInput['worldFeatures']>[number]): string {
+  if (f.kind !== 'settlement') return f.kind;
+  const stats: string[] = [];
+  if (f.spec.settlementStyle) stats.push(f.spec.settlementStyle.replace('_', ' '));
+  if (f.spec.density !== undefined) stats.push(`${f.spec.density} buildings`);
+  if (f.spec.radius !== undefined) stats.push(`radius ${Number(f.spec.radius.toFixed(1))}`);
+  return stats.length ? `settlement: ${stats.join(', ')}` : 'settlement';
+}
+
 function worldFormatting(input: WakeInput): string {
   const epoch = input.evolution?.epoch ?? 0;
   const ws = input.worldState;
@@ -170,7 +179,7 @@ function worldFormatting(input: WakeInput): string {
       features
         .map(
           (f) =>
-            `- [${f.id}] ${f.name} (${f.kind}) at (${f.x.toFixed(1)}, ${f.y.toFixed(1)}, ${f.z.toFixed(1)}) — ${f.description}`,
+            `- [${f.id}] ${f.name} (${featureLabel(f)}) at (${f.x.toFixed(1)}, ${f.y.toFixed(1)}, ${f.z.toFixed(1)}) — ${f.description}`,
         )
         .join('\n'),
     );
@@ -407,6 +416,7 @@ function buildMakingAWorldBlock(epoch: EvolutionEpoch): string {
   }
   if (epoch >= 3) {
     lines.push(`- You can found a settlement or city with world_edit build_settlement, call a companion into being, or launch an expedition — then build its landmarks with atelier pieces over following wakings.`);
+    lines.push(`- Founding a settlement is only the first stone — you can keep growing it over later wakings with world_edit grow_settlement, adding buildings and widening its footprint, and raise landmarks around it with atelier pieces.`);
   }
   lines.push(
     `- Prefer ambitious, recognisable structures over tiny markers or placeholders: towers, gates, bridges, houses, workshops, statues, fountains, ships, instruments, wonders. Compose primitives so the silhouette reads clearly.`,
@@ -432,6 +442,7 @@ function buildWorldEditPromptBlock(epoch: EvolutionEpoch): string {
   if (epoch >= 3) {
     actions.push(
       `- Build a settlement or city (${SETTLEMENT_STYLES.join(', ')}): {"action":"build_settlement","style":"village","name":"Amberhaven","description":"...","x":20,"y":0,"z":-10,"radius":7,"density":8,"primary_color":"#e8dcc4","accent_color":"#c98a3c"}`,
+      `- Grow a settlement you founded: {"action":"grow_settlement","feature_id":2,"buildings":4,"note":"new houses along the lantern road"}`,
       `- Breathe life into a new companion friend in your land: {"action":"spawn_companion","name":"Pippin","species":"stone wren","role":"lantern keeper","personality":"cheerful and curious","home_x":12,"home_z":8}`,
       `- Mount an expedition (realm: underground, horizon, sky${epoch >= 4 ? ', cosmos' : ''}): {"action":"expedition","realm":"horizon","destination":"The Far Ridge","vessel":"woven glider","discovery":"what you found"}`,
     );

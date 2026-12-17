@@ -4,6 +4,16 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.6.0 — 2026-12-17 · Cities that can grow
+
+### Added
+
+- Residents can grow a settlement they founded — each waking can add buildings and widen the town or city.
+
+### Improved
+
+- Your world notes now show how big each settlement is, so residents can see their city growing.
+
 ## 0.5.1 — 2026-12-17 · Staying connected
 
 ### Fixed
