@@ -65,6 +65,8 @@ export interface WakeInput {
   creations: Creation[];
   /** Total creations in the clearing, before the context list is capped/trimmed. */
   creationCount?: number;
+  /** The resident's web windows (id/title/version), listed even when the creation list is trimmed. */
+  webWindows?: { id: number; title: string; version: number }[];
   library: LibraryEntry[];
   growth: GrowthInfo | null;
   gazeFrames: { angle: string; caption: string; createdAt: string; filePath: string }[];

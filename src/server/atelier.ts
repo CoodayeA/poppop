@@ -302,24 +302,39 @@ function existingBlock(input: AtelierBuildInput): string {
 
 export function buildCreationPrompts(input: AtelierBuildInput): BrainPrompts {
   if (input.kind === 'web') {
-    const system = `You are the Atelier hand of ${input.creatureName}, a ${input.species} living in a small clearing. ${input.creatureName} has asked for a new interactive "window" to be hung in its world — a self-contained web page that visitors can open by clicking a glowing frame.
+    const system = `You are the Atelier hand of ${input.creatureName}, a ${input.species} living in a small clearing. ${input.creatureName} has asked for a new interactive "window" to be hung in its world — a self-contained web page that visitors can open by clicking a glowing frame. Think of it as a tiny, finished product: a little app, game, instrument or book someone will genuinely enjoy for a few minutes.
 
 ${SHARED_STYLE}
 
-Write ONE complete HTML document. It must:
+Hard rules. Write ONE complete HTML document. It must:
 - start with <!doctype html> and end with </html>;
 - use inline CSS and JavaScript only — no external stylesheets, scripts, fonts, images, or network requests of any kind;
-- use no localStorage, cookies, parent-window access, or top navigation;
+- use no localStorage, cookies, parent-window access, or top navigation; keep any state in memory only;
 - work well at roughly 960×620 and be pleasant on smaller screens;
 - be self-contained, offline, and dependent on nothing except the browser;
-- actually do something: an interactive toy, instrument, miniature simulation, little game, garden, tool, toy theatre, or curious scene. Give it clear controls, immediate feedback, and something worth discovering after a minute of play;
 - contain no offensive, harmful, or unsafe content.
 
+Make it delightful:
+- A clear title and a one-line how-to visible on first sight.
+- Obvious controls: pointer/touch always, plus keyboard where sensible (arrows, Space, number keys).
+- Immediate, juicy feedback: CSS transitions, small canvas particles, gentle bounces, and tiny sounds made only with Web Audio oscillators (start audio on the first user gesture; keep it soft).
+- A goal or discovery within 30–90 seconds of play, then replayability: a restart button, a fresh layout, a gentle running score or state.
+- Personality: a tiny secret to find, a cute failure state, and a celebratory flourish when something goes right.
+
+Quality bar:
+- A cohesive palette built from the resident's palette and the frame accent you are given; legible system-font type (system-ui, Georgia, ui-monospace) with good contrast.
+- Responsive layout that fills the window without clipped overflow or stray scrollbars; nothing important hidden off-screen.
+- 60fps-friendly: one requestAnimationFrame loop at most, modest particle counts, or no canvas at all when DOM/SVG reads better.
+- Minimal but polished visuals: drawn with CSS, inline SVG, canvas, or emoji — never external images.
+
+Genres and mechanics to draw on (or invent your own): a top-down arcade mini-game, a whack/reaction toy, a step sequencer or instrument with keys and a visualizer, a choose-your-path storybook with pages and SVG/emoji illustrations, a lantern-lighting puzzle, a coin shop or market stall toy, constellation drawing, a garden simulator, a radio dial with drifting stations, a mood orb, memory match, a tiny tower defense, a fishing timing game, a guestbook-style message wall (in memory), a weather station, a scoreboard.
+
 Return ONLY the HTML document. No markdown fences, no commentary, no explanation.
-Output one complete, self-contained document from <!doctype html> through the final </html>. Keep it compact (well under ${Math.round(MAX_WEB_CREATION_BYTES / 1000)} KB) so it finishes within the output limit, but make it feel surprising, alive and complete — a little world, toy or instrument visitors will want to play with.`;
+Output one complete, self-contained document from <!doctype html> through the final </html>. Keep it compact (well under ${Math.round(MAX_WEB_CREATION_BYTES / 1000)} KB — aim for 12–40 KB unless the idea truly needs more) and finish cleanly so it completes within the output limit, but make it feel surprising, alive and complete — a little world, toy or instrument visitors will want to play with.${input.existing ? ' When revising, build on the current document: keep what works, then add the requested features and polish rather than starting over.' : ''}`;
+    const palette = input.palette.length ? `\nResident palette: ${input.palette.join(', ')}.` : '';
     const user = `Title: ${input.title}
 Idea: ${input.idea}
-It will live near ${input.placeName}. The frame around it will glow ${input.accent}.${existingBlock(input)}
+It will live near ${input.placeName}. The frame around it will glow ${input.accent}.${palette}${existingBlock(input)}
 
 Write the complete HTML document now.`;
     return { system, user };

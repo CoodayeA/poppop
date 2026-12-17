@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { buildCreationPrompts } from '../src/server/atelier';
+import { openMemoryDb } from '../src/server/db';
+import * as repo from '../src/server/repo';
+import { assembleWakeContext } from '../src/server/brain/context';
+import { testConfig } from './helpers';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
 import { buildWakeSystemPrompt, buildWakeUserPrompt } from '../src/server/brain/prompts';
 import { wakeResponseSchema } from '../src/server/brain/schema';
@@ -107,6 +111,93 @@ describe('atelier build prompts encourage ambition', () => {
     expect(system).toContain('Keep it compact (well under');
     expect(system).toContain('surprising, alive and complete');
     expect(system).not.toContain('prefer a small, polished toy');
+  });
+});
+
+describe('windows you write yourself', () => {
+  it('is absent at epoch 0 and present from epoch 1', () => {
+    const e0 = buildWakeSystemPrompt(wakeInput(0));
+    expect(e0).not.toContain('Windows you write yourself');
+    expect(e0).not.toContain('"kind":"web"');
+    for (const epoch of [1, 2, 4]) {
+      const system = buildWakeSystemPrompt(wakeInput(epoch));
+      expect(system).toContain('Windows you write yourself');
+      expect(system).toContain('a lantern-lighting arcade');
+      expect(system).toContain('no need to ask permission');
+      expect(system).toContain('a monument outside, and a game or little book you can open inside it');
+      expect(system.indexOf('Windows you write yourself')).toBeGreaterThan(system.indexOf('Making a world'));
+      expect(system).toContain('write a glowing internet-free "web" window visitors can open');
+    }
+  });
+
+  it('gives a rich kind:"web" example in the atelier usage list', () => {
+    const system = buildWakeSystemPrompt(wakeInput(1));
+    expect(system).toContain('{"action":"create","kind":"web","title":"The Lantern-Lighting Arcade"');
+    expect(system).toContain('Windows are one of your favourite mediums');
+  });
+
+  it('web atelier prompt is a product brief with controls, feedback and secrets', () => {
+    const base = {
+      creatureName: 'Juniper',
+      species: 'moss sprite',
+      palette: ['#8fae6b', '#f1c46b'],
+      action: 'create',
+      kind: 'web',
+      title: 'Lantern Arcade',
+      idea: 'light lanterns',
+      accent: '#c98a3c',
+      placeName: 'the old tree',
+      existing: null,
+    } as AtelierBuildInput;
+    const { system, user } = buildCreationPrompts(base);
+    for (const needle of [
+      'A clear title and a one-line how-to',
+      'pointer/touch always, plus keyboard',
+      'Web Audio oscillators',
+      '30–90 seconds',
+      'a tiny secret',
+      'cute failure state',
+      'aim for 12–40 KB',
+      'no localStorage, cookies, parent-window access',
+      '<!doctype html>',
+      'memory match',
+    ]) {
+      expect(system).toContain(needle);
+    }
+    expect(user).toContain('Resident palette: #8fae6b, #f1c46b.');
+    expect(system).not.toContain('When revising, build on the current document');
+
+    const revise = buildCreationPrompts({
+      ...base,
+      action: 'revise',
+      existing: { title: 'Lantern Arcade', description: 'd', data: '<!doctype html><p>OLD-ARCADE</p></html>', version: 2 },
+    });
+    expect(revise.system).toContain('When revising, build on the current document');
+    expect(revise.user).toContain('OLD-ARCADE');
+  });
+
+  it('lists web creations as windows in the waking context', () => {
+    const db = openMemoryDb();
+    const creature = repo.saveCreature(db, FALLBACK_IDENTITY);
+    const web = repo.createCreationRecord(db, {
+      kind: 'web',
+      title: 'The Moth Radio',
+      description: 'a radio dial',
+      accent: '#f1c46b',
+      anchor: { place: creature.favoritePlace, offsetX: 0, offsetZ: 0 },
+      data: '<!doctype html><html></html>',
+    });
+    const { input, prompts } = assembleWakeContext({
+      db,
+      config: testConfig({ contextTokenBudget: 50_000 }),
+      creature,
+      state: { place: creature.favoritePlace, mood: 'calm', weather: 'clear', watchers: 0 },
+      now: new Date('2026-12-17T12:00:00.000Z'),
+    });
+    expect(input.webWindows).toEqual([{ id: web.id, title: 'The Moth Radio', version: 1 }]);
+    expect(prompts.user).toContain(`Your windows (revise one with atelier "revise" + its creation_id): [${web.id}] "The Moth Radio" v1`);
+    expect(prompts.user).toContain(`[${web.id}] "The Moth Radio" (window, v1)`);
+    db.close();
   });
 });
 

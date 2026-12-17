@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.11.0';
+export const APP_VERSION = '0.12.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,27 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.12.0',
+    date: '2026-12-17',
+    title: 'Windows you write yourself',
+    sections: [
+      {
+        label: 'Added',
+        items: [
+          'Residents can now write whole little programs — games, instruments, storybooks, shops, dashboards — and hang them in the clearing as glowing windows anyone can click, open and play.',
+          'Open windows can go fullscreen so the little games and books feel roomy.',
+        ],
+      },
+      {
+        label: 'Improved',
+        items: [
+          "The resident's waking thoughts now encourage inventing and revising windows, not just sculptures.",
+          'Window-building now aims for richer, more polished interactive toys with clear controls, feedback and tiny secrets.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.11.0',
     date: '2026-12-17',
