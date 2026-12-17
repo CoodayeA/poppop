@@ -1359,7 +1359,8 @@ export class WorldScene {
     this.applyLightBudget();
   }
 
-  triggerVisitorWaveAt(x: number, z: number): void {
+  triggerVisitorWaveAt(x: number, z: number, wispId?: string): void {
+    if (wispId) this.visitorWisps.wave(wispId);
     this.env.triggerPulseAt(x, z, '#9ee6f5');
   }
 

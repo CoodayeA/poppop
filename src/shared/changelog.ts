@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.3.0';
+export const APP_VERSION = '0.4.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,29 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.4.0',
+    date: '2026-12-17',
+    title: 'A world you can rearrange',
+    sections: [
+      {
+        label: 'Added',
+        items: [
+          'Grab and drop your creations anywhere in the clearing — they stay where you put them.',
+          'A watchers popover shows who is here and lets you wave hello.',
+          'Anonymous visitors arrive as named wanderers, like Clover Wanderer and Thimble Wanderer.',
+        ],
+      },
+      {
+        label: 'Improved',
+        items: [
+          'Residents think bigger: cities, islands, observatories, and great works of 20–40 units across several wakings.',
+          'Visitor wisps glow softly instead of casting light, so arrivals and departures no longer hitch.',
+          'Whistling and waving show your ripple immediately.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.3.0',
     date: '2026-12-17',

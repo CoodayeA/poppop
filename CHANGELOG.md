@@ -4,6 +4,20 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.4.0 — 2026-12-17 · A world you can rearrange
+
+### Added
+
+- Grab and drop your creations anywhere in the clearing — they stay where you put them.
+- A watchers popover shows who is here and lets you wave hello.
+- Anonymous visitors arrive as named wanderers, like Clover Wanderer and Thimble Wanderer.
+
+### Improved
+
+- Residents think bigger: cities, islands, observatories, and great works of 20–40 units across several wakings.
+- Visitor wisps glow softly instead of casting light, so arrivals and departures no longer hitch.
+- Whistling and waving show your ripple immediately.
+
 ## 0.3.0 — 2026-12-17 · A calmer, brighter clearing
 
 ### Improved

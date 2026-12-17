@@ -33,7 +33,7 @@ interface WorldCanvasProps {
   cameraMode?: CameraMode;
   whistleSeq?: number;
   visitors?: VisitorWisp[];
-  waveEvent?: { x: number; z: number; seq: number } | null;
+  waveEvent?: { x: number; z: number; seq: number; id?: string } | null;
   onSelectDreamBubble?: () => void;
   onDreamChime?: (count: number) => void;
   onSelectPet?: () => void;
@@ -255,7 +255,7 @@ export function WorldCanvas({
   }, [visitors]);
 
   useEffect(() => {
-    if (waveEvent) sceneRef.current?.triggerVisitorWaveAt(waveEvent.x, waveEvent.z);
+    if (waveEvent) sceneRef.current?.triggerVisitorWaveAt(waveEvent.x, waveEvent.z, waveEvent.id);
   }, [waveEvent]);
 
   useEffect(() => {
