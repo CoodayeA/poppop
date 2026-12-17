@@ -8,7 +8,7 @@ import { injectCreationHeartbeat, validateCreation, validateObjectCreation, vali
 import { getGrowthInfo, normalizeSkills, awardSkills, stageForXp } from '../src/server/growth';
 import type { Brain, BrainPrompts, CoreProposalBuildInput, ReflectionInput, WakeInput } from '../src/server/brain/types';
 import type { Identity, ReflectionResponse, WakeResponse } from '../src/shared/types';
-import { MAX_OBJECT_SHAPES } from '../src/shared/catalog';
+import { MAX_OBJECT_SHAPES, xpForLevel } from '../src/shared/catalog';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
 import { buildApp } from '../src/server/server';
 import { makeRuntime, testConfig, validIdentity } from './helpers';
@@ -227,24 +227,26 @@ describe('creations repository', () => {
 describe('growth', () => {
   it('moves through life stages as experience accumulates', () => {
     expect(stageForXp(0).stage).toBe('hatchling');
-    expect(stageForXp(30).stage).toBe('young');
-    expect(stageForXp(120).stage).toBe('grown');
-    expect(stageForXp(400).stage).toBe('elder');
-    expect(stageForXp(1000).nextLabel).toBeNull();
+    expect(stageForXp(xpForLevel(4)).stage).toBe('fledgling');
+    expect(stageForXp(xpForLevel(10)).stage).toBe('young');
+    expect(stageForXp(xpForLevel(24)).stage).toBe('elder');
+    expect(stageForXp(xpForLevel(42)).stage).toBe('worldheart');
+    expect(stageForXp(xpForLevel(50) + 1000).nextLabel).toBeNull();
   });
 
   it('awards skills and reports the transition into a new stage', () => {
     const db = openMemoryDb();
     const creature = repo.saveCreature(db, FALLBACK_IDENTITY);
     const events: { kind: string; summary: string }[] = [];
-    const first = awardSkills(db, creature, { noticing: 10, expression: 10, making: 10 }, new Date().toISOString(), events);
-    expect(first.stage).toBe('young');
+    const first = awardSkills(db, creature, { noticing: 50, expression: 50, making: 50 }, new Date().toISOString(), events);
+    expect(first.stage).toBe('fledgling');
     expect(events.some((event) => event.kind === 'growth')).toBe(true);
     const info = getGrowthInfo(db)!;
-    expect(info.xp).toBe(30);
-    expect(info.skills.find((skill) => skill.id === 'noticing')?.xp).toBe(10);
+    expect(info.xp).toBe(150);
+    expect(info.level).toBe(4);
+    expect(info.skills.find((skill) => skill.id === 'noticing')?.xp).toBe(50);
     expect(normalizeSkills({ noticing: 5 }).making).toBe(0);
-    expect(info.stageLabel).toBe('Young');
+    expect(info.stageLabel).toBe('Fledgling');
     db.close();
   });
 });

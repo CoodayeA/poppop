@@ -869,6 +869,16 @@ export interface GrowthInfo {
   stageStartXp: number;
   nextStageXp: number | null;
   nextStageLabel: string | null;
+  /** Overall level on the 1..levelCap road, from total skill XP. */
+  level: number;
+  levelCap: number;
+  /** Total XP needed to reach the next level, or null at the cap. */
+  nextLevelXp: number | null;
+  xpIntoLevel: number;
+  /** XP between this level and the next (1 at the cap). */
+  xpForLevelSpan: number;
+  /** Level at which the next stage begins, or null at the final stage. */
+  nextStageLevel: number | null;
   ageHours: number;
   createdAt: string;
   skills: SkillInfo[];

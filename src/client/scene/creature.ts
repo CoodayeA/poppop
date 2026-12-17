@@ -6,9 +6,15 @@ import { canvasTexture, createBlobShadow, createGlowHalo, disposeObject3D, flatS
 const SIZE_SCALE: Record<string, number> = { tiny: 0.86, small: 1.0, medium: 1.13 };
 const GROWTH_SCALE: Record<GrowthStage, number> = {
   hatchling: 0.85,
-  young: 0.96,
-  grown: 1.08,
-  elder: 1.2,
+  fledgling: 0.89,
+  sprout: 0.93,
+  young: 0.97,
+  grown: 1.02,
+  wanderer: 1.07,
+  elder: 1.12,
+  sage: 1.16,
+  luminary: 1.2,
+  worldheart: 1.24,
 };
 
 interface BodyShape {

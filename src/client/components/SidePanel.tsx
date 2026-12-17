@@ -109,24 +109,37 @@ function safeExternalUrl(url: string | null): string | null {
 function GrowthMini({ snapshot }: { snapshot: WorldSnapshot }) {
   const growth = snapshot.growth;
   if (!growth) return null;
-  const hasNext = growth.nextStageXp !== null;
-  const span = hasNext ? Math.max(1, (growth.nextStageXp ?? 0) - growth.stageStartXp) : 1;
-  const pct = hasNext
-    ? Math.min(100, Math.max(0, ((growth.xp - growth.stageStartXp) / span) * 100))
-    : 100;
+  const atCap = growth.nextLevelXp === null;
+  const pct = atCap
+    ? 100
+    : Math.min(100, Math.max(0, (growth.xpIntoLevel / Math.max(1, growth.xpForLevelSpan)) * 100));
+  const toNext = atCap ? 0 : Math.max(0, (growth.nextLevelXp ?? 0) - growth.xp);
   return (
     <section className="panel-section growth-section">
       <div className="growth-head">
         <h2 className="eyebrow">Growing up</h2>
         <span className="stage-pill">{growth.stageLabel}</span>
       </div>
-      <div className="progress-track" aria-hidden="true">
+      <p className="growth-level">
+        <strong>Level {growth.level}</strong>
+        <span>
+          {atCap ? ` — the top of the road (Level ${growth.levelCap})` : ` · ${toNext} xp to Level ${growth.level + 1}`}
+        </span>
+      </p>
+      <div
+        className="progress-track"
+        role="progressbar"
+        aria-label={`Progress to Level ${Math.min(growth.levelCap, growth.level + 1)}`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+      >
         <i style={{ width: `${pct}%` }} />
       </div>
       <p className="growth-meta">
         {formatAge(growth.createdAt)} · {growth.xp} xp
-        {growth.nextStageLabel
-          ? ` · ${Math.max(0, (growth.nextStageXp ?? 0) - growth.xp)} to ${growth.nextStageLabel}`
+        {growth.nextStageLabel && growth.nextStageLevel !== null
+          ? ` · ${growth.nextStageLabel} at Level ${growth.nextStageLevel}`
           : ' · fully grown'}
       </p>
       <ul className="skill-grid">
