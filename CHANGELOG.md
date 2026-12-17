@@ -4,6 +4,16 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.19.0 — 2026-12-17 · A clear view, wherever she is
+
+### Fixed
+
+- On phones the opening view now looks around the resident for a clear line of sight: tall trees, settlements and great works no longer stand between the camera and her — it swings gently sideways instead.
+
+### Improved
+
+- Longer intro cards fade softly at the bottom while there is more story to scroll, so the lore no longer looks cut off on short phones.
+
 ## 0.18.0 — 2026-12-17 · A phone-first clearing
 
 ### Improved

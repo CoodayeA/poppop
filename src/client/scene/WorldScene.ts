@@ -45,7 +45,13 @@ import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } fro
 import { HOME_CAMERA, HOME_ORIGIN, HOME_TARGET, HomeInterior } from './home';
 import { localHourFloat } from '../lib/format';
 import { feelingEmoji } from '../lib/feelings';
-import { framedCameraPosition, orbitFraming, portraitFocus, type OrbitFraming } from './framing';
+import {
+  choosePortraitCamera,
+  orbitFraming,
+  portraitFocus,
+  type OrbitFraming,
+  type Vec3,
+} from './framing';
 import { computeSky, lightningAt, legacyWeather, type SkyState, type WeatherContext } from '../../shared/world-clock';
 
 export interface WorldSceneCallbacks {
@@ -224,6 +230,10 @@ export class WorldScene {
   private framing: OrbitFraming = { portrait: false, fov: 42, distanceScale: 1, viewOffsetY: 0 };
   /** Set once the visitor drags/zooms, so automatic phone framing never fights their camera. */
   private userMovedCamera = false;
+  /** True after the first full snapshot is applied, when features/creations exist to frame around. */
+  private snapshotApplied = false;
+  /** Set once the opening portrait shot has been chosen so later snapshots don't re-aim the camera. */
+  private portraitOpeningFramed = false;
   private walkPos = new THREE.Vector3(0, 1.55, 8.8);
   private walkYaw = 0;
   private walkPitch = -0.05;
@@ -1085,6 +1095,10 @@ export class WorldScene {
 
     // Force a time recompute on the next frame if the timezone changed.
     this.hourAccumulator = 1;
+    this.snapshotApplied = true;
+    if (this.framing.portrait && !this.userMovedCamera && this.target && !this.portraitOpeningFramed) {
+      this.frameResidentForPortrait();
+    }
   }
 
   /** Lights up whatever the creature just made, started, or finished. Existing things on first load are left alone. */
@@ -1400,7 +1414,7 @@ export class WorldScene {
     if (!this.target) {
       this.target = { x: position.x, z: position.z };
       this.current = { x: position.x, z: position.z };
-      this.frameResidentForPortrait();
+      if (this.snapshotApplied) this.frameResidentForPortrait();
     } else {
       this.target = { x: position.x, z: position.z };
     }
@@ -1883,14 +1897,58 @@ export class WorldScene {
 
   /** On a portrait phone, open on the resident (closer and centred) until the visitor takes the camera. */
   private frameResidentForPortrait(): void {
-    if (!this.framing.portrait || this.userMovedCamera || !this.target) return;
+    if (!this.framing.portrait || this.userMovedCamera || !this.target || !this.snapshotApplied) return;
     if (this.gazeMode !== null || this.inside || this.cameraMode !== 'orbit' || this.dreamWorld.isOpen()) return;
     const focus = portraitFocus(this.current);
-    const cam = framedCameraPosition(focus, this.framing);
+    // Features, creations and companions were just added; make sure raycasts see their real transforms.
+    this.scene.updateMatrixWorld(true);
+    const { position: cam } = choosePortraitCamera(focus, this.framing, (camera) =>
+      this.portraitViewBlocked(camera, focus),
+    );
     this.cameraFly = null;
     this.controls.target.set(focus.x, focus.y, focus.z);
     this.camera.position.set(cam.x, cam.y, cam.z);
     this.controls.update();
+    this.portraitOpeningFramed = true;
+  }
+
+  /**
+   * True when something solid in the clearing stands between `camera` and the resident (the old
+   * tree's canopy, a settlement hall, a great work) — rays stop short of the resident herself and
+   * ignore her own meshes, transparent decals/glows and ground-level clutter.
+   */
+  private portraitViewBlocked(camera: { x: number; y: number; z: number }, focus: Vec3): boolean {
+    const origin = new THREE.Vector3(camera.x, camera.y, camera.z);
+    const ray = new THREE.Raycaster();
+    ray.camera = this.camera; // sprites/skinned helpers need the camera during raycast
+    for (const height of [0.7, 1.6]) {
+      const toSample = new THREE.Vector3(focus.x, focus.y + height, focus.z).sub(origin);
+      const distance = toSample.length();
+      if (distance < 2) continue;
+      ray.set(origin, toSample.divideScalar(distance));
+      ray.near = 0.5;
+      ray.far = distance - 1.2;
+      for (const hit of ray.intersectObjects(this.scene.children, true)) {
+        const object = hit.object as THREE.Mesh;
+        if (!object.isMesh || (object as THREE.InstancedMesh).isInstancedMesh) continue;
+        if (hit.point.y < 0.45) continue;
+        let cursor: THREE.Object3D | null = object;
+        let skip = false;
+        while (cursor) {
+          const kind = (cursor.userData as { kind?: string }).kind;
+          if (!cursor.visible || kind === 'creature' || kind === 'guest' || kind === 'companion' || kind === 'pet') {
+            skip = true;
+            break;
+          }
+          cursor = cursor.parent;
+        }
+        if (skip) continue;
+        const material = Array.isArray(object.material) ? object.material[0] : object.material;
+        if (material && 'transparent' in material && material.transparent) continue;
+        return true;
+      }
+    }
+    return false;
   }
 
   // -------------------------------------------------------------------------
