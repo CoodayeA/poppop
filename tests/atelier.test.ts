@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { injectCreationHeartbeat, validateCreation, validateObjectCreation, vali
 import { getGrowthInfo, normalizeSkills, awardSkills, stageForXp } from '../src/server/growth';
 import type { Brain, BrainPrompts, CoreProposalBuildInput, ReflectionInput, WakeInput } from '../src/server/brain/types';
 import type { Identity, ReflectionResponse, WakeResponse } from '../src/shared/types';
+import { MAX_OBJECT_SHAPES } from '../src/shared/catalog';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
 import { buildApp } from '../src/server/server';
 import { makeRuntime } from './helpers';
@@ -65,8 +66,97 @@ describe('atelier validation', () => {
   it('rejects invalid object specs', () => {
     expect(validateObjectCreation('{"shapes": []}').ok).toBe(false);
     expect(validateObjectCreation('{bad json').ok).toBe(false);
-    expect(validateObjectCreation(JSON.stringify({ shapes: [{ type: 'box', position: [0, 0, 0], scale: [1, 1, 1], color: 'red' }] })).ok).toBe(false);
     expect(validateObjectCreation(JSON.stringify({ shapes: [{ type: 'pyramid', position: [0, 0, 0], scale: [1, 1, 1], color: '#ffffff' }] })).ok).toBe(false);
+  });
+
+  describe('object salvage', () => {
+    const box = { type: 'box', position: [0, 0.5, 0], scale: [1, 1, 1], color: '#ffcc00' };
+    const salvage = (value: unknown) => {
+      const result = validateObjectCreation(JSON.stringify(value));
+      if (!result.ok) throw new Error(result.error);
+      return result;
+    };
+    let warn: ReturnType<typeof vi.spyOn>;
+    beforeEach(() => {
+      warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+    afterEach(() => {
+      warn.mockRestore();
+    });
+
+    it('passes valid specs through unchanged without warning', () => {
+      const result = salvage(objectSpec);
+      expect(JSON.parse(result.data)).toEqual(objectSpec);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it('clamps scales, defaults missing scale/position, and coerces numeric strings', () => {
+      const result = salvage({
+        shapes: [
+          { ...box, scale: [0.01, 0, 50] },
+          { type: 'sphere', color: '#ffffff' },
+          { type: 'cone', position: ['1.5', '2', '-30'], scale: ['0.5', 'x', 2], color: '#ffffff' },
+        ],
+      });
+      const [a, b, c] = result.spec.shapes;
+      expect(a?.scale).toEqual([0.05, 0.05, 20]);
+      expect(b?.position).toEqual([0, 0, 0]);
+      expect(b?.scale).toEqual([1, 1, 1]);
+      expect(c?.position).toEqual([1.5, 2, -24]);
+      expect(c?.scale).toEqual([0.5, 1, 2]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[0]).toBe('[poppop] atelier object salvaged:');
+    });
+
+    it('drops unknown shape types, maps aliases, and rejects all-unknown specs', () => {
+      const result = salvage({ shapes: [box, { ...box, type: 'pyramid' }, { ...box, type: ' Cube ' }, { ...box, type: 'ball' }] });
+      expect(result.spec.shapes.map((shape) => shape.type)).toEqual(['box', 'box', 'sphere']);
+      expect(warn).toHaveBeenCalledTimes(1);
+
+      const rejected = validateObjectCreation(JSON.stringify({ shapes: [{ ...box, type: 'pyramid' }, { ...box, type: 'blob' }] }));
+      expect(rejected.ok).toBe(false);
+      if (!rejected.ok) expect(rejected.error).toContain('did not match the object schema');
+    });
+
+    it('caps shapes at the maximum instead of rejecting', () => {
+      const result = salvage({ shapes: Array.from({ length: MAX_OBJECT_SHAPES + 5 }, () => box) });
+      expect(result.spec.shapes).toHaveLength(MAX_OBJECT_SHAPES);
+    });
+
+    it('repairs colours and lights', () => {
+      const result = salvage({
+        shapes: [
+          { ...box, color: 'red', emissive: 'glowy' },
+          { ...box, color: '#AbC', emissive: '#fff', rotation: [0, 9, -9] },
+        ],
+        light: { color: 'nope', intensity: 99, distance: 'far', position: [0, 99, 0] },
+        lights: [{ color: '#fff', intensity: '2', position: [0, 2, 0] }, { color: '#ffffff' }, 'lamp'],
+      });
+      const [a, b] = result.spec.shapes;
+      expect(a?.color).toBe('#c98a3c');
+      expect(a && 'emissive' in a).toBe(false);
+      expect(b?.color).toBe('#AAbbCC');
+      expect(b?.emissive).toBe('#ffffff');
+      expect(b?.rotation).toEqual([0, 6.5, -6.5]);
+      expect(result.spec.light).toEqual({ color: '#c98a3c', intensity: 15, position: [0, 36, 0] });
+      expect(result.spec.lights).toEqual([{ color: '#ffffff', intensity: 2, position: [0, 2, 0] }]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it('drops malformed traits, parts, and collider blocks but keeps the spec', () => {
+      const result = salvage({
+        shapes: [box],
+        traits: [{ type: 'teleporter' }],
+        parts: 'pouch',
+        collider: { type: 'sphere', radius: 99 },
+      });
+      expect(result.spec.shapes).toHaveLength(1);
+      expect(result.traits).toBeUndefined();
+      expect(result.parts).toBeUndefined();
+      expect(result.collider).toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]?.[1]).toMatchObject({ dropped_blocks: 'traits,parts,collider' });
+    });
   });
 });
 

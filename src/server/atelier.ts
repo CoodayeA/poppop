@@ -62,6 +62,233 @@ export const atelierObjectOutputSchema = objectCreationSpecSchema.extend({
   collider: creationColliderSchema.optional(),
 });
 
+// ---------------------------------------------------------------------------
+// Salvage: repair or drop malformed pieces of a model-written object spec so one
+// bad shape doesn't discard the whole creation. Safety ranges are unchanged —
+// values are clamped into them, and every survivor still passes the strict schema.
+
+const FALLBACK_COLOR = '#c98a3c';
+const MAX_CREATION_LIGHTS = 4;
+const SHAPE_ALIASES: Record<string, string> = {
+  cube: 'box',
+  cuboid: 'box',
+  block: 'box',
+  ball: 'sphere',
+  globe: 'sphere',
+  orb: 'sphere',
+  triangle: 'cone',
+  pill: 'capsule',
+  donut: 'torus',
+  disc: 'cylinder',
+  disk: 'cylinder',
+  tube: 'cylinder',
+  prism: 'wedge',
+};
+const OPTIONAL_OBJECT_BLOCKS = ['traits', 'parts', 'collider'] as const;
+
+type Range = readonly [number, number];
+const XZ_RANGE: Range = [-24, 24];
+const Y_RANGE: Range = [-20, 36];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toNumber(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+  if (typeof value === 'string' && value.trim() !== '') return Number(value.trim());
+  return NaN;
+}
+
+function clamp(value: number, [min, max]: Range): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+/** Coerce a 3-tuple, filling bad components with `fallback` and clamping each into range. */
+function salvageVec3(value: unknown, fallback: number, ranges: readonly [Range, Range, Range]): [number, number, number] {
+  const source = Array.isArray(value) ? value : [];
+  return ranges.map((range, i) => {
+    const n = toNumber(source[i]);
+    return clamp(Number.isNaN(n) ? fallback : n, range);
+  }) as [number, number, number];
+}
+
+function sameVec3(a: unknown, b: readonly number[]): boolean {
+  return Array.isArray(a) && a.length === 3 && a.every((v, i) => v === b[i]);
+}
+
+function salvageHex(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const text = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(text)) return text;
+  if (/^[0-9a-fA-F]{6}$/.test(text)) return `#${text}`;
+  const short = /^#?([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/.exec(text);
+  return short ? `#${short[1]}${short[1]}${short[2]}${short[2]}${short[3]}${short[3]}` : undefined;
+}
+
+/** Repairs `out[key]` in place as an optional clamped number; drops it when unusable. Returns true if changed. */
+function salvageOptionalNumber(out: Record<string, unknown>, key: string, range: Range): boolean {
+  if (!(key in out)) return false;
+  const original = out[key];
+  const n = toNumber(original);
+  if (Number.isNaN(n)) {
+    delete out[key];
+    return true;
+  }
+  out[key] = clamp(n, range);
+  return out[key] !== original;
+}
+
+function salvageShape(value: unknown): { shape: Record<string, unknown>; repaired: boolean } | { dropped: string } {
+  if (!isRecord(value)) return { dropped: typeof value };
+  const out: Record<string, unknown> = { ...value };
+  let repaired = false;
+
+  const rawType = typeof value.type === 'string' ? value.type.trim().toLowerCase() : '';
+  const type = SHAPE_ALIASES[rawType] ?? rawType;
+  if (!(OBJECT_SHAPES as readonly string[]).includes(type)) {
+    return { dropped: (typeof value.type === 'string' ? value.type : typeof value.type).slice(0, 24) };
+  }
+  if (type !== value.type) repaired = true;
+  out.type = type;
+
+  out.position = salvageVec3(value.position, 0, [XZ_RANGE, Y_RANGE, XZ_RANGE]);
+  if (!sameVec3(value.position, out.position as number[])) repaired = true;
+
+  out.scale = salvageVec3(value.scale, 1, [
+    [0.05, 20],
+    [0.05, 20],
+    [0.05, 20],
+  ]);
+  if (!sameVec3(value.scale, out.scale as number[])) repaired = true;
+
+  if ('rotation' in out) {
+    const rotation = Array.isArray(value.rotation) && value.rotation.length >= 3 ? value.rotation.slice(0, 3).map(toNumber) : null;
+    if (!rotation || rotation.some(Number.isNaN)) delete out.rotation;
+    else out.rotation = rotation.map((n) => clamp(n, [-6.5, 6.5]));
+    if (!('rotation' in out) || !sameVec3(value.rotation, out.rotation as number[])) repaired = true;
+  }
+
+  out.color = salvageHex(value.color) ?? FALLBACK_COLOR;
+  if (out.color !== value.color) repaired = true;
+
+  if ('emissive' in out) {
+    const emissive = salvageHex(value.emissive);
+    if (emissive) out.emissive = emissive;
+    else delete out.emissive;
+    if (out.emissive !== value.emissive) repaired = true;
+  }
+
+  if (salvageOptionalNumber(out, 'emissiveIntensity', [0, 5])) repaired = true;
+  if (salvageOptionalNumber(out, 'opacity', [0.1, 1])) repaired = true;
+  if (salvageOptionalNumber(out, 'speed', [0.05, 4])) repaired = true;
+
+  if ('animation' in out) {
+    const animation = typeof value.animation === 'string' ? value.animation.trim().toLowerCase() : '';
+    if ((CREATION_ANIMATIONS as readonly string[]).includes(animation)) out.animation = animation;
+    else delete out.animation;
+    if (out.animation !== value.animation) repaired = true;
+  }
+
+  if (!objectShapeSchema.safeParse(out).success && 'part' in out) {
+    delete out.part;
+    repaired = true;
+  }
+  if (!objectShapeSchema.safeParse(out).success) return { dropped: type };
+  return { shape: out, repaired };
+}
+
+function salvageLight(value: unknown): { light: Record<string, unknown>; repaired: boolean } | null {
+  if (!isRecord(value)) return null;
+  const out: Record<string, unknown> = { ...value };
+  const intensity = toNumber(value.intensity);
+  if (Number.isNaN(intensity)) return null;
+  out.intensity = clamp(intensity, [0.1, 15]);
+  out.color = salvageHex(value.color) ?? FALLBACK_COLOR;
+  out.position = salvageVec3(value.position, 0, [XZ_RANGE, Y_RANGE, XZ_RANGE]);
+  let repaired = out.intensity !== value.intensity || out.color !== value.color || !sameVec3(value.position, out.position as number[]);
+  if (salvageOptionalNumber(out, 'distance', [1, 40])) repaired = true;
+  if (!creationLightSchema.safeParse(out).success) return null;
+  return { light: out, repaired };
+}
+
+/**
+ * Normalises a parsed object-creation reply before strict validation: repairs or drops
+ * malformed shapes, lights, and behaviour blocks. Valid input passes through unchanged;
+ * if every shape is unusable, `shapes` ends up empty so the strict schema still rejects it.
+ */
+export function salvageObjectCreation(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = { ...value };
+  const summary: Record<string, string> = {};
+
+  if (Array.isArray(value.shapes)) {
+    const shapes: Record<string, unknown>[] = [];
+    const droppedTypes: string[] = [];
+    let repairedShapes = 0;
+    for (const item of value.shapes) {
+      const result = salvageShape(item);
+      if ('dropped' in result) {
+        droppedTypes.push(result.dropped);
+        continue;
+      }
+      shapes.push(result.shape);
+      if (result.repaired) repairedShapes += 1;
+    }
+    if (shapes.length > MAX_OBJECT_SHAPES) summary.trimmed_shapes = String(shapes.length - MAX_OBJECT_SHAPES);
+    out.shapes = shapes.slice(0, MAX_OBJECT_SHAPES);
+    if (repairedShapes) summary.repaired_shapes = String(repairedShapes);
+    if (droppedTypes.length) {
+      summary.dropped_shapes = String(droppedTypes.length);
+      summary.dropped_types = [...new Set(droppedTypes)].slice(0, 6).join(',');
+    }
+  }
+
+  let droppedLights = 0;
+  let repairedLights = 0;
+  if ('light' in out) {
+    const result = salvageLight(value.light);
+    if (result) {
+      out.light = result.light;
+      if (result.repaired) repairedLights += 1;
+    } else {
+      delete out.light;
+      if (value.light !== undefined) droppedLights += 1;
+    }
+  }
+  if ('lights' in out) {
+    const items = Array.isArray(value.lights) ? value.lights : [];
+    const lights: Record<string, unknown>[] = [];
+    for (const item of items) {
+      const result = salvageLight(item);
+      if (!result) continue;
+      lights.push(result.light);
+      if (result.repaired) repairedLights += 1;
+    }
+    droppedLights += Math.max(0, items.length - lights.length) + Math.max(0, lights.length - MAX_CREATION_LIGHTS);
+    if (lights.length || (items.length === 0 && Array.isArray(value.lights))) out.lights = lights.slice(0, MAX_CREATION_LIGHTS);
+    else {
+      delete out.lights;
+      if (!Array.isArray(value.lights) && value.lights !== undefined) droppedLights += 1;
+    }
+  }
+  if (droppedLights) summary.dropped_lights = String(droppedLights);
+  if (repairedLights) summary.repaired_lights = String(repairedLights);
+
+  const droppedBlocks: string[] = [];
+  for (const key of OPTIONAL_OBJECT_BLOCKS) {
+    if (!(key in out) || out[key] === undefined) continue;
+    if (!atelierObjectOutputSchema.shape[key].safeParse(out[key]).success) {
+      delete out[key];
+      droppedBlocks.push(key);
+    }
+  }
+  if (droppedBlocks.length) summary.dropped_blocks = droppedBlocks.join(',');
+
+  if (Object.keys(summary).length > 0) console.warn('[poppop] atelier object salvaged:', summary);
+  return out;
+}
+
 
 const SHARED_STYLE = `The clearing is a small, warm, low-poly field-notebook world: cream paper (#f8f2e6), dark ink (#26231c), moss green (#273a2c), soft gold (#c98a3c), a little rust (#b4613e). Work in that palette. Be playful and a little strange, but make it feel hand-made and finished.`;
 
@@ -88,7 +315,8 @@ Write ONE complete HTML document. It must:
 - actually do something: an interactive toy, instrument, miniature simulation, little game, garden, tool, toy theatre, or curious scene. Give it clear controls, immediate feedback, and something worth discovering after a minute of play;
 - contain no offensive, harmful, or unsafe content.
 
-Return ONLY the HTML document. No markdown fences, no commentary, no explanation.`;
+Return ONLY the HTML document. No markdown fences, no commentary, no explanation.
+Output one complete, self-contained document from <!doctype html> through the final </html>. Keep it compact (well under ${Math.round(MAX_WEB_CREATION_BYTES / 1000)} KB) so it finishes within the output limit; prefer a small, polished toy over an ambitious one that gets cut off.`;
     const user = `Title: ${input.title}
 Idea: ${input.idea}
 It will live near ${input.placeName}. The frame around it will glow ${input.accent}.${existingBlock(input)}
@@ -129,6 +357,13 @@ Return ONLY one valid JSON object (no markdown fences, no comments, no text outs
   "parts": { "pouch": { "shape": "pouch" } },
   "collider": { "type": "sphere", "radius": 0.6 }
 }
+
+Strict output constraints (anything outside them is discarded):
+- Output a single complete JSON object with a non-empty "shapes" array of at most ${MAX_OBJECT_SHAPES} entries.
+- "type" must be exactly one of: ${OBJECT_SHAPES.join(', ')}. No other shape names.
+- Every scale component is between 0.05 and 20; positions stay within the ranges below.
+- Colours are 6-digit hex strings like "#c98a3c".
+- Plain JSON numbers only: no Math.PI or other expressions, no comments, no trailing commas.
 
 Rules:
 - 1 to ${MAX_OBJECT_SHAPES} shapes. All shapes are positioned relative to the creation's anchor, in the local frame: x and z are horizontal, y is up, ground at the anchor is y = 0. Anchor: ${input.placeName}.
@@ -205,7 +440,7 @@ export function validateObjectCreation(raw: string): ValidatedObjectCreation | {
   } catch (error) {
     return { ok: false, error: `Creation was not valid JSON: ${error instanceof Error ? error.message : String(error)}` };
   }
-  const result = atelierObjectOutputSchema.safeParse(parsed);
+  const result = atelierObjectOutputSchema.safeParse(salvageObjectCreation(parsed));
   if (!result.success) {
     return { ok: false, error: `Creation did not match the object schema: ${result.error.issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`).join('; ')}` };
   }
