@@ -54,16 +54,56 @@ const DEFAULT_LENGTH = Math.hypot(DEFAULT_ORBIT_OFFSET.x, DEFAULT_ORBIT_OFFSET.y
 const PORTRAIT_LENGTH = Math.hypot(PORTRAIT_ORBIT_OFFSET.x, PORTRAIT_ORBIT_OFFSET.y, PORTRAIT_ORBIT_OFFSET.z);
 
 /**
+ * Azimuth offsets (degrees) tried in order when the default phone orbit has something tall
+ * (a landmark tree, a settlement, a great work) sitting between the camera and the resident.
+ * Rotating the orbit sideways keeps the resident centred while finding a clear line of sight.
+ */
+export const PORTRAIT_AZIMUTH_STEPS = [0, 26, -26, 52, -52, 88, -88, 124, -124, 180] as const;
+
+/** Rotate the portrait orbit offset around the resident; positive swings the camera toward +x. */
+export function portraitOrbitOffset(azimuthDeg: number): { x: number; y: number; z: number } {
+  const angle = (azimuthDeg * Math.PI) / 180;
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const { x, y, z } = PORTRAIT_ORBIT_OFFSET;
+  return { x: x * cos + z * sin, y, z: -x * sin + z * cos };
+}
+
+/**
  * Camera position for an orbit that looks at `target`. Portrait framings use the steeper
- * portrait direction at `distanceScale` × the desktop distance; desktop keeps the classic offset.
+ * portrait direction at `distanceScale` × the desktop distance (optionally swung around the
+ * resident by `azimuthDeg` to dodge an occluder); desktop keeps the classic offset.
  */
 export function framedCameraPosition(
   target: { x: number; y: number; z: number },
   framing: Pick<OrbitFraming, 'distanceScale' | 'portrait'>,
+  azimuthDeg = 0,
 ): { x: number; y: number; z: number } {
-  const dir = framing.portrait ? PORTRAIT_ORBIT_OFFSET : DEFAULT_ORBIT_OFFSET;
+  const dir = framing.portrait ? portraitOrbitOffset(azimuthDeg) : DEFAULT_ORBIT_OFFSET;
   const k = (framing.distanceScale * DEFAULT_LENGTH) / (framing.portrait ? PORTRAIT_LENGTH : DEFAULT_LENGTH);
   return { x: target.x + dir.x * k, y: target.y + dir.y * k, z: target.z + dir.z * k };
+}
+
+export interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+/**
+ * Pick the first portrait camera around the resident whose view is not blocked; falls back to
+ * the classic straight-on shot when every candidate is blocked (or none exist).
+ */
+export function choosePortraitCamera(
+  focus: Vec3,
+  framing: Pick<OrbitFraming, 'distanceScale' | 'portrait'>,
+  isBlocked: (camera: Vec3) => boolean,
+): { position: Vec3; azimuthDeg: number } {
+  for (const azimuthDeg of PORTRAIT_AZIMUTH_STEPS) {
+    const position = framedCameraPosition(focus, framing, azimuthDeg);
+    if (!isBlocked(position)) return { position, azimuthDeg };
+  }
+  return { position: framedCameraPosition(focus, framing, 0), azimuthDeg: 0 };
 }
 
 /**

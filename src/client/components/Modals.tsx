@@ -1557,8 +1557,10 @@ export function IntroOverlay({
   onDismiss: () => void;
 }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const onDismissRef = useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  const moreBelow = useMoreBelow(scrollRef, snapshot.creature?.name);
   useEffect(() => {
     buttonRef.current?.focus();
     const onKey = (event: KeyboardEvent) => {
@@ -1585,7 +1587,7 @@ export function IntroOverlay({
         <button type="button" className="intro-close" onClick={onDismiss} aria-label="Close intro">
           ×
         </button>
-        <div className="intro-scroll">
+        <div className={`intro-scroll scroll-fade${moreBelow ? ' more-below' : ''}`} ref={scrollRef}>
         <div className="intro-mark" aria-hidden="true">
           <LeafMark width={30} height={30} />
         </div>
