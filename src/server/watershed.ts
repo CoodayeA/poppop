@@ -10,13 +10,15 @@ import type { PlaceId } from '../shared/catalog';
 import type { MakeRequest, WatershedView, WonderPage, WonderRequest } from '../shared/types';
 import { computeSky, MAX_LANDSCAPE_CATCHUP_MS, type WeatherContext } from '../shared/world-clock';
 import {
-  evaporates, INITIAL_COVER, initialWatershed, shadedPatches, stepCover, type PatchCover, MAX_PARTS, MINUTE_MS, PART_META, PATCH_IDS, PATCH_META, PLACE_PATCH,
+  evaporates, INITIAL_COVER, initialWatershed, shadedPatches, stepCover, type PatchCover, MAX_PARTS, MINUTE_MS, PART_META, PATCH_IDS, PATCH_META, PLACE_PATCH, WONDER_OPEN_LIMIT,
   rainDrops, stepWatershed, type CollectorShape, type PartKind, type PatchId, type StepEvent, type WaterPart, type WatershedState,
 } from '../shared/watershed';
 import { initialMeadowLife, stepMeadowLife, visiblePollinators, type MeadowLife } from '../shared/meadow-life';
 import { HOUR_MS, heronVisits, initialPondLife, stepPondLife, visibleMoonfin, type PondLife } from '../shared/pond-life';
 import { effectivePondFrozen, effectiveTemperature } from '../shared/world-laws';
 import { getActivePhysicalLaws } from './world-laws';
+
+export { WONDER_OPEN_LIMIT };
 
 interface PartRow { id: number; kind: string; patch: string; name: string; link_id: number | null; contents: number; active: number; shape: string | null }
 
@@ -228,7 +230,7 @@ export function addWonder(db: Db, req: WonderRequest, nowMs: number): { ok: bool
   const baseline = subjectValue(water, listParts(db), req.watch);
   if (baseline === null) return { ok: false, summary: 'A question pointed at something that is not there.' };
   const open = db.prepare('SELECT COUNT(*) AS n FROM wonder_pages WHERE outcome IS NULL').get() as { n: number };
-  if (open.n >= 4) return { ok: false, summary: 'Too many open questions already; this one waits.' };
+  if (open.n >= WONDER_OPEN_LIMIT) return { ok: false, summary: 'Too many open questions already; this one waits.' };
   const same = db.prepare('SELECT 1 FROM wonder_pages WHERE outcome IS NULL AND subject = ? AND expect = ?').get(req.watch, req.expect);
   if (same) return { ok: false, summary: 'That question is already waiting to be checked.' };
   const ts = new Date(nowMs).toISOString();
@@ -257,9 +259,11 @@ export function describeWatershedForWake(db: Db, nowMs: number): string {
   const parts = view.parts.length
     ? view.parts.map(p => `- part ${p.id}: ${p.name} (${p.kind}) on ${PATCH_META[p.patch]?.name ?? p.patch}${p.linkId ? `, linked to part ${p.linkId}` : ''}${p.shape ? `, ${p.shape}` : ''}${p.kind === 'vessel' ? `, holding ${p.contents}/${PART_META.vessel.capacity}` : ''}${p.active ? ', raised' : ''}`).join('\n')
     : '- (you have not installed any working parts)';
+  const openCount = (db.prepare('SELECT COUNT(*) AS n FROM wonder_pages WHERE outcome IS NULL').get() as { n: number }).n;
   const open = listWonderPages(db, 6).filter(p => p.outcome === null)
     .map(p => `- waiting to check: "${p.question}" (${p.subjectLabel}, guessed ${p.expect})`).join('\n');
+  const full = openCount >= WONDER_OPEN_LIMIT ? '\nThe Wonder Book is full — no new question can be added until one resolves.' : '';
   const fish = view.pondLife.visibleMoonfin === 0 ? 'no moonfin shadows in the pond lately' : `${view.pondLife.visibleMoonfin} moonfin shadows in the pond`;
   const berries = view.meadowLife.fruit === 0 ? 'no berries on the meadow shrubs' : `${view.meadowLife.fruit} berries on the meadow shrubs`;
-  return `Water: ${levels}. You notice ${fish}${view.pondLife.herons ? ' and a heron waiting in the shallows' : ''}, and ${berries}.\nYour working parts:\n${parts}${open ? `\nOpen questions in your Wonder Book:\n${open}` : ''}`;
+  return `Water: ${levels}. You notice ${fish}${view.pondLife.herons ? ' and a heron waiting in the shallows' : ''}, and ${berries}.\nYour working parts:\n${parts}${openCount > 0 ? `\nOpen questions in your Wonder Book (${openCount}/${WONDER_OPEN_LIMIT} open):\n${open}${full}` : ''}`;
 }

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { openMemoryDb } from '../src/server/db';
+import { addWonder, describeWatershedForWake, settleWatershed, WONDER_OPEN_LIMIT } from '../src/server/watershed';
+import type { WeatherContext } from '../src/shared/world-clock';
 import { initialWatershed, PART_META, stepCover, stepWatershed, totalStored, type WaterPart, type WatershedState } from '../src/shared/watershed';
 
 const part = (p: Partial<WaterPart> & Pick<WaterPart, 'id' | 'kind' | 'patch'>): WaterPart =>
@@ -221,5 +224,34 @@ describe("blueprint fixture: a flat and a grooved leaf share 24 drops", () => {
     const twice = stepWatershed(once.state, once.parts, 0, false);
     expect(twice.parts[1].contents).toBe(3);
     expect(twice.parts[3].contents).toBe(PART_META.vessel.capacity);
+  });
+});
+
+describe('Wonder Book capacity in the wake context', () => {
+  const ctx: WeatherContext = { seed: 3536372366, biome: 'meadow' as WeatherContext['biome'], timezone: 'UTC' };
+  const t0 = Date.UTC(2026, 0, 1);
+  const patches = ['ridge', 'meadow', 'reed_bank', 'pond'] as const;
+  const wonder = (db: ReturnType<typeof openMemoryDb>, i: number, expect: 'rise' | 'fall' | 'same' = 'rise') =>
+    addWonder(db, { question: `Question ${i}?`, guess: 'yes', watch: `patch:${patches[i % 4]}`, expect, hours: 6 }, t0);
+
+  it('omits the block with nothing open, shows occupancy, and says when the book is full', () => {
+    const db = openMemoryDb();
+    settleWatershed(db, ctx, t0);
+    expect(WONDER_OPEN_LIMIT).toBe(4);
+    expect(describeWatershedForWake(db, t0)).not.toContain('Open questions');
+
+    expect(wonder(db, 0).ok).toBe(true);
+    const one = describeWatershedForWake(db, t0);
+    expect(one).toContain('Open questions in your Wonder Book (1/4 open):');
+    expect(one).toContain('Question 0?');
+    expect(one).not.toContain('The Wonder Book is full');
+
+    for (let i = 1; i < 4; i++) expect(wonder(db, i).ok).toBe(true);
+    const four = describeWatershedForWake(db, t0);
+    expect(four).toContain('(4/4 open)');
+    expect(four).toContain('The Wonder Book is full — no new question can be added until one resolves.');
+
+    expect(wonder(db, 0, 'fall')).toEqual({ ok: false, summary: 'Too many open questions already; this one waits.' });
+    db.close();
   });
 });
