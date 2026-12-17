@@ -45,6 +45,7 @@ import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } fro
 import { HOME_CAMERA, HOME_ORIGIN, HOME_TARGET, HomeInterior } from './home';
 import { localHourFloat } from '../lib/format';
 import { feelingEmoji } from '../lib/feelings';
+import { framedCameraPosition, orbitFraming, portraitFocus, type OrbitFraming } from './framing';
 import { computeSky, lightningAt, legacyWeather, type SkyState, type WeatherContext } from '../../shared/world-clock';
 
 export interface WorldSceneCallbacks {
@@ -219,6 +220,10 @@ export class WorldScene {
   private follow = false;
   private gazeMode: GazeMode | null = null;
   private cameraMode: CameraMode = 'orbit';
+  /** Portrait phones get a closer, centred orbit (see framing.ts); desktop keeps the classic shot. */
+  private framing: OrbitFraming = { portrait: false, fov: 42, distanceScale: 1, viewOffsetY: 0 };
+  /** Set once the visitor drags/zooms, so automatic phone framing never fights their camera. */
+  private userMovedCamera = false;
   private walkPos = new THREE.Vector3(0, 1.55, 8.8);
   private walkYaw = 0;
   private walkPitch = -0.05;
@@ -587,6 +592,7 @@ export class WorldScene {
     this.controls.zoomSpeed = 0.8;
     this.controls.addEventListener('start', () => {
       this.cameraFly = null;
+      this.userMovedCamera = true;
     });
     this.controls.update();
 
@@ -1192,7 +1198,7 @@ export class WorldScene {
     this.controls.maxPolarAngle = inside ? 1.65 : Math.PI * 0.88;
     this.controls.enablePan = !inside;
     // A wider lens indoors so the whole little room fits, as a real room photo would.
-    this.camera.fov = inside ? 72 : 42;
+    this.camera.fov = inside ? 72 : this.framing.fov;
     this.camera.updateProjectionMatrix();
     this.controls.update();
   }
@@ -1244,7 +1250,7 @@ export class WorldScene {
       this.applyWalkCamera();
     } else {
       this.controls.enabled = true;
-      this.camera.fov = 42;
+      this.camera.fov = this.framing.fov;
       this.camera.updateProjectionMatrix();
       if (this.savedOrbitCam) {
         this.camera.position.copy(this.savedOrbitCam.pos);
@@ -1306,6 +1312,7 @@ export class WorldScene {
 
   setViewPreset(preset: 'clearing' | 'underground' | 'cosmos' | 'wide'): void {
     if (this.gazeMode !== null) return;
+    this.userMovedCamera = true;
     this.leaveHome();
     if (preset === 'clearing') {
       this.cameraFly = {
@@ -1336,6 +1343,7 @@ export class WorldScene {
 
   focusPoint(x: number, y: number, z: number): void {
     if (this.gazeMode !== null) return;
+    this.userMovedCamera = true;
     this.leaveHome();
     const target = new THREE.Vector3(x, y, z);
     const camPos =
@@ -1392,6 +1400,7 @@ export class WorldScene {
     if (!this.target) {
       this.target = { x: position.x, z: position.z };
       this.current = { x: position.x, z: position.z };
+      this.frameResidentForPortrait();
     } else {
       this.target = { x: position.x, z: position.z };
     }
@@ -1728,8 +1737,13 @@ export class WorldScene {
       ) {
         this.cameraFly = null;
       }
-    } else if (this.gazeMode === null && this.follow && this.creature && !this.inside) {
-      this.tmpVecA.set(this.current.x, 1.0, this.current.z);
+    } else if (this.gazeMode === null && (this.follow || this.phoneAutoFollow()) && this.creature && !this.inside) {
+      if (this.framing.portrait) {
+        const focus = portraitFocus(this.current);
+        this.tmpVecA.set(focus.x, focus.y, focus.z);
+      } else {
+        this.tmpVecA.set(this.current.x, 1.0, this.current.z);
+      }
       this.tmpVecB.copy(this.tmpVecA).sub(this.controls.target).multiplyScalar(Math.min(1, dt * 2.4));
       this.controls.target.add(this.tmpVecB);
       this.camera.position.add(this.tmpVecB);
@@ -1846,8 +1860,37 @@ export class WorldScene {
     this.viewWidth = width;
     this.viewHeight = height;
     this.camera.aspect = width / height;
+    const wasPortrait = this.framing.portrait;
+    this.framing = orbitFraming(width, height);
+    if (!this.inside && this.cameraMode === 'orbit' && this.gazeMode === null && !this.dreamWorld.isOpen()) {
+      this.camera.fov = this.framing.fov;
+    }
+    // Lift the focal point into the clear band between the phone's top bar and bottom dock.
+    if (this.framing.viewOffsetY > 0 && this.gazeMode === null) {
+      this.camera.setViewOffset(width, height, 0, this.framing.viewOffsetY, width, height);
+    } else {
+      this.camera.clearViewOffset();
+    }
     this.camera.updateProjectionMatrix();
     this.overheadLayer.invalidate();
+    if (this.framing.portrait && !wasPortrait) this.frameResidentForPortrait();
+  }
+
+  /** Portrait phones keep the resident framed until the visitor drags, zooms or flies the camera somewhere. */
+  private phoneAutoFollow(): boolean {
+    return this.framing.portrait && !this.userMovedCamera && this.cameraMode === 'orbit';
+  }
+
+  /** On a portrait phone, open on the resident (closer and centred) until the visitor takes the camera. */
+  private frameResidentForPortrait(): void {
+    if (!this.framing.portrait || this.userMovedCamera || !this.target) return;
+    if (this.gazeMode !== null || this.inside || this.cameraMode !== 'orbit' || this.dreamWorld.isOpen()) return;
+    const focus = portraitFocus(this.current);
+    const cam = framedCameraPosition(focus, this.framing);
+    this.cameraFly = null;
+    this.controls.target.set(focus.x, focus.y, focus.z);
+    this.camera.position.set(cam.x, cam.y, cam.z);
+    this.controls.update();
   }
 
   // -------------------------------------------------------------------------

@@ -5,6 +5,7 @@ import type { ProjectileSpec } from '../../shared/interactive';
 import { OFFERINGS, PLACES, PROJECT_KINDS, type PlaceId } from '../../shared/catalog';
 import { canvasTexture, flatStandard, mulberry32, pick, visualSpanScale } from './utils';
 import { anchorWorldPosition, creationYaw } from './creation-drag';
+import { kioskScreenTexture } from './signs';
 
 const gltfLoader = new GLTFLoader();
 
@@ -481,19 +482,29 @@ export function buildNest(placeId: PlaceId, palette: string[]): THREE.Group {
 // ---------------------------------------------------------------------------
 // PROJECTS
 
-function titleTexture(title: string, palette: string[]): THREE.CanvasTexture {
+function titleTexture(title: string, palette: string[], subtitle?: string): THREE.CanvasTexture {
   return canvasTexture(512, 160, (ctx) => {
     ctx.fillStyle = '#ead9b9';
     ctx.fillRect(0, 0, 512, 160);
     ctx.strokeStyle = '#8a6743';
     ctx.lineWidth = 10;
     ctx.strokeRect(5, 5, 502, 150);
-    ctx.fillStyle = '#46392b';
+    ctx.fillStyle = '#3a2e22';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = '600 40px Georgia, "Times New Roman", serif';
-    const lines = wrappedLines(ctx, title, 430, 2);
-    lines.forEach((line, i) => ctx.fillText(line, 256, lines.length === 1 ? 84 : 58 + i * 46));
+    if (subtitle) {
+      // One bold title line and a small "at <place>" line, both large enough to read on a phone.
+      ctx.font = '700 46px Georgia, "Times New Roman", serif';
+      const [line] = wrappedLines(ctx, title, 420, 1);
+      ctx.fillText(line ?? title, 256, 64);
+      ctx.fillStyle = '#6b5538';
+      ctx.font = 'italic 600 28px Georgia, "Times New Roman", serif';
+      ctx.fillText(subtitle, 256, 118);
+    } else {
+      ctx.font = '600 40px Georgia, "Times New Roman", serif';
+      const lines = wrappedLines(ctx, title, 430, 2);
+      lines.forEach((line, i) => ctx.fillText(line, 256, lines.length === 1 ? 84 : 58 + i * 46));
+    }
     ctx.fillStyle = safeColor(palette[1], '#f1c46b');
     ctx.beginPath();
     ctx.arc(36, 80, 8, 0, Math.PI * 2);
@@ -873,12 +884,15 @@ function buildWebInstallation(creation: Creation): THREE.Group {
   const wood = flatStandard('#7e5c3d');
   const woodDark = flatStandard('#5f462f');
   const accent = flatStandard(creation.accent);
+  // A painted lantern face that glows softly, rather than a flat panel of accent colour.
+  const screenTex = kioskScreenTexture(safeColor(creation.accent, '#f1c46b'));
   const screenMat = new THREE.MeshStandardMaterial({
-    color: '#16221f',
-    emissive: new THREE.Color(creation.accent),
-    emissiveIntensity: 0.35,
-    roughness: 0.4,
-    metalness: 0.25,
+    map: screenTex,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap: screenTex,
+    emissiveIntensity: 0.55,
+    roughness: 0.5,
+    metalness: 0.1,
   });
   const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.22, 1.1), woodDark);
   base.position.y = 0.12;
@@ -921,11 +935,15 @@ function buildWebInstallation(creation: Creation): THREE.Group {
   }
   // Title plaque.
   const plaqueMat = new THREE.MeshStandardMaterial({
-    map: titleTexture(creation.title, [creation.accent, creation.accent, '#2a2338']),
+    map: titleTexture(
+      creation.title,
+      [creation.accent, creation.accent, '#2a2338'],
+      `at ${PLACES[creation.anchor.place]?.name ?? 'the clearing'}`,
+    ),
     roughness: 0.9,
   });
-  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 0.42), plaqueMat);
-  plaque.position.set(0, 0.4, 0.12);
+  const plaque = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.53), plaqueMat);
+  plaque.position.set(0, 0.42, 0.12);
   group.add(plaque);
   // A small warm light inside the frame.
   const glow = new THREE.PointLight(creation.accent, 1.2, 4.5, 2);

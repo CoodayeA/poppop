@@ -4,6 +4,18 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.18.0 — 2026-12-17 · A phone-first clearing
+
+### Improved
+
+- Phones got a real overhaul: a slim opaque top bar and compact bottom nav give the world most of the screen back, with clear selected states and 44px touch targets.
+- Portrait framing now centres the resident with the camera tuned for phones, and the speech appears as a tidy card instead of floating over the scene.
+- Walk inside and View moved into neat icon buttons; sheets, tabs and modals fit cleanly down to 320px wide with their own scrolling and safe areas.
+
+### Fixed
+
+- Blank signboards and kiosk panels now show warm little painted signs, and the SidePanel tab strip no longer overflows the page.
+
 ## 0.17.0 — 2026-12-17 · A bond you build
 
 ### Added

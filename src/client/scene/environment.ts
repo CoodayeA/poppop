@@ -3,6 +3,7 @@ import { NAV_EDGES, NAV_NODES, distance } from '../../shared/nav';
 import { PLACES, type BiomeId, type NudgeKind, type PlaceId } from '../../shared/catalog';
 import type { WorldState } from '../../shared/types';
 import { canvasTexture, disposeObject3D, flatStandard, luminanceNoiseTexture, mulberry32, pick } from './utils';
+import { easelSketchTexture, noticeBoardTexture } from './signs';
 import { LivingPond } from './living-pond';
 import { createPulseFx, disposePulseFx, updatePulseFx, type PulseFx } from './pulse-fx';
 import type { SkyState } from '../../shared/world-clock';
@@ -291,6 +292,7 @@ export class Environment {
   private readonly lowPower: boolean;
   private easelMaterial: THREE.MeshStandardMaterial | null = null;
   private easelTexture: THREE.Texture | null = null;
+  private easelSketch: THREE.Texture | null = null;
   private waystoneRingMat: THREE.MeshStandardMaterial | null = null;
   private waystoneLight: THREE.PointLight | null = null;
   private waystoneActive = false;
@@ -1106,7 +1108,8 @@ export class Environment {
     crossbar.position.set(0, 1.0, 0);
   crossbar.castShadow = true;
     easel.add(crossbar);
-    this.easelMaterial = new THREE.MeshStandardMaterial({ color: '#efe3cd', roughness: 0.9 });
+    this.easelSketch = easelSketchTexture();
+    this.easelMaterial = new THREE.MeshStandardMaterial({ map: this.easelSketch, roughness: 0.9 });
     const canvasMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 0.86), this.easelMaterial);
     canvasMesh.position.set(0, 1.45, 0.06);
     canvasMesh.rotation.x = -0.13;
@@ -1240,6 +1243,13 @@ export class Environment {
     box(group, 0.17, 2.5, 0.17, postMat, 0, 1.25, -0.05);
     box(group, 2.9, 1.75, 0.12, postMat, 0, 1.72, 0.0);
     box(group, 2.62, 1.46, 0.07, boardMat, 0, 1.72, 0.075, { cast: false });
+    // A painted face so the board reads as a notice board even before anyone pins a note.
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.56, 1.4),
+      new THREE.MeshStandardMaterial({ map: noticeBoardTexture(), roughness: 0.95 }),
+    );
+    face.position.set(0, 1.72, 0.112);
+    group.add(face);
 
     // Small pitched cap.
     box(group, 1.7, 0.1, 0.55, woodDark, -0.82, 2.68, 0.02, { rz: -0.33 });
@@ -1469,8 +1479,9 @@ export class Environment {
   setEaselPainting(url: string | null): void {
     if (!this.easelMaterial) return;
     if (!url) {
-      this.easelMaterial.map = null;
-      this.easelMaterial.color.set('#efe3cd');
+      // No painting yet: show the pencil sketch rather than a blank sheet.
+      this.easelMaterial.map = this.easelSketch;
+      this.easelMaterial.color.set('#ffffff');
       this.easelMaterial.needsUpdate = true;
       if (this.easelTexture) {
         this.easelTexture.dispose();

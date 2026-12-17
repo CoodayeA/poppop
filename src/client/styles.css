@@ -8369,3 +8369,755 @@ textarea:focus-visible {
     text-align: right;
   }
 }
+
+/* ========================================================================= */
+/* Phone-first chrome (0.18.0)                                              */
+/* One slim opaque top bar, a compact full-width bottom nav, icon view tools  */
+/* on the right, and the resident's speech as a tidy card above the dock.     */
+/* Everything here is scoped to phones; desktop keeps its layout untouched.  */
+
+.phone-topbar,
+.phone-speech {
+  display: none;
+}
+
+.tool-button .tool-icon {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .app {
+    --phone-top-h: 52px;
+    --phone-nav-h: 60px;
+    --phone-top: calc(env(safe-area-inset-top, 0px) + var(--phone-top-h));
+    --phone-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--phone-nav-h));
+    --phone-cream: #fbf6ea;
+    --phone-line: rgba(58, 49, 36, 0.14);
+  }
+
+  /* --- Top bar ---------------------------------------------------------- */
+
+  .app .masthead,
+  .app .top-nav,
+  .app .corner-pills,
+  .app .presence {
+    display: none !important;
+  }
+
+  .phone-topbar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 26;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: var(--phone-top);
+    padding: env(safe-area-inset-top, 0px) 8px 0 8px;
+    background: var(--phone-cream);
+    border-bottom: 1px solid var(--phone-line);
+    box-shadow: 0 6px 18px rgba(8, 14, 11, 0.12);
+  }
+
+  .status-chip {
+    flex: 1;
+    min-width: 0;
+    height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 0 8px;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .status-chip:active {
+    background: rgba(39, 58, 44, 0.07);
+  }
+
+  .status-chip-leaf {
+    flex: none;
+    color: var(--moss-deep);
+  }
+
+  .status-chip-name {
+    flex: none;
+    max-width: 42%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 1.12rem;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1;
+  }
+
+  .status-chip .status-chip-pulse {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    margin: 0;
+  }
+
+  .status-chip-text {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 0.8rem;
+    font-weight: 500;
+    color: #4f493d;
+  }
+
+  .status-chip-chevron {
+    flex: none;
+    color: #6c6454;
+  }
+
+  .mobile-menu-btn {
+    position: relative;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--phone-line);
+    border-radius: 12px;
+    background: #f3ecdc;
+    color: var(--ink);
+    cursor: pointer;
+  }
+
+  .mobile-menu-btn:active {
+    background: #e9e0cc;
+  }
+
+  .mobile-menu-dot {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+  }
+
+  /* Banners that used to sit under the masthead now sit under the top bar. */
+  .app .away-digest-banner {
+    top: calc(var(--phone-top) + 10px) !important;
+  }
+
+  .app .calendar-banner {
+    top: calc(var(--phone-top) + 56px) !important;
+  }
+
+  .app .home-banner {
+    top: calc(var(--phone-top) + 10px);
+  }
+
+  /* --- Bottom nav ------------------------------------------------------- */
+
+  .app .bottom-bar {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    gap: 0;
+  }
+
+  .app .action-buttons {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 0;
+    width: 100%;
+    padding: 4px 6px env(safe-area-inset-bottom, 0px);
+    border: 0;
+    border-top: 1px solid var(--phone-line);
+    border-radius: 0;
+    background: var(--phone-cream) !important;
+    box-shadow: 0 -6px 18px rgba(8, 14, 11, 0.1);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .app .action-buttons .btn,
+  .app .action-buttons .btn-paper,
+  .app .action-buttons .btn-primary {
+    position: relative;
+    min-width: 0;
+    min-height: 52px;
+    height: 52px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 3px;
+    padding: 4px 2px 3px;
+    border: 0;
+    border-radius: 14px;
+    background: transparent;
+    box-shadow: none;
+    color: #5b5446;
+    font-size: 0.7rem;
+    font-weight: 650;
+    letter-spacing: 0.01em;
+    line-height: 1.1;
+  }
+
+  .app .action-buttons .btn-primary {
+    color: var(--moss-deep);
+  }
+
+  .app .action-buttons .btn svg {
+    position: relative;
+    z-index: 1;
+    width: 20px;
+    height: 20px;
+  }
+
+  .app .action-buttons .btn .label-short {
+    position: relative;
+    z-index: 1;
+  }
+
+  /* Selected tab: a soft moss pill behind the icon and a darker label. */
+  .app .action-buttons .btn::before {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 50%;
+    width: 48px;
+    height: 28px;
+    margin-left: -24px;
+    border-radius: 14px;
+    background: rgba(72, 99, 71, 0.16);
+    opacity: 0;
+    transform: scaleX(0.6);
+    transition: opacity 0.18s ease, transform 0.18s ease;
+  }
+
+  .app .action-buttons .btn.is-active {
+    color: var(--moss-deep);
+  }
+
+  .app .action-buttons .btn.is-active::before {
+    opacity: 1;
+    transform: none;
+  }
+
+  .app .action-buttons .btn.is-active .label-short {
+    font-weight: 750;
+  }
+
+  .app .action-buttons .btn-paper:hover:not(:disabled) {
+    background: transparent;
+  }
+
+  .app .action-buttons .dock-more .dock-more-dot {
+    position: absolute;
+    top: 6px;
+    left: calc(50% + 9px);
+    z-index: 2;
+  }
+
+  /* --- View tools: compact icon buttons stacked on the right ------------- */
+
+  .app .view-tools {
+    left: auto;
+    right: 10px;
+    bottom: calc(var(--phone-bottom) + 12px);
+    flex-direction: column-reverse;
+    align-items: flex-end;
+    gap: 8px;
+  }
+
+  .app .view-tools .tool-button {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 !important;
+    justify-content: center;
+    border-radius: 14px;
+    border: 1px solid var(--phone-line);
+    background: var(--phone-cream);
+    color: var(--ink);
+    box-shadow: 0 6px 16px rgba(8, 14, 11, 0.18);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .app .view-tools .tool-button.active {
+    background: var(--moss-deep);
+    color: #f8f2e6;
+    border-color: transparent;
+  }
+
+  .app .view-tools .tool-label {
+    display: none;
+  }
+
+  .app .view-tools .tool-icon {
+    display: block;
+  }
+
+  .app .view-popover {
+    left: auto;
+    right: 0;
+    bottom: 0;
+    right: calc(100% + 8px);
+    min-width: 214px;
+    max-width: calc(100vw - 76px);
+    max-height: calc(100dvh - var(--phone-top) - var(--phone-bottom) - 40px);
+    overflow-y: auto;
+    background: var(--phone-cream);
+  }
+
+  .app .view-popover-item {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 0.84rem;
+  }
+
+  /* --- Speech card ------------------------------------------------------- */
+
+  .creature-overhead .oh-thought,
+  .creature-overhead .oh-badge {
+    display: none;
+  }
+
+  .phone-speech {
+    position: fixed;
+    left: 10px;
+    right: 64px;
+    bottom: calc(var(--phone-bottom) + 12px);
+    z-index: 24;
+    display: flex;
+    align-items: stretch;
+    border-radius: 18px;
+    border: 1px solid var(--phone-line);
+    background: var(--phone-cream);
+    box-shadow: 0 10px 26px rgba(8, 14, 11, 0.22);
+    animation: phoneSpeechIn 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .phone-speech::after {
+    /* A small tail pointing up toward the resident. */
+    content: '';
+    position: absolute;
+    top: -6px;
+    left: 26px;
+    width: 12px;
+    height: 12px;
+    background: var(--phone-cream);
+    border-left: 1px solid var(--phone-line);
+    border-top: 1px solid var(--phone-line);
+    transform: rotate(45deg);
+  }
+
+  .phone-speech-body {
+    flex: 1;
+    min-width: 0;
+    min-height: 56px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 4px 8px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .phone-speech-leaf {
+    flex: none;
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(72, 99, 71, 0.13);
+    color: var(--moss-deep);
+  }
+
+  .phone-speech-text {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .phone-speech-who {
+    font-size: 0.62rem;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: #6c6454;
+  }
+
+  .phone-speech-words {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    font-family: var(--font-display);
+    font-style: italic;
+    font-size: 0.9rem;
+    line-height: 1.3;
+    color: #2c251c;
+  }
+
+  .phone-speech.expanded .phone-speech-words {
+    -webkit-line-clamp: 8;
+  }
+
+  .phone-speech-close {
+    flex: none;
+    width: 44px;
+    border: 0;
+    background: transparent;
+    color: #6c6454;
+    font-size: 1.3rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  /* --- Field notes panel: a sheet that sits above the nav ---------------- */
+
+  /* Docked just above the nav, so the Notes tab stays visible and reads as selected. */
+  .app .panel {
+    left: 0;
+    right: 0;
+    bottom: var(--phone-bottom);
+    z-index: 30;
+    height: min(66dvh, 580px);
+    max-height: calc(100dvh - var(--phone-top) - var(--phone-bottom) - 12px);
+    border-radius: 22px 22px 0 0;
+    border: 0;
+    border-top: 1px solid var(--phone-line);
+    background: var(--phone-cream);
+    box-shadow: 0 -12px 32px rgba(6, 12, 9, 0.22);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .app .panel:not(.open) {
+    transform: translateY(calc(100% + var(--phone-bottom) + 24px));
+  }
+
+  .app .panel-head {
+    padding: 10px 12px 0 18px;
+  }
+
+  .app .panel .tabs {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    scroll-padding-inline: 14px;
+    padding: 6px 36px 10px 14px;
+    gap: 2px;
+    -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 36px), transparent);
+    mask-image: linear-gradient(90deg, transparent 0, #000 12px, #000 calc(100% - 36px), transparent);
+  }
+
+  .app .panel .tab {
+    flex: none;
+    min-height: 44px;
+    padding: 8px 14px;
+    font-size: 0.82rem;
+  }
+
+  .toast,
+  .toast.toast-raised {
+    bottom: calc(var(--phone-bottom) + 84px) !important;
+  }
+
+  /* --- Every modal is a bottom sheet with a sticky close ----------------- */
+
+  .modal-backdrop {
+    align-items: flex-end;
+    padding: var(--phone-top, 12px) 0 0;
+  }
+
+  .app .modal,
+  .modal-backdrop .modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 40px);
+    padding: 30px 18px calc(20px + env(safe-area-inset-bottom, 0px));
+    border-radius: 22px 22px 0 0;
+    border: 0;
+    overscroll-behavior: contain;
+    animation: sheetUp 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .modal-backdrop .modal > .modal-close {
+    position: sticky;
+    top: -18px;
+    flex: none;
+    display: flex;
+    width: 44px;
+    height: 44px;
+    margin: -18px -6px -26px auto;
+    border-color: var(--phone-line);
+    background: #f3ecdc;
+  }
+
+  /* Sheets that manage their own inner scroller keep the close pinned to the corner. */
+  .modal-backdrop .modal.whats-new-modal > .modal-close {
+    position: absolute;
+    top: 14px;
+    right: 12px;
+    margin: 0;
+  }
+
+  .status-sheet .rn-close {
+    width: 44px;
+    height: 44px;
+    margin: -10px -12px -10px 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .status-sheet .rn-link {
+    min-height: 44px;
+    padding: 0 4px;
+  }
+
+  .levelup-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .levelup-overlay {
+    top: calc(env(safe-area-inset-top, 0px) + 62px) !important;
+  }
+
+  .modal-backdrop .modal > .kicker,
+  .modal-backdrop .modal > .modal-title,
+  .modal-backdrop .modal > .wn-head,
+  .modal-backdrop .modal > header {
+    padding-right: 48px;
+  }
+
+  .modal-backdrop .modal .btn {
+    min-height: 44px;
+  }
+
+  .modal-title,
+  .modal-sheet .modal-title {
+    font-size: 1.5rem;
+  }
+
+  .more-sheet-list {
+    gap: 6px;
+    margin: 12px 0;
+  }
+
+  .more-sheet-item {
+    min-height: 52px;
+    padding: 12px 14px;
+    border-radius: 14px;
+    gap: 12px;
+  }
+
+  .more-sheet-watchers,
+  .status-sheet-watchers {
+    min-height: 44px;
+  }
+
+  /* --- Status sheet (the full card the chip opens) ------------------------ */
+
+  .status-sheet-kicker {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--moss-deep) !important;
+  }
+
+  .status-sheet-slug {
+    color: #6c6454;
+    letter-spacing: 0.06em;
+    text-transform: none;
+    font-weight: 500;
+  }
+
+  .status-sheet-name {
+    margin: 8px 0 2px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 8px;
+    font-family: var(--font-display);
+    font-size: 2rem;
+    font-weight: 650;
+    line-height: 1.05;
+    letter-spacing: -0.02em;
+    color: #28261f;
+  }
+
+  .status-sheet-species {
+    font-family: var(--font-body);
+    font-size: 0.92rem;
+    font-weight: 500;
+    letter-spacing: 0;
+    color: #6c6454;
+  }
+
+  .status-sheet-activity {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 10px 0 8px;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  .status-sheet-activity .pulse {
+    margin: 0;
+  }
+
+  .status-sheet-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 12px;
+    font-size: 0.8rem;
+    color: #4f493d;
+  }
+
+  .status-sheet-meta > span:not(.growth-chip) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: rgba(72, 99, 71, 0.09);
+  }
+
+  .status-sheet-meta .growth-chip {
+    min-height: 28px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* The Right Now card renders inline inside the sheet instead of floating over the world. */
+  .status-sheet .right-now-card {
+    position: static;
+    width: auto;
+    max-height: none;
+    margin: 4px 0 12px;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+
+  .status-sheet-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 4px 0 12px;
+  }
+
+  .status-sheet-actions .btn {
+    justify-content: center;
+    min-width: 0;
+    min-height: 48px;
+    border-radius: 14px;
+    font-size: 0.86rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .status-sheet-watchers {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 2px 0;
+    border: 0;
+    border-top: 1px dashed rgba(82, 69, 50, 0.22);
+    background: transparent;
+    color: #4f493d;
+    font: inherit;
+    font-size: 0.8rem;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .phone-menu-group + .phone-menu-group {
+    padding-top: 12px;
+    border-top: 1px dashed rgba(82, 69, 50, 0.22);
+  }
+
+  .phone-menu-accent {
+    color: var(--moss-deep) !important;
+  }
+
+  .phone-menu-sheet .nav-badge {
+    margin-left: 8px;
+  }
+
+  /* The intro is a bottom sheet too: full width, close always visible, copy scrolls inside. */
+  .intro-backdrop {
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    padding: calc(env(safe-area-inset-top, 0px) + 12px) 0 0;
+  }
+
+  .intro-card {
+    width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top, 0px) - 12px);
+    padding: 26px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+    border: 0;
+    border-radius: 24px 24px 0 0;
+    animation: sheetUp 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .intro-card .intro-close {
+    top: 10px;
+    right: 10px;
+    width: 44px;
+    height: 44px;
+    z-index: 2;
+  }
+}
+
+@media (max-width: 360px) {
+  .status-chip-text {
+    font-size: 0.75rem;
+  }
+
+  .app .action-buttons .btn,
+  .app .action-buttons .btn-paper,
+  .app .action-buttons .btn-primary {
+    font-size: 0.66rem;
+  }
+
+  .phone-speech-words {
+    font-size: 0.85rem;
+  }
+}
+
+@keyframes phoneSpeechIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
