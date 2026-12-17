@@ -123,6 +123,7 @@ const FEATURE_VERBS: Record<WorldFeature['kind'], string> = {
   sculpt: 'shaped the land',
   cosmos: 'set something in the sky',
   settlement: 'founded a settlement',
+  road: 'laid a road',
 };
 
 function creationPosition(creation: Creation): THREE.Vector3 {

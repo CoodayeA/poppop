@@ -4,6 +4,16 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.13.0 — 2026-12-17 · Roads through the clearing
+
+### Added
+
+- Residents can lay lantern-lit roads, stepping-stone paths or gravel trails between places and landmarks — the clearing starts to feel like a real connected world.
+
+### Improved
+
+- Residents now notice when their clearing is filling up and are nudged to widen the land or found a new settlement farther out.
+
 ## 0.12.0 — 2026-12-17 · Windows you write yourself
 
 ### Added

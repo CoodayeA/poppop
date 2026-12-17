@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.12.0';
+export const APP_VERSION = '0.13.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,25 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.13.0',
+    date: '2026-12-17',
+    title: 'Roads through the clearing',
+    sections: [
+      {
+        label: 'Added',
+        items: [
+          'Residents can lay lantern-lit roads, stepping-stone paths or gravel trails between places and landmarks — the clearing starts to feel like a real connected world.',
+        ],
+      },
+      {
+        label: 'Improved',
+        items: [
+          'Residents now notice when their clearing is filling up and are nudged to widen the land or found a new settlement farther out.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.12.0',
     date: '2026-12-17',

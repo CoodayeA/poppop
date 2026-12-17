@@ -5,6 +5,7 @@ import type { Db } from './db';
 import { transactional } from './db';
 import { creationFootprintRadius, DEFAULT_FOOTPRINT_RADIUS, placeAnchoredCreation, relayoutCrowdedPlacements } from './placement';
 import * as repo from './repo';
+import { planRoad } from './roads';
 import { BudgetGuard } from './budget';
 import { RateLimiter } from './rate-limit';
 import { Hub } from './hub';
@@ -2153,6 +2154,32 @@ export class Runtime {
         });
         bump('making', 4);
         bump('expression', 2);
+        return;
+      }
+      case 'build_road': {
+        if (!canUseAction(epoch, 'earth_shaping')) return;
+        const existing = repo.listWorldFeatures(this.db, MAX_WORLD_FEATURES);
+        if (existing.length >= MAX_WORLD_FEATURES) return;
+        const plan = planRoad(edit, existing);
+        if (!plan) return;
+        const created = repo.createWorldFeature(this.db, {
+          kind: 'road',
+          name: edit.name,
+          description: plan.description,
+          x: plan.x,
+          y: 0,
+          z: plan.z,
+          spec: plan.spec,
+          ts,
+        });
+        const note = edit.note?.trim();
+        events.push({
+          kind: 'world',
+          summary: `${creature.name} laid a road: "${created.name}" (from ${plan.from.name} to ${plan.to.name}).${note ? ` ${note}` : ''}`,
+          data: { action: 'build_road', featureId: created.id, from: plan.from.ref, to: plan.to.ref },
+        });
+        bump('making', 4);
+        bump('noticing', 2);
         return;
       }
       case 'spawn_companion': {

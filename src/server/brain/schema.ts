@@ -30,6 +30,7 @@ import {
   PROJECT_KIND_IDS,
   SCULPT_SUBKINDS,
   SETTLEMENT_STYLES,
+  ROAD_STYLES,
   SIZE_TYPES,
   SKETCH_COLORS,
   TAIL_TYPES,
@@ -290,6 +291,15 @@ export const worldEditRequestSchema = z.discriminatedUnion('action', [
     action: z.literal('grow_settlement'),
     feature_id: z.coerce.number().int().positive(),
     buildings: z.coerce.number().int().min(1).max(8).optional(),
+    note: clampedText(200).optional(),
+  }),
+  z.object({
+    action: z.literal('build_road'),
+    name: clamped(60),
+    // A place id ("hollow", "garden", …) or "feature:<id>" for an existing world feature.
+    from: z.string().trim().min(1),
+    to: z.string().trim().min(1),
+    style: z.enum(ROAD_STYLES).optional(),
     note: clampedText(200).optional(),
   }),
   z.object({

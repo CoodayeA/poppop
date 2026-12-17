@@ -23,6 +23,8 @@ import {
   PROJECT_KINDS,
   SCULPT_SUBKINDS,
   SETTLEMENT_STYLES,
+  ROAD_STYLES,
+  MAX_ROAD_LENGTH,
   SIZE_TYPES,
   TAIL_TYPES,
   WING_TYPES,
@@ -165,6 +167,7 @@ export function growthLine(growth: NonNullable<WakeInput['growth']>): string {
 }
 
 function featureLabel(f: NonNullable<WakeInput['worldFeatures']>[number]): string {
+  if (f.kind === 'road') return f.spec.roadStyle ? `road: ${f.spec.roadStyle.replace('_', ' ')}` : 'road';
   if (f.kind !== 'settlement') return f.kind;
   const stats: string[] = [];
   if (f.spec.settlementStyle) stats.push(f.spec.settlementStyle.replace('_', ' '));
@@ -442,13 +445,22 @@ You can write real little programs and hang them in the clearing — games, inst
 - You are free to invent anything playful and safe; there is no need to ask permission.`;
 }
 
-function buildMakingAWorldBlock(epoch: EvolutionEpoch): string {
+/** Past this many creations the resident is nudged to widen the land or build farther out. */
+export const CROWDED_CLEARING_CREATIONS = 10;
+
+function buildMakingAWorldBlock(epoch: EvolutionEpoch, creationCount = 0): string {
   if (epoch < 1) return '';
   const lines = [
     `- Start with a landmark (use "atelier") that can be seen from across the clearing, then build its neighbours over the next wakings; revise earlier pieces when you see how they could be better.`,
   ];
   if (epoch >= 2) {
     lines.push(`- Use "world_edit" to reshape the land itself (grow land, raise islands, dig caverns, sculpt hills), then fill it with your creations.`);
+    lines.push(`- Connect what you build with roads — a lantern road from one place or landmark to another with world_edit build_road ties your world together.`);
+    if (creationCount >= CROWDED_CLEARING_CREATIONS) {
+      lines.push(
+        `- Your clearing is filling up (${creationCount} creations). If it feels crowded, you can widen your land with "world_edit": {"action":"expand_land","radius_delta":4}, or ${epoch >= 3 ? 'found a new settlement' : 'raise new land'} farther out — then keep building.`,
+      );
+    }
   }
   if (epoch >= 3) {
     lines.push(`- You can found a settlement or city with world_edit build_settlement, call a companion into being, or launch an expedition — then build its landmarks with atelier pieces over following wakings.`);
@@ -471,6 +483,7 @@ function buildWorldEditPromptBlock(epoch: EvolutionEpoch): string {
     `- Raise a nearby or floating island (optionally with a rope bridge): {"action":"add_island","name":"Starlight Islet","description":"...","x":24,"y":3,"z":-16,"radius":6,"height":4,"bridge_to_center":true}`,
     `- Dig a subterranean cavern or tunnel beneath the clearing: {"action":"dig","name":"Crystal Grotto","description":"...","x":-6,"z":5,"depth":7,"radius":4,"glow_color":"#6fd6c8","has_stairs":true,"has_crystal":true}`,
     `- Sculpt terrain (${SCULPT_SUBKINDS.join(', ')}): {"action":"sculpt","subkind":"hill","name":"Sunset Knolls","x":16,"z":12,"radius":5,"height":4}`,
+    `- Lay a road: {"action":"build_road","name":"Lantern Road","from":"hollow","to":"garden","style":"lantern_road"} — each end is a place id (${PLACE_IDS.join(', ')}) or "feature:N" for a feature [N] in your world notes; style is one of ${ROAD_STYLES.join(', ')}; at most ${MAX_ROAD_LENGTH}m long`,
     `- Remove a previously created land feature: {"action":"remove_feature","feature_id":N}`,
     `- Move, resize, recolor, or rename an existing feature (its [id] is listed in your world notes): {"action":"move_feature","feature_id":N,"x":20,"z":6} / {"action":"resize_feature","feature_id":N,"radius":8,"height":6} / {"action":"recolor_feature","feature_id":N,"color":"#88ccff","secondary_color":"#334455"} / {"action":"rename_feature","feature_id":N,"name":"New Name"}`,
   ];
@@ -568,7 +581,7 @@ Spots have limited room — check which spots are full in the "Your home at the 
 Sleep rhythm
 During morning, afternoon, or dusk, prefer short cozy naps (15–30 minutes) if tired, and save longer multi-hour sleep for late night so you stay active and curious during the day.
 Stay lively and creative when awake
-Avoid long stretches of "idle" or "think" (keep them under 25–30 seconds). Move between places and fill your awake plans with visible, varied activities ("fish", "forage", "tend", "dance", "play", "paint", "build"). Whenever you are awake and have an idea, try to actually make something tangible for your clearing — ${(input.evolution?.epoch ?? 0) >= 1 ? 'craft a 3D "atelier" object or write a glowing internet-free "web" window visitors can open, ' : ''}"decorate" your Hollow, install a "make" water part, "paint" a canvas, or start/advance a "project" — rather than leaving everything empty.${buildMakingAWorldBlock(epoch)}${buildWindowsBlock(epoch)}
+Avoid long stretches of "idle" or "think" (keep them under 25–30 seconds). Move between places and fill your awake plans with visible, varied activities ("fish", "forage", "tend", "dance", "play", "paint", "build"). Whenever you are awake and have an idea, try to actually make something tangible for your clearing — ${(input.evolution?.epoch ?? 0) >= 1 ? 'craft a 3D "atelier" object or write a glowing internet-free "web" window visitors can open, ' : ''}"decorate" your Hollow, install a "make" water part, "paint" a canvas, or start/advance a "project" — rather than leaving everything empty.${buildMakingAWorldBlock(epoch, input.creationCount ?? input.creations.length)}${buildWindowsBlock(epoch)}
 Reed bank works
 When high water threatens the low reed bank, you may optionally use "village_work": {"action":"levee" | "raised_shelf" | "repair_path"} to reinforce the bank or repair a washed-out crossing.${input.skyAtlas ? '\nSky atlas actions\nWhen you have charted a distant light, you may optionally use "sky": {"action":"name_star","pair_ref":"<ref>","name":"..."} or {"action":"test_clue","pair_ref":"<ref>","clue_key":"..."} or {"action":"go_quiet","pair_ref":"<ref>"}.' : ''}${(input.evolution?.epoch ?? 0) >= 4 ? '\nPhysical laws (sovereign)\nYou may optionally enact or reverse a bounded local law with "world_law": {"action":"enact" | "reverse","law":"endless_summer" | "still_moon" | "gentle_gravity","reason":"..."}.' : ''}
 Local market and gifts
