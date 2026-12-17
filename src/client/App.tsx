@@ -24,6 +24,8 @@ import { NeedsBar } from './components/NeedsBar';
 import { RightNowCard } from './components/RightNowCard';
 import { Minimap } from './components/Minimap';
 import { SandboxModal } from './components/SandboxModal';
+import { WindowShelf } from './components/WindowShelf';
+import { selectWindows, windowShelfCountLabel } from './lib/window-shelf';
 import type { AimPreview, CameraMode, GazeMode, MinimapState } from './scene/WorldScene';
 import {
   ArtifactModal,
@@ -43,7 +45,7 @@ import { APP_VERSION } from '../shared/changelog';
 import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorldLoading } from './components/WorldLoading';
-import { BenchIcon, BookIcon, ChevronIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LanternIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SoundOffIcon, SoundOnIcon, SparkleIcon, SunIcon, WandIcon } from './components/Icons';
+import { BenchIcon, BookIcon, ChevronIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LanternIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SoundOffIcon, SoundOnIcon, SparkleIcon, SunIcon, WandIcon, WindowIcon } from './components/Icons';
 import { LiveState } from './lib/live';
 import { PLACES } from '../shared/catalog';
 import { recordSighting } from './lib/sightings';
@@ -177,6 +179,7 @@ function ClearingScreen({
   const wsSendRef = useRef<((msg: Record<string, unknown>) => void) | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [windowShelfOpen, setWindowShelfOpen] = useState(false);
   const [awayDigest, setAwayDigest] = useState<string | null>(null);
   const [selfTie, setSelfTie] = useState<VisitorTie | null>(null);
   useEffect(() => {
@@ -316,6 +319,7 @@ function ClearingScreen({
     setSelectedVisitor(null);
     setSelectedArtifactId(null);
     setSelectedCreationId(null);
+    setWindowShelfOpen(false);
     setArmedCreationId(null);
     setAimPreview(null);
     ownedCreationIds.current = new Set();
@@ -1094,6 +1098,7 @@ function ClearingScreen({
     sheetLabel?: string;
   };
   const openWishCount = snapshot?.visitorRequests?.filter((w) => w.status === 'open').length ?? 0;
+  const windows = useMemo(() => selectWindows(snapshot?.creations ?? []), [snapshot?.creations]);
   const dockActions: DockAction[] = snapshot
     ? [
         ...(hasCreature
@@ -1188,6 +1193,21 @@ function ClearingScreen({
           disabled: !snapshot,
           primary: true,
         },
+        ...(windows.length > 0
+          ? [
+              {
+                id: 'windows',
+                label: 'Windows',
+                sheetLabel: 'The Window Shelf',
+                short: 'Windows',
+                icon: <WindowIcon width={16} height={16} />,
+                onClick: () => setWindowShelfOpen(true),
+                title: 'Browse the living windows written by the resident',
+                primary: false,
+                hint: windowShelfCountLabel(windows.length),
+              },
+            ]
+          : []),
         {
           id: 'sandbox',
           label: 'Sandbox',
@@ -2043,6 +2063,17 @@ function ClearingScreen({
           wishes={snapshot.visitorRequests ?? []}
           onClose={() => setWishOpen(false)}
           onCreated={createdWish}
+        />
+      )}
+      {windowShelfOpen && snapshot && (
+        <WindowShelf
+          creatureName={snapshot.creature?.name ?? null}
+          windows={windows}
+          onClose={() => setWindowShelfOpen(false)}
+          onOpenCreation={(id) => {
+            setWindowShelfOpen(false);
+            openCreation(id);
+          }}
         />
       )}
       {sandboxOpen && snapshot && (

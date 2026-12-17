@@ -4,6 +4,12 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.15.0 — 2026-12-17 · A shelf of living windows
+
+### Added
+
+- The Window Shelf — a live gallery of every living window the resident has written, running as miniature previews with one tap to step inside.
+
 ## 0.14.0 — 2026-12-17 · Wishes for the resident
 
 ### Added

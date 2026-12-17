@@ -202,3 +202,12 @@ export function SoundOffIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function WindowIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <rect x="4" y="4.5" width="16" height="15" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M12 4.5v15M4 12h16" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
