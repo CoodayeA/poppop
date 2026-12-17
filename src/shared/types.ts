@@ -46,6 +46,7 @@ import type {
   ReactionKind,
   SculptSubkind,
   SettlementStyle,
+  RoadStyle,
   SizeType,
   SkillId,
   TailType,
@@ -555,6 +556,16 @@ export interface WorldFeatureSpec {
   speed?: number;
   settlementStyle?: SettlementStyle;
   density?: number;
+  /** Roads: world-space endpoints (the feature's x/z is their midpoint). */
+  fromX?: number;
+  fromZ?: number;
+  toX?: number;
+  toZ?: number;
+  width?: number;
+  roadStyle?: RoadStyle;
+  /** Roads: display names of the two ends, e.g. "The Hollow" → "Lanternrow". */
+  fromName?: string;
+  toName?: string;
 }
 
 export interface OutfitSpec {
@@ -752,6 +763,15 @@ export type WorldEditRequest =
       action: 'grow_settlement';
       feature_id: number;
       buildings?: number;
+      note?: string;
+    }
+  | {
+      action: 'build_road';
+      name: string;
+      /** A place id (e.g. "hollow") or "feature:<id>" for an existing world feature. */
+      from: string;
+      to: string;
+      style?: RoadStyle;
       note?: string;
     }
   | {

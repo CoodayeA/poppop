@@ -1525,6 +1525,7 @@ function WorldTab({
     sculpt: 'Terrain',
     cosmos: 'Cosmos',
     settlement: 'City / Settlement',
+    road: 'Road / Path',
   };
 
   return (

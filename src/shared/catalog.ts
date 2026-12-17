@@ -358,7 +358,7 @@ export const MAX_WORLD_Y = 45;
 export const MAX_WORLD_FEATURES = 64;
 export const MAX_EXPEDITIONS = 80;
 
-export const WORLD_FEATURE_KINDS = ['island', 'cavern', 'sculpt', 'cosmos', 'settlement'] as const;
+export const WORLD_FEATURE_KINDS = ['island', 'cavern', 'sculpt', 'cosmos', 'settlement', 'road'] as const;
 export type WorldFeatureKind = (typeof WORLD_FEATURE_KINDS)[number];
 
 export const SETTLEMENT_STYLES = [
@@ -370,6 +370,11 @@ export const SETTLEMENT_STYLES = [
   'harbor_town',
 ] as const;
 export type SettlementStyle = (typeof SETTLEMENT_STYLES)[number];
+
+export const ROAD_STYLES = ['lantern_road', 'stepping_stones', 'gravel_path'] as const;
+export type RoadStyle = (typeof ROAD_STYLES)[number];
+/** Longest road a resident can lay in one go (world units, endpoint to endpoint). */
+export const MAX_ROAD_LENGTH = 90;
 
 export const OUTFIT_HATS = [
   'none',

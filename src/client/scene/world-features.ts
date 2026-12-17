@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { WorldFeature, WorldState } from '../../shared/types';
-import { flatStandard, mulberry32 } from './utils';
+import { createGlowHalo, flatStandard, mulberry32 } from './utils';
 
 interface FeatureAnim {
   update: (elapsed: number, dt: number) => void;
@@ -606,6 +606,157 @@ function buildSettlementFeature(feature: WorldFeature, anims: FeatureAnim[]): TH
   return group;
 }
 
+/**
+ * A road's centreline in the feature's local frame (origin = the endpoints' midpoint), as a gentle
+ * quadratic curve bowed sideways by an amount seeded from the feature id so it never looks ruled.
+ * Returns [] for a road without usable endpoints.
+ */
+export function roadCenterline(feature: Pick<WorldFeature, 'id' | 'spec'>): { x: number; z: number }[] {
+  const { fromX, fromZ, toX, toZ } = feature.spec;
+  if (![fromX, fromZ, toX, toZ].every((v) => typeof v === 'number' && Number.isFinite(v))) return [];
+  const hx = (toX! - fromX!) / 2;
+  const hz = (toZ! - fromZ!) / 2;
+  const length = Math.hypot(hx, hz) * 2;
+  if (length < 0.5) return [];
+  const rand = mulberry32(feature.id * 173 + 29);
+  // Perpendicular to the road, scaled to a gentle bow (at most ~4 units, less for short roads).
+  const bow = (rand() - 0.5) * 2 * Math.min(4, length * 0.16);
+  const cx = (-hz / (length / 2)) * bow;
+  const cz = (hx / (length / 2)) * bow;
+  const steps = Math.max(8, Math.min(80, Math.ceil(length / 1.2)));
+  const points: { x: number; z: number }[] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    const a = (1 - t) * (1 - t);
+    const b = 2 * (1 - t) * t;
+    const c = t * t;
+    points.push({ x: a * -hx + b * cx + c * hx, z: a * -hz + b * cz + c * hz });
+  }
+  return points;
+}
+
+/** A flat ribbon following `points`, lying just above the grass. */
+function roadRibbonGeometry(points: { x: number; z: number }[], width: number, y: number): THREE.BufferGeometry {
+  const positions: number[] = [];
+  const indices: number[] = [];
+  const half = width / 2;
+  for (let i = 0; i < points.length; i += 1) {
+    const prev = points[Math.max(0, i - 1)];
+    const next = points[Math.min(points.length - 1, i + 1)];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const len = Math.hypot(tx, tz) || 1;
+    const nx = -tz / len;
+    const nz = tx / len;
+    const p = points[i];
+    positions.push(p.x + nx * half, y, p.z + nz * half, p.x - nx * half, y, p.z - nz * half);
+    if (i > 0) {
+      const base = (i - 1) * 2;
+      indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Evenly spaced stations (position + heading) every `spacing` units of arc length along the path. */
+function stationsAlong(points: { x: number; z: number }[], spacing: number, offset: number): { x: number; z: number; nx: number; nz: number }[] {
+  const out: { x: number; z: number; nx: number; nz: number }[] = [];
+  let carried = spacing - offset;
+  for (let i = 1; i < points.length; i += 1) {
+    const a = points[i - 1];
+    const b = points[i];
+    const seg = Math.hypot(b.x - a.x, b.z - a.z);
+    if (seg <= 0) continue;
+    const nx = -(b.z - a.z) / seg;
+    const nz = (b.x - a.x) / seg;
+    while (carried + seg >= spacing) {
+      const t = (spacing - carried) / seg;
+      out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t, nx, nz });
+      carried -= spacing;
+    }
+    carried += seg;
+  }
+  return out;
+}
+
+function buildRoadFeature(feature: WorldFeature, anims: FeatureAnim[]): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(feature.x, feature.y, feature.z);
+  const points = roadCenterline(feature);
+  if (points.length < 2) return group;
+  const style = feature.spec.roadStyle ?? 'lantern_road';
+  const width = Math.max(1, Math.min(3, feature.spec.width ?? 1.8));
+  const rand = mulberry32(feature.id * 59 + 3);
+  // Lifted off the ground plane and pulled forward in depth so it never z-fights the grass.
+  const groundMat = (color: string, layer = 1) =>
+    flatStandard(color, { polygonOffset: true, polygonOffsetFactor: -2 * layer, polygonOffsetUnits: -2 * layer });
+
+  if (style === 'stepping_stones') {
+    const stoneGeo = new THREE.CylinderGeometry(1, 1.08, 0.1, 7);
+    const stoneMat = flatStandard(feature.spec.color ?? '#9a948a');
+    for (const s of stationsAlong(points, 1.15, 0.5)) {
+      const r = width * (0.26 + rand() * 0.1);
+      const side = (rand() - 0.5) * width * 0.3;
+      const stone = new THREE.Mesh(stoneGeo, stoneMat);
+      stone.position.set(s.x + s.nx * side, 0.05, s.z + s.nz * side);
+      stone.scale.set(r, 1, r * (0.8 + rand() * 0.25));
+      stone.rotation.y = rand() * Math.PI;
+      stone.receiveShadow = true;
+      group.add(stone);
+    }
+    return group;
+  }
+
+  const ribbonColor = feature.spec.color ?? (style === 'gravel_path' ? '#cdbb98' : '#a08c72');
+  const ribbon = new THREE.Mesh(roadRibbonGeometry(points, width, 0.05), groundMat(ribbonColor));
+  ribbon.receiveShadow = true;
+  group.add(ribbon);
+
+  if (style === 'lantern_road') {
+    // A darker cobble band down the middle so it reads as a paved road, not a dirt track.
+    const band = new THREE.Mesh(roadRibbonGeometry(points, width * 0.55, 0.06), groundMat('#8a7560', 2));
+    band.receiveShadow = true;
+    group.add(band);
+
+    // Lanterns on alternating sides every ~6 units: emissive glass + a glow sprite, no dynamic lights.
+    const glowColor = feature.spec.secondaryColor ?? '#ffcf7a';
+    const postGeo = new THREE.CylinderGeometry(0.05, 0.07, 1.1, 5);
+    const postMat = flatStandard('#4a3a2c');
+    const lampGeo = new THREE.BoxGeometry(0.22, 0.26, 0.22);
+    const lampMat = new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 1.6, roughness: 0.4 });
+    const halos: THREE.Sprite[] = [];
+    stationsAlong(points, 6, 3).forEach((s, i) => {
+      const side = (i % 2 === 0 ? 1 : -1) * (width / 2 + 0.25);
+      const px = s.x + s.nx * side;
+      const pz = s.z + s.nz * side;
+      const post = new THREE.Mesh(postGeo, postMat);
+      post.position.set(px, 0.55, pz);
+      group.add(post);
+      const lamp = new THREE.Mesh(lampGeo, lampMat);
+      lamp.position.set(px, 1.2, pz);
+      group.add(lamp);
+      const halo = createGlowHalo(glowColor, 1.1, 0.5);
+      halo.position.set(px, 1.2, pz);
+      group.add(halo);
+      halos.push(halo);
+    });
+    if (halos.length > 0) {
+      anims.push({
+        update: (elapsed) => {
+          halos.forEach((halo, i) => {
+            (halo.material as THREE.SpriteMaterial).opacity = 0.42 + Math.sin(elapsed * 1.7 + i * 1.3 + feature.id) * 0.1;
+          });
+        },
+      });
+    }
+  }
+  return group;
+}
+
 export function buildWorldFeaturesGroup(
   features: WorldFeature[],
   worldState?: WorldState,
@@ -622,6 +773,7 @@ export function buildWorldFeaturesGroup(
     else if (feature.kind === 'sculpt') group.add(buildSculptFeature(feature, anims));
     else if (feature.kind === 'cosmos') group.add(buildCosmosFeature(feature, anims));
     else if (feature.kind === 'settlement') group.add(buildSettlementFeature(feature, anims));
+    else if (feature.kind === 'road') group.add(buildRoadFeature(feature, anims));
   }
 
   if (worldState?.auroraColor) {
