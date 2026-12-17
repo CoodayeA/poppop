@@ -9,6 +9,7 @@ import {
   landmarkKeepouts,
   PLACEMENT_GAP,
   relayoutCrowdedPlacements,
+  resolveFreeWorldPlacement,
   type Footprint,
 } from '../src/server/placement';
 import { PLACE_IDS, PLACES, type PlaceId } from '../src/shared/catalog';
@@ -16,7 +17,12 @@ import { buildCreationPrompts } from '../src/server/atelier';
 import type { AtelierBuildInput } from '../src/server/brain/types';
 import { VISUAL_MAX_SPAN, visualSpanScale } from '../src/client/scene/utils';
 import type { CreationAnchor, ObjectCreationSpec } from '../src/shared/types';
-import { makeRuntime } from './helpers';
+import { makeRuntime, testConfig, validIdentity } from './helpers';
+import { openMemoryDb } from '../src/server/db';
+import { AtelierRunner } from '../src/server/runners/atelier-runner';
+import type { BudgetGuard } from '../src/server/budget';
+import type { Brain } from '../src/server/brain/types';
+import type { AtelierRequest } from '../src/shared/types';
 
 function spec(shapes: Array<{ position: [number, number, number]; scale: [number, number, number] }>): ObjectCreationSpec {
   return { shapes: shapes.map((s) => ({ type: 'box', color: '#ffffff', ...s })) };
@@ -41,7 +47,13 @@ function clearOfLandmarks(p: { x: number; z: number }, r: number): boolean {
   return PLACE_IDS.every((id) => landmarkDistance(id, p) >= (LANDMARK_KEEPOUT[id] ?? 1.5) + KEEPOUT_FOOTPRINT_FACTOR * r - 1e-9);
 }
 
-function insert(db: Parameters<typeof repo.createCreationRecord>[0], anchor: CreationAnchor, data: ObjectCreationSpec) {
+/** Inserts a piece; defaults to a resident (atelier) creation. */
+function insert(
+  db: Parameters<typeof repo.createCreationRecord>[0],
+  anchor: CreationAnchor,
+  data: ObjectCreationSpec,
+  by: { createdBy?: string; source?: string } = {},
+) {
   return repo.createCreationRecord(db, {
     kind: 'object',
     title: 'piece',
@@ -49,8 +61,11 @@ function insert(db: Parameters<typeof repo.createCreationRecord>[0], anchor: Cre
     accent: '#ffffff',
     anchor,
     data: JSON.stringify(data),
+    ...by,
   });
 }
+
+const HUMAN = { createdBy: 'user:1', source: 'visitor' };
 
 describe('creationFootprintRadius', () => {
   it('measures horizontal extent from shape positions and scales', () => {
@@ -226,7 +241,7 @@ describe('relayoutCrowdedPlacements', () => {
       const keeper = insert(db, { place: 'garden', offsetX: -4, offsetZ: -3 }, specOfRadius(2.6));
       const crowded = insert(db, { place: 'garden', offsetX: -2, offsetZ: -2.5 }, specOfRadius(1.7));
       const roomy = insert(db, { place: 'garden', offsetX: -12, offsetZ: 6 }, specOfRadius(1));
-      const free = insert(db, { place: 'garden', offsetX: -12, offsetZ: -12, freeCoords: true }, specOfRadius(3));
+      const free = insert(db, { place: 'garden', offsetX: -12, offsetZ: -12, freeCoords: true }, specOfRadius(3), HUMAN);
       const elsewhere = insert(db, { place: 'pond', offsetX: 0, offsetZ: 5 }, specOfRadius(2));
 
       const first = relayoutCrowdedPlacements(db);
@@ -256,7 +271,7 @@ describe('relayoutCrowdedPlacements', () => {
       const gardenPiece = insert(db, { place: 'garden', offsetX: -1.5, offsetZ: -4.8 }, specOfRadius(1.5));
       const inPond = insert(db, { place: 'pond', offsetX: 0.5, offsetZ: 0.5 }, specOfRadius(2));
       const underTree = insert(db, { place: 'old_tree', offsetX: 0, offsetZ: 0 }, specOfRadius(1.2));
-      const freeInPond = insert(db, { place: 'pond', offsetX: 6.4, offsetZ: -6, freeCoords: true }, specOfRadius(1));
+      const freeInPond = insert(db, { place: 'pond', offsetX: 6.4, offsetZ: -6, freeCoords: true }, specOfRadius(1), HUMAN);
 
       const first = relayoutCrowdedPlacements(db);
       expect(first.ids).toEqual([gardenPiece.id, inPond.id, underTree.id]);
@@ -302,13 +317,215 @@ describe('relayoutCrowdedPlacements', () => {
   });
 });
 
+describe('resolveFreeWorldPlacement', () => {
+  const at = (x: number, z: number, r: number) => ({
+    kind: 'object',
+    spec: specOfRadius(r),
+    anchor: { place: 'hollow' as const, offsetX: x, offsetZ: z, freeCoords: true },
+  });
+
+  it('keeps a clear world spot exactly (no rounding, no landmark snap)', () => {
+    expect(resolveFreeWorldPlacement({ desired: { x: 30.123, z: -20.456 }, radius: 2, others: [at(20, -20, 2)] })).toEqual({
+      x: 30.123,
+      z: -20.456,
+    });
+  });
+
+  it('nudges an overlapping world spot to the nearest clear one, within world bounds', () => {
+    const others = [at(17, 11, 5.66), at(24, 16, 2)];
+    const spot = resolveFreeWorldPlacement({ desired: { x: 20, z: 9 }, radius: 3.3, others });
+    expect(clearOf(occupiedOf(others), spot, 3.3)).toBe(true);
+    expect(clearOfLandmarks(spot, 3.3)).toBe(true);
+    expect(Math.abs(spot.x)).toBeLessThanOrEqual(55);
+    expect(Math.abs(spot.z)).toBeLessThanOrEqual(55);
+    // Minimal move: no further than the overlap it had to escape plus a ring.
+    expect(Math.hypot(spot.x - 20, spot.z - 9)).toBeLessThanOrEqual(5.66 + 3.3 + PLACEMENT_GAP + 0.6);
+    expect(resolveFreeWorldPlacement({ desired: { x: 20, z: 9 }, radius: 3.3, others })).toEqual(spot);
+  });
+
+  it('stays inside ±MAX_WORLD_COORD at the edge of the world', () => {
+    const spot = resolveFreeWorldPlacement({ desired: { x: 55, z: 55 }, radius: 2, others: [at(55, 55, 3)] });
+    expect(spot.x).toBeLessThanOrEqual(55);
+    expect(spot.z).toBeLessThanOrEqual(55);
+    expect(clearOf([{ x: 55, z: 55, r: 3 }], spot, 2)).toBe(true);
+  });
+});
+
+function occupiedOf(subjects: Array<{ spec: ObjectCreationSpec; anchor: CreationAnchor }>): Footprint[] {
+  return subjects.map((s) => ({ ...creationWorldPosition(s.anchor), r: creationFootprintRadius({ kind: 'object', spec: s.spec }) }));
+}
+
+/** Minimal mock brain whose atelier build returns a fixed object spec. */
+function specBrain(built: ObjectCreationSpec): Brain {
+  return {
+    mode: 'mock',
+    model: 'placement-test',
+    streamBuild: async (_input: unknown, onDelta: (delta: string) => void) => {
+      const data = JSON.stringify(built);
+      onDelta(data);
+      return { data, usage: { inputTokens: 0, outputTokens: 0 } };
+    },
+  } as unknown as Brain;
+}
+
+async function runAtelier(db: ReturnType<typeof openMemoryDb>, built: ObjectCreationSpec, request: AtelierRequest) {
+  const runner = new AtelierRunner({
+    config: testConfig(),
+    db,
+    brain: specBrain(built),
+    budget: { check: () => ({ allowed: true }), beginCall: () => true, endCall: () => undefined } as unknown as BudgetGuard,
+    recordUsage: () => undefined,
+    recordErrorUsage: () => undefined,
+    broadcastSnapshot: () => undefined,
+    broadcastAtelier: () => undefined,
+    captureGaze: async () => undefined,
+    log: () => undefined,
+    warn: () => undefined,
+  });
+  try {
+    runner.enqueue(request);
+    for (let i = 0; i < 200; i += 1) {
+      const status = runner.getLiveState()?.status;
+      if (status === 'done' || status === 'error') break;
+      await new Promise((resolve) => setTimeout(resolve, 1));
+    }
+    expect(runner.getLiveState()?.message).not.toContain('could not');
+    expect(runner.getLiveState()?.status).toBe('done');
+    const id = runner.getLiveState()?.creationId;
+    const all = repo.listCreationRecords(db, { limit: 200 });
+    return all.find((r) => r.id === id) ?? all[all.length - 1];
+  } finally {
+    runner.stop();
+  }
+}
+
+describe('atelier free-coordinate creations', () => {
+  const create = (x: number, z: number): AtelierRequest => ({
+    action: 'create',
+    kind: 'object',
+    title: 'Second-Shift Beacon',
+    idea: 'A beacon for the night shift.',
+    world_x: x,
+    world_y: 0,
+    world_z: z,
+  });
+
+  it("keeps PopPop's requested world spot exactly when it is clear", async () => {
+    const db = openMemoryDb();
+    try {
+      repo.saveCreature(db, validIdentity());
+      insert(db, { place: 'hollow', offsetX: 30, offsetZ: -30, freeCoords: true }, specOfRadius(3));
+      const record = await runAtelier(db, specOfRadius(2), create(20.25, 9.5));
+      expect(record.anchor).toMatchObject({ offsetX: 20.25, offsetZ: 9.5, freeCoords: true });
+      expect(record.createdBy).toBe('pop');
+    } finally {
+      db.close();
+    }
+  });
+
+  it('nudges an overlapping world spot to clear ground, keeping it free (no landmark snap)', async () => {
+    const db = openMemoryDb();
+    try {
+      repo.saveCreature(db, validIdentity());
+      insert(db, { place: 'hollow', offsetX: 17, offsetZ: 11, freeCoords: true }, specOfRadius(5.66));
+      const record = await runAtelier(db, specOfRadius(3.3), create(20, 9));
+      const p = creationWorldPosition(record.anchor);
+      expect(record.anchor.freeCoords).toBe(true);
+      expect(record.anchor.place).toBe('hollow');
+      expect(clearOf([{ x: 17, z: 11, r: 5.66 }], p, 3.3)).toBe(true);
+      expect(clearOfLandmarks(p, 3.3)).toBe(true);
+      expect(Math.hypot(p.x - 20, p.z - 9)).toBeLessThanOrEqual(10);
+    } finally {
+      db.close();
+    }
+  });
+});
+
+describe('human free-coordinate creations', () => {
+  it('never moves explicit visitor/owner coordinates, even overlapping or on a landmark', () => {
+    const { runtime, db } = makeRuntime();
+    try {
+      insert(db, { place: 'hollow', offsetX: 17, offsetZ: 11, freeCoords: true }, specOfRadius(5.66));
+      const { creation } = runtime.createCreation(
+        { prompt: 'a lantern', worldX: 20, worldZ: 9, spec: specOfRadius(3.3) },
+        { actorKey: 'user:1', actorName: 'Mira', isOwner: true },
+      );
+      expect(creation.anchor).toMatchObject({ offsetX: 20, offsetZ: 9, freeCoords: true });
+      const pond = PLACES.pond.feature;
+      const onPond = runtime.createCreation(
+        { prompt: 'a lily', worldX: pond.x, worldZ: pond.z, spec: specOfRadius(1) },
+        { actorKey: 'user:2', actorName: 'Ash' },
+      );
+      expect(onPond.creation.anchor).toMatchObject({ offsetX: pond.x, offsetZ: pond.z, freeCoords: true });
+    } finally {
+      runtime.stop();
+    }
+  });
+});
+
+describe('relayoutCrowdedPlacements for resident free-coordinate creations', () => {
+  it('spreads the resident cluster, leaves human free pieces alone, and is idempotent', () => {
+    const { runtime, db } = makeRuntime();
+    try {
+      // A Lanternrow-like cluster of the resident's own free-coord pieces.
+      const gate = insert(db, { place: 'hollow', offsetX: 17, offsetZ: 11, freeCoords: true }, specOfRadius(5.66));
+      const beacon = insert(db, { place: 'hollow', offsetX: 20, offsetZ: 9, freeCoords: true }, specOfRadius(3.3));
+      const cot = insert(db, { place: 'hollow', offsetX: 22, offsetZ: 15, freeCoords: true }, specOfRadius(4.26));
+      const store = insert(db, { place: 'hollow', offsetX: 25, offsetZ: 18, freeCoords: true }, specOfRadius(5.34));
+      const roomy = insert(db, { place: 'hollow', offsetX: -40, offsetZ: -40, freeCoords: true }, specOfRadius(2));
+      const pond = PLACES.pond.feature;
+      const inPond = insert(db, { place: 'pond', offsetX: pond.x, offsetZ: pond.z, freeCoords: true }, specOfRadius(1));
+      // Human pieces: one overlapping the gate, one in the pond. Neither may move.
+      const humanNearGate = insert(db, { place: 'hollow', offsetX: 15, offsetZ: 9, freeCoords: true }, specOfRadius(2), HUMAN);
+      const humanInPond = insert(db, { place: 'pond', offsetX: pond.x + 0.5, offsetZ: pond.z, freeCoords: true }, specOfRadius(1), HUMAN);
+      const anchored = insert(db, { place: 'garden', offsetX: 0, offsetZ: 5 }, specOfRadius(1.5));
+
+      const first = relayoutCrowdedPlacements(db);
+      expect(first.ids).not.toContain(humanNearGate.id);
+      expect(first.ids).not.toContain(humanInPond.id);
+      expect(first.ids).not.toContain(roomy.id);
+      expect(first.ids).toEqual(expect.arrayContaining([gate.id, beacon.id, cot.id, store.id, inPond.id]));
+
+      const get = (id: number) => repo.getCreationRecord(db, id)!;
+      expect(get(humanNearGate.id).anchor).toMatchObject({ offsetX: 15, offsetZ: 9, freeCoords: true });
+      expect(get(humanInPond.id).anchor).toMatchObject({ offsetX: pond.x + 0.5, offsetZ: pond.z, freeCoords: true });
+      expect(get(roomy.id).anchor).toMatchObject({ offsetX: -40, offsetZ: -40 });
+      expect(get(anchored.id).anchor).toMatchObject({ place: 'garden', offsetX: 0, offsetZ: 5 });
+
+      const residents = [gate, beacon, cot, store, inPond].map((c) => get(c.id));
+      const all = repo.listCreationRecords(db, { limit: 200 }).map((r) => ({
+        id: r.id,
+        r: creationFootprintRadius({ kind: r.kind, data: r.data }),
+        ...creationWorldPosition(r.anchor),
+      }));
+      for (const record of residents) {
+        // Still free coordinates at their own place; a silent tidy, not a revision.
+        expect(record.anchor.freeCoords).toBe(true);
+        expect(record.version).toBe(1);
+        const me = all.find((a) => a.id === record.id)!;
+        expect(clearOfLandmarks(me, me.r)).toBe(true);
+        for (const other of all) {
+          if (other.id === me.id) continue;
+          expect(Math.hypot(me.x - other.x, me.z - other.z)).toBeGreaterThanOrEqual(me.r + other.r + PLACEMENT_GAP - 1e-9);
+        }
+      }
+      expect(get(gate.id).anchor.place).toBe('hollow');
+      expect(get(inPond.id).anchor.place).toBe('pond');
+
+      expect(relayoutCrowdedPlacements(db)).toEqual({ moved: 0, ids: [] });
+    } finally {
+      runtime.stop();
+    }
+  });
+});
+
 describe('visual span clamp', () => {
   it('scales only works larger than the max span', () => {
-    expect(VISUAL_MAX_SPAN).toBe(16);
-    expect(visualSpanScale(40)).toBeCloseTo(0.4);
-    expect(visualSpanScale(20)).toBeCloseTo(0.8);
+    expect(VISUAL_MAX_SPAN).toBe(12);
+    expect(visualSpanScale(40)).toBeCloseTo(0.3);
+    expect(visualSpanScale(24)).toBeCloseTo(0.5);
+    expect(visualSpanScale(12)).toBe(1);
     expect(visualSpanScale(10)).toBe(1);
-    expect(visualSpanScale(16)).toBe(1);
   });
 });
 
@@ -326,7 +543,7 @@ describe('atelier object prompt scale guidance', () => {
       placeName: 'the old tree',
       existing: null,
     } as AtelierBuildInput);
-    expect(system).toContain('10-18 units tall');
-    expect(system).toContain('Pieces taller than ~16 units are scaled down gently when hung');
+    expect(system).toContain('8-14 units tall');
+    expect(system).toContain('Pieces taller than ~12 units are scaled down gently when hung');
   });
 });

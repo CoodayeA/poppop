@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 /** Largest span (units) an object creation is drawn at; bigger works are scaled down to fit the clearing. */
-export const VISUAL_MAX_SPAN = 16;
+export const VISUAL_MAX_SPAN = 12;
 
 /** Uniform scale that brings a creation's largest dimension within VISUAL_MAX_SPAN (1 when it already fits). */
 export function visualSpanScale(maxDim: number): number {

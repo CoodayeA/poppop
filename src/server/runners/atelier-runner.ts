@@ -4,7 +4,7 @@ import * as repo from '../repo';
 import { errorMessage } from '../brain/errors';
 import { placeDisplayName, validateCreation } from '../atelier';
 import { resolveCreationBehavior } from '../creation-runtime';
-import { creationFootprintRadius, placeAnchoredCreation } from '../placement';
+import { creationFootprintRadius, placeAnchoredCreation, resolveFreeWorldPlacement } from '../placement';
 import { awardSkills } from '../growth';
 import {
   MAX_ACTIVE_CREATIONS,
@@ -410,6 +410,15 @@ export class AtelierRunner {
       });
       offsetX = spot.offsetX;
       offsetZ = spot.offsetZ;
+    } else if (!existing) {
+      // New free-coordinate works keep the requested world spot when it's clear, else the nearest clear one.
+      const spot = resolveFreeWorldPlacement({
+        desired: { x: offsetX, z: offsetZ },
+        radius: creationFootprintRadius({ kind, data: checked.data }),
+        others: repo.listCreationRecords(this.deps.db, { limit: 200 }),
+      });
+      offsetX = spot.x;
+      offsetZ = spot.z;
     }
     try {
       saved = transactional(this.deps.db, () => {
