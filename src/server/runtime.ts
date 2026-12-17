@@ -3,7 +3,7 @@ import { DateTime } from 'luxon';
 import type { Config } from './config';
 import type { Db } from './db';
 import { transactional } from './db';
-import { creationFootprintRadius, DEFAULT_FOOTPRINT_RADIUS, findFreePlacement, occupiedAt, relayoutCrowdedPlacements } from './placement';
+import { creationFootprintRadius, DEFAULT_FOOTPRINT_RADIUS, placeAnchoredCreation, relayoutCrowdedPlacements } from './placement';
 import * as repo from './repo';
 import { BudgetGuard } from './budget';
 import { RateLimiter } from './rate-limit';
@@ -2512,18 +2512,20 @@ export class Runtime {
     const place: PlaceId = input.place && input.place in PLACES ? input.place : 'garden';
     const angle = (existing.length * 1.618 + Date.now() * 0.001) % (Math.PI * 2);
     const dist = 1.6 + (existing.length % 3) * 0.7;
-    let offsetX = clamp(input.offsetX, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.cos(angle) * dist).toFixed(2)));
-    let offsetZ = clamp(input.offsetZ, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.sin(angle) * dist).toFixed(2)));
+    const desired = {
+      offsetX: clamp(input.offsetX, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.cos(angle) * dist).toFixed(2))),
+      offsetZ: clamp(input.offsetZ, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.sin(angle) * dist).toFixed(2))),
+    };
     const offsetY = clamp(input.offsetY, MIN_WORLD_Y, MAX_WORLD_Y);
-    // Give the piece room: nudge the chosen offset until its footprint clears its neighbours'.
-    const occupied = occupiedAt(existing, place);
+    // Give the piece room in world space: clear every creation in the clearing and every landmark.
     const radius = input.kind || input.spec ? creationFootprintRadius({ kind: input.kind, spec: input.spec }) : DEFAULT_FOOTPRINT_RADIUS;
-    const spot = findFreePlacement(occupied, { x: offsetX, z: offsetZ }, radius, 16, {
-      base: PLACES[place].feature,
+    const { offsetX, offsetZ } = placeAnchoredCreation({
+      place,
+      desired,
+      radius,
+      others: existing,
       landRadius: repo.getWorldState(this.db).landRadius,
     });
-    offsetX = spot.x;
-    offsetZ = spot.z;
     const base = PLACES[place].feature;
     return { anchor: { place, offsetX, offsetY, offsetZ }, x: base.x + offsetX, z: base.z + offsetZ };
   }
