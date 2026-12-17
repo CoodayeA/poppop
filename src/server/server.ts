@@ -25,6 +25,7 @@ import { injectCreationHeartbeat, objectCreationSpecSchema } from './atelier';
 import { sketchSpecSchema, wakeResponseSchema } from './brain/schema';
 import { ClearingManager } from './clearing-manager';
 import { HttpError } from './errors';
+import { collectHubsToSweep, sweepOnce } from './liveness';
 import { FEDERATION_PROTOCOL } from './federation/protocol';
 import type { UserRecord } from './hub-db';
 import * as repo from './repo';
@@ -1278,16 +1279,10 @@ export async function buildApp(target: Runtime | ClearingManager) {
   const MAX_WS_PER_IP = 8;
   const wsPingTimer = setInterval(() => {
     if (manager) {
-      for (const summary of manager.listPublicClearings()) {
-        if (summary.remote) continue;
-        const m = manager.getClearing(summary.slug);
-        if (m && m.runtime.hub.sweepLiveness()) m.runtime.broadcastPresence();
-      }
-      const flagship = manager.getFlagshipOrNull();
-      if (flagship && flagship.runtime.hub.sweepLiveness()) flagship.runtime.broadcastPresence();
+      sweepOnce(collectHubsToSweep(manager));
     } else {
       const rt = flagshipRuntime();
-      if (rt && rt.hub.sweepLiveness()) rt.broadcastPresence();
+      if (rt) sweepOnce([rt]);
     }
   }, 30_000);
   app.addHook('onClose', async () => {
