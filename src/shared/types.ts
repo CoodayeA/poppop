@@ -749,6 +749,12 @@ export type WorldEditRequest =
       accent_color?: string;
     }
   | {
+      action: 'grow_settlement';
+      feature_id: number;
+      buildings?: number;
+      note?: string;
+    }
+  | {
       action: 'spawn_companion';
       name: string;
       species: string;

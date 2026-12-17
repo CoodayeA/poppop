@@ -2120,6 +2120,29 @@ export class Runtime {
         bump('expression', 4);
         return;
       }
+      case 'grow_settlement': {
+        if (!canUseAction(epoch, 'cities_and_companions')) return;
+        const town = repo.getWorldFeature(this.db, edit.feature_id);
+        if (!town || town.kind !== 'settlement') return;
+        const buildings = edit.buildings ?? 3;
+        const oldDensity = town.spec.density ?? 7;
+        const oldRadius = Math.max(3, town.spec.radius ?? 6);
+        const density = Math.min(24, oldDensity + buildings);
+        const radius = Math.max(3, Math.min(16, oldRadius + Math.max(1, Math.round(buildings / 3)) * 0.5));
+        // Already as large as a settlement can get — nothing to grow, so stay quiet.
+        if (density === oldDensity && radius === oldRadius) return;
+        const grown = repo.updateWorldFeature(this.db, town.id, { spec: { density, radius } }, ts);
+        if (!grown) return;
+        const note = edit.note?.trim();
+        events.push({
+          kind: 'world',
+          summary: `${creature.name} grew ${grown.name} (now ${density} buildings across a ${Number(radius.toFixed(1))}m radius).${note ? ` ${note}` : ''}`,
+          data: { action: 'grow_settlement', featureId: grown.id, density, radius },
+        });
+        bump('making', 4);
+        bump('expression', 2);
+        return;
+      }
       case 'spawn_companion': {
         if (!canUseAction(epoch, 'cities_and_companions')) return;
         if (repo.listCompanions(this.db, MAX_COMPANIONS + 1).length >= MAX_COMPANIONS) return;
