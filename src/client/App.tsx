@@ -58,6 +58,8 @@ import {
   startSocialVisit,
   type AuthSessionResponse,
 } from './lib/api';
+import { WatchersPanel } from './components/Presence';
+import { arrivalNotice, newVisitorIds, watcherSummary } from './lib/presence';
 import { capitalize, formatAge, formatClock, getLocalHour, phaseLabel, phaseOfHour } from './lib/format';
 import { navigate, useRoute } from './lib/router';
 const FriendsPage = lazy(() => import('./pages/FriendsPage').then((m) => ({ default: m.FriendsPage })));
@@ -141,7 +143,13 @@ function ClearingScreen({
   const [whistleSeq, setWhistleSeq] = useState(0);
   const [minimapState, setMinimapState] = useState<MinimapState | null>(null);
   const [visitors, setVisitors] = useState<VisitorWisp[]>([]);
-  const [waveEvent, setWaveEvent] = useState<{ x: number; z: number; seq: number } | null>(null);
+  const [selfWispId, setSelfWispId] = useState<string | null>(null);
+  const selfWispIdRef = useRef<string | null>(null);
+  // Arrival notices: ids already seen, and whether the first batch after connecting has landed.
+  const seenVisitorIds = useRef(new Set<string>());
+  const visitorsInitialized = useRef(false);
+  const [watchersOpen, setWatchersOpen] = useState(false);
+  const [waveEvent, setWaveEvent] = useState<{ x: number; z: number; seq: number; id?: string } | null>(null);
   const wsSendRef = useRef<((msg: Record<string, unknown>) => void) | null>(null);
   const [viewMenuOpen, setViewMenuOpen] = useState(false);
   const [sandboxOpen, setSandboxOpen] = useState(false);
@@ -245,6 +253,29 @@ function ClearingScreen({
     toastTimer.current = window.setTimeout(() => setToast(null), 4200);
   }, []);
 
+  // Where our wisp stands (mirrors the wisp_move we send), so our own wave ripples in the right spot.
+  const selfWispPos = useRef<{ x: number; z: number }>({ x: 0, z: 4 });
+  const sendWave = useCallback(() => {
+    wsSendRef.current?.({ type: 'wisp_wave' });
+    const { x, z } = selfWispPos.current;
+    setWaveEvent((prev) => ({ x, z, seq: (prev?.seq ?? 0) + 1 }));
+  }, []);
+  const [wavedRecently, setWavedRecently] = useState(false);
+  const wavedTimer = useRef<number | null>(null);
+  const waveHello = useCallback(() => {
+    if (wavedTimer.current) return;
+    sendWave();
+    notify('You waved across the clearing.');
+    setWavedRecently(true);
+    wavedTimer.current = window.setTimeout(() => {
+      wavedTimer.current = null;
+      setWavedRecently(false);
+    }, 2500);
+  }, [notify, sendWave]);
+  useEffect(() => () => {
+    if (wavedTimer.current) window.clearTimeout(wavedTimer.current);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (toastTimer.current) window.clearTimeout(toastTimer.current);
@@ -341,12 +372,27 @@ function ClearingScreen({
         setSnapshot((prev) => (prev ? { ...prev, watchers: message.data.count } : prev));
         return;
       }
+      if (message.type === 'wisp_self') {
+        // A fresh connection: remember who we are and treat the next batch as the initial one.
+        selfWispIdRef.current = message.data.id;
+        setSelfWispId(message.data.id);
+        visitorsInitialized.current = false;
+        return;
+      }
       if (message.type === 'visitors') {
+        const others = message.data.filter((v) => v.id !== selfWispIdRef.current);
+        const arrivedIds = new Set(newVisitorIds(seenVisitorIds.current, others, visitorsInitialized.current));
+        for (const v of others) seenVisitorIds.current.add(v.id);
+        visitorsInitialized.current = true;
+        const notice = arrivalNotice(others.filter((v) => arrivedIds.has(v.id)));
+        if (notice) notify(notice);
         setVisitors(message.data);
         return;
       }
       if (message.type === 'visitor_wave') {
-        setWaveEvent((prev) => ({ x: message.data.x, z: message.data.z, seq: (prev?.seq ?? 0) + 1 }));
+        // Our own wave already rippled locally when we sent it.
+        if (message.data.id === selfWispIdRef.current) return;
+        setWaveEvent((prev) => ({ x: message.data.x, z: message.data.z, id: message.data.id, seq: (prev?.seq ?? 0) + 1 }));
         notify(`${message.data.name} waved across the clearing!`);
         return;
       }
@@ -827,6 +873,9 @@ function ClearingScreen({
   const clockLabel = snapshot ? formatClock(clockNow, snapshot.timezone) : '';
   const creature = snapshot?.creature ?? null;
   const watchers = snapshot?.watchers ?? 0;
+  const otherVisitors = useMemo(() => visitors.filter((v) => v.id !== selfWispId), [visitors, selfWispId]);
+  const watcherText = watcherSummary(otherVisitors, watchers);
+  const closeWatchers = useCallback(() => setWatchersOpen(false), []);
   const hasCreature = Boolean(creature);
   const canInteract = Boolean(snapshot && creature);
   // Only offer camera views that have something to see.
@@ -1189,14 +1238,15 @@ function ClearingScreen({
         onAimPreview={setAimPreview}
         onAimRelease={handleAimRelease}
         onMoveCreation={handleMoveCreation}
-        visitors={visitors}
+        visitors={otherVisitors}
         waveEvent={waveEvent}
         onMinimapUpdate={(state) => {
           setMinimapState(state);
+          selfWispPos.current = { x: state.playerX, z: state.playerZ };
           wsSendRef.current?.({ type: 'wisp_move', x: state.playerX, z: state.playerZ, yaw: state.playerYaw });
         }}
         onWhistle={() => {
-          wsSendRef.current?.({ type: 'wisp_wave' });
+          sendWave();
           if (canInteract) void postNudge('whistle', user?.displayName ?? undefined, slug).catch(() => {});
           const name = snapshot?.creature?.name ?? 'Your PopPop';
           notify(`You whistled gently — ${name} perked up and waved!`);
@@ -1391,7 +1441,15 @@ function ClearingScreen({
                   {phaseLabel(phase)} {clockLabel}
                   <span className="meta-watchers">
                     <span className="dot-sep">·</span>
-                    {watchers === 0 ? 'no one watching' : `${watchers} watching`}
+                    <button
+                      type="button"
+                      className="meta-watchers-button"
+                      data-watchers-trigger
+                      onClick={() => setWatchersOpen((open) => !open)}
+                      aria-expanded={watchersOpen}
+                    >
+                      {watcherText}
+                    </button>
                   </span>
                 </p>
                 {snapshot.growth && (
@@ -1762,9 +1820,27 @@ function ClearingScreen({
               <span className="label-short">More</span>
             </button>
           </div>
-          <div className="presence" aria-live="polite">
-            <EyeIcon width={16} height={16} />
-            {watchers === 0 ? 'only the wind is watching' : `${watchers} watching`}
+          <div className={`presence${otherVisitors.length > 0 ? ' has-others' : ''}`}>
+            <button
+              type="button"
+              className="presence-button"
+              data-watchers-trigger
+              onClick={() => setWatchersOpen((open) => !open)}
+              aria-expanded={watchersOpen}
+              aria-label={`${watcherText}. See who's here and wave.`}
+            >
+              {otherVisitors.length > 0 ? (
+                <span className="presence-dots" aria-hidden="true">
+                  {otherVisitors.slice(0, 3).map((v) => (
+                    <span key={v.id} className="watcher-dot" style={{ background: v.color }} />
+                  ))}
+                </span>
+              ) : (
+                <EyeIcon width={16} height={16} />
+              )}
+              <span className="presence-text" aria-live="polite">{watcherText}</span>
+              <span className="presence-count" aria-hidden="true">{Math.max(watchers, otherVisitors.length + 1)}</span>
+            </button>
             {selfTie && selfTie.interactionsCount > 0 && snapshot?.creature && (
               <span
                 className="tie-chip"
@@ -1775,6 +1851,16 @@ function ClearingScreen({
             )}
           </div>
         </div>
+      )}
+
+      {watchersOpen && snapshot && !activeDream && !gazeMode && (
+        <WatchersPanel
+          others={otherVisitors}
+          watchers={watchers}
+          waved={wavedRecently}
+          onWave={waveHello}
+          onClose={closeWatchers}
+        />
       )}
 
       {moreOpen && snapshot && !activeDream && (
@@ -1821,8 +1907,19 @@ function ClearingScreen({
             </button>
           </div>
           <div className="more-sheet-presence">
-            <EyeIcon width={14} height={14} />
-            <span>{watchers === 0 ? 'only the wind is watching' : `${watchers} watching`}</span>
+            <button
+              type="button"
+              className="more-sheet-watchers"
+              data-watchers-trigger
+              onClick={() => {
+                setMoreOpen(false);
+                setWatchersOpen(true);
+              }}
+            >
+              <EyeIcon width={14} height={14} />
+              <span>{watcherText}</span>
+              <span className="more-sheet-watchers-cta">See who’s here</span>
+            </button>
             {selfTie && selfTie.interactionsCount > 0 && snapshot.creature && (
               <span className="tie-chip">
                 {snapshot.creature.name} recognizes you · visit {selfTie.interactionsCount}

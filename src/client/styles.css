@@ -7079,3 +7079,240 @@ textarea:focus-visible {
     font-size: 0.84rem;
   }
 }
+
+/* ------------------------------------------------------------------------- */
+/* Live co-presence: interactive watchers pill + who's-here popover          */
+
+.presence {
+  padding: 0 !important;
+  pointer-events: auto;
+}
+
+.presence-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 8px 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.presence-button:hover {
+  background: rgba(143, 174, 107, 0.16);
+}
+
+.presence-button:active {
+  transform: scale(0.97);
+}
+
+.presence-button:focus-visible,
+.meta-watchers-button:focus-visible,
+.more-sheet-watchers:focus-visible {
+  outline: 2px solid var(--moss-deep);
+  outline-offset: 2px;
+}
+
+.presence .tie-chip {
+  margin-right: 10px;
+}
+
+.presence-text {
+  color: var(--ink);
+  font-weight: 600;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.presence-count {
+  display: inline-grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--moss-deep);
+  color: #f9f3e4;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.presence-dots {
+  display: inline-flex;
+}
+
+.presence-dots .watcher-dot + .watcher-dot {
+  margin-left: -4px;
+}
+
+.watcher-dot {
+  display: inline-block;
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(251, 246, 234, 0.95);
+}
+
+.presence.has-others .presence-dots .watcher-dot {
+  animation: watcher-breathe 2.8s ease-in-out infinite;
+}
+
+@keyframes watcher-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 224, 138, 0); }
+  50% { box-shadow: 0 0 7px 1px rgba(255, 224, 138, 0.65); }
+}
+
+.meta-watchers-button {
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline dotted rgba(58, 49, 36, 0.45);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.more-sheet-watchers {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.more-sheet-watchers-cta {
+  color: var(--moss-deep);
+  font-weight: 700;
+}
+
+.watchers-panel {
+  position: fixed;
+  right: 18px;
+  bottom: 80px;
+  z-index: 60;
+  width: min(300px, calc(100vw - 20px));
+  padding: 14px 16px 16px;
+  border-radius: 20px;
+  background: rgba(251, 246, 234, 0.97);
+  border: 1.5px solid rgba(58, 49, 36, 0.28);
+  box-shadow: 0 18px 40px rgba(10, 16, 12, 0.24);
+  color: var(--ink);
+  animation: watchers-pop 0.18s ease-out;
+}
+
+@keyframes watchers-pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+.watchers-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.watchers-panel-title {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+
+.watchers-panel-close {
+  width: 44px;
+  height: 44px;
+  margin: -10px -12px -10px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 1.3rem;
+  cursor: pointer;
+}
+
+.watchers-list {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.watchers-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  font-size: 0.86rem;
+  border-bottom: 1px dashed rgba(82, 69, 50, 0.16);
+}
+
+.watchers-list li:last-child {
+  border-bottom: 0;
+}
+
+.watcher-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.watchers-unseen {
+  color: var(--ink-faint);
+  font-size: 0.78rem !important;
+}
+
+.watchers-empty {
+  margin: 4px 0 12px;
+  font-size: 0.84rem;
+  color: var(--ink-soft);
+}
+
+.watchers-wave {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+}
+
+@media (max-width: 900px) {
+  /* Only float the pill on phones when someone else is actually here; otherwise it lives in the masthead. */
+  .presence.has-others {
+    display: inline-flex;
+    position: fixed;
+    right: 10px;
+    bottom: calc(84px + env(safe-area-inset-bottom));
+    z-index: 5;
+  }
+
+  .presence.has-others .presence-text,
+  .presence.has-others .tie-chip {
+    display: none;
+  }
+
+  .presence.has-others .presence-button {
+    padding: 0 6px 0 10px;
+  }
+
+  .watchers-panel {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    bottom: calc(84px + env(safe-area-inset-bottom));
+  }
+}

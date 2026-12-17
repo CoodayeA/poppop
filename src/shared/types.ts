@@ -1019,6 +1019,8 @@ export type ServerMessage =
   | { type: 'thought'; data: Thought }
   | { type: 'presence'; data: { count: number } }
   | { type: 'visitors'; data: VisitorWisp[] }
+  /** Sent only to the connecting socket: its own wisp, so the client can tell itself apart. */
+  | { type: 'wisp_self'; data: VisitorWisp }
   | { type: 'visitor_wave'; data: { id: string; name: string; x: number; z: number } }
   | { type: 'note'; data: Note }
   | { type: 'offering'; data: Offering }
