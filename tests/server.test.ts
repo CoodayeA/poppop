@@ -193,4 +193,34 @@ describe('HTTP API', () => {
       db.close();
     }
   });
+
+  it('caches hashed assets forever, root files for a day, and never the page', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'poppop-client-'));
+    mkdirSync(path.join(dir, 'assets'));
+    writeFileSync(path.join(dir, 'index.html'), '<html><head><title>x</title></head><body></body></html>');
+    writeFileSync(path.join(dir, 'assets', 'app-abc123.js'), 'console.log(1);');
+    writeFileSync(path.join(dir, 'favicon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
+    const { runtime, db } = makeRuntime({ clientDist: dir });
+    const app = await buildApp(runtime);
+    try {
+      const asset = await app.inject({ method: 'GET', url: '/assets/app-abc123.js' });
+      expect(asset.statusCode).toBe(200);
+      expect(asset.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+
+      const icon = await app.inject({ method: 'GET', url: '/favicon.svg' });
+      expect(icon.statusCode).toBe(200);
+      expect(icon.headers['cache-control']).toBe('public, max-age=86400');
+
+      for (const url of ['/', '/c/somewhere', '/index.html']) {
+        const page = await app.inject({ method: 'GET', url });
+        expect(page.statusCode).toBe(200);
+        expect(page.headers['cache-control']).toBe('no-cache');
+      }
+    } finally {
+      await app.close();
+      runtime.stop();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -284,7 +284,9 @@ export class Environment {
   private readonly nightLights: NightLight[] = [];
   private readonly ripples: Ripple[] = [];
   private readonly floaters: Floater[] = [];
-  private readonly nudgePulses: { ring: THREE.Mesh; light: THREE.PointLight; life: number }[] = [];
+  private readonly nudgePulses: { ring: THREE.Mesh; light: THREE.PointLight | null; life: number }[] = [];
+  // Low-power devices skip transient pulse lights: a changing light count forces shader recompiles.
+  private readonly lowPower: boolean;
   private easelMaterial: THREE.MeshStandardMaterial | null = null;
   private easelTexture: THREE.Texture | null = null;
   private waystoneRingMat: THREE.MeshStandardMaterial | null = null;
@@ -296,8 +298,9 @@ export class Environment {
 
   constructor(
     private readonly scene: THREE.Scene,
-    options: { biome?: BiomeId; seedKey?: string; worldState?: WorldState } = {},
+    options: { biome?: BiomeId; seedKey?: string; worldState?: WorldState; lowPower?: boolean } = {},
   ) {
+    this.lowPower = options.lowPower ?? false;
     this.theme = BIOME_THEMES[options.biome ?? 'meadow'] ?? BIOME_THEMES.meadow;
     this.landRadius = Math.max(14, Math.min(38, options.worldState?.landRadius ?? 14));
     this.turfOverride = options.worldState?.turfColor ?? null;
@@ -1451,9 +1454,12 @@ export class Environment {
     ring.position.set(x, 0.18, z);
     this.root.add(ring);
 
-    const light = new THREE.PointLight(colorHex, 3.2, 10, 1.5);
-    light.position.set(x, 1.5, z);
-    this.root.add(light);
+    let light: THREE.PointLight | null = null;
+    if (!this.lowPower) {
+      light = new THREE.PointLight(colorHex, 3.2, 10, 1.5);
+      light.position.set(x, 1.5, z);
+      this.root.add(light);
+    }
 
     this.nudgePulses.push({ ring, light, life: 1 });
   }
@@ -1541,7 +1547,7 @@ export class Environment {
       pulse.life -= dt * 0.45;
       if (pulse.life <= 0) {
         this.root.remove(pulse.ring);
-        this.root.remove(pulse.light);
+        if (pulse.light) this.root.remove(pulse.light);
         pulse.ring.geometry.dispose();
         (pulse.ring.material as THREE.Material).dispose();
         this.nudgePulses.splice(i, 1);
@@ -1551,7 +1557,7 @@ export class Environment {
       const scale = 1 + progress * 4.5;
       pulse.ring.scale.set(scale, scale, 1);
       (pulse.ring.material as THREE.MeshBasicMaterial).opacity = pulse.life * 0.85;
-      pulse.light.intensity = pulse.life * 3.2;
+      if (pulse.light) pulse.light.intensity = pulse.life * 3.2;
     }
     for (const ripple of this.ripples) {
       const t = ((elapsed * ripple.speed + ripple.phase) % 1 + 1) % 1;

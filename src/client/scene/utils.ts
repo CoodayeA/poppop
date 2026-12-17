@@ -120,6 +120,24 @@ export function smoothAngle(current: number, target: number, factor: number): nu
   return current + delta * factor;
 }
 
+/**
+ * Every visible point light is compiled into every lit material's shader, so keep only the
+ * strongest `max` on and hide the rest. Ranks by `userData.baseIntensity` when set (toggles and
+ * night fades scale `intensity` at runtime) so the chosen set stays stable. Returns the kept lights.
+ */
+export function selectVisibleLights<T extends Pick<THREE.PointLight, 'intensity' | 'visible' | 'userData'>>(
+  lights: readonly T[],
+  max: number,
+): T[] {
+  const strength = (light: T): number =>
+    typeof light.userData.baseIntensity === 'number' ? light.userData.baseIntensity : light.intensity;
+  const ranked = [...lights].sort((a, b) => strength(b) - strength(a));
+  const keep = ranked.slice(0, Math.max(0, max));
+  for (const light of keep) light.visible = true;
+  for (const light of ranked.slice(keep.length)) light.visible = false;
+  return keep;
+}
+
 let cachedBlobShadowTex: THREE.CanvasTexture | null = null;
 
 /** Soft radial contact shadow disc that grounds creatures even at night. */

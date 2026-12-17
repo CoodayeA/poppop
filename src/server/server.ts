@@ -1465,6 +1465,16 @@ export async function buildApp(target: Runtime | ClearingManager) {
       // Pages go through the not-found handler so they get link-preview tags.
       index: false,
       cacheControl: false,
+      setHeaders: (reply, filePath) => {
+        // HTML must revalidate; Vite fingerprints everything under /assets/, so those never change; other root files are only renamed rarely.
+        const rel = path.relative(clientRoot, filePath).split(path.sep);
+        const cacheControl = rel[rel.length - 1].endsWith('.html')
+          ? 'no-cache'
+          : rel[0] === 'assets'
+            ? 'public, max-age=31536000, immutable'
+            : 'public, max-age=86400';
+        reply.header('cache-control', cacheControl);
+      },
     });
   }
 
