@@ -966,6 +966,20 @@ export interface MemoryStatsSummary {
   longCap: number;
 }
 
+/** The newest growth moment (a level or stage gained), for the clearing's celebration card. */
+export interface GrowthCelebration {
+  id: number;
+  ts: string;
+  level: number;
+  stage: GrowthStage;
+  stageLabel: string;
+  stageChanged: boolean;
+  fromLevel?: number;
+  fromStageLabel?: string;
+  xp?: number;
+  summary: string;
+}
+
 export interface WorldSnapshot {
   siteName: string;
   ownerName: string;
@@ -1038,6 +1052,7 @@ export interface WorldSnapshot {
   creationEditors?: string[];
   liveAtelier: LiveAtelierState | null;
   growth: GrowthInfo | null;
+  celebration?: GrowthCelebration | null;
   gaze: GazeFrame[];
   proposals: CoreProposal[];
   reactions?: Record<string, ReactionCounts>;

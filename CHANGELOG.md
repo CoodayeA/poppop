@@ -4,6 +4,13 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.16.0 — 2026-12-17 · A moment to grow
+
+### Added
+
+- When the resident gains a level or grows into a new stage while you are watching, a little card with sparkles pops up in the clearing to celebrate.
+- A soft rising chime plays with it when sound is on.
+
 ## 0.15.0 — 2026-12-17 · A shelf of living windows
 
 ### Added
