@@ -504,6 +504,24 @@ textarea:focus-visible {
   pointer-events: auto;
 }
 
+/* Secondary text on the cream panel: a step darker than the HUD defaults so timestamps stay legible. */
+.panel {
+  --ink-soft: #4f493d;
+  --ink-faint: #6c6454;
+}
+
+.panel .eyebrow,
+.panel .project-kind,
+.panel .visitor-meta,
+.panel .creation-kind,
+.panel .library-kind {
+  color: #6f5f47;
+}
+
+.panel .kicker {
+  color: #6c6454;
+}
+
 .panel-head {
   display: flex;
   align-items: center;
@@ -570,20 +588,58 @@ textarea:focus-visible {
 }
 
 .tab-body {
+  position: relative;
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 18px 20px 26px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(120, 100, 70, 0.3) transparent;
+  overscroll-behavior: contain;
+  padding: 18px 14px 40px 20px;
+  --fade-bg: #f8f2e7;
 }
 
 .tab-body::-webkit-scrollbar {
   width: 6px;
 }
 
-.tab-body::-webkit-scrollbar-thumb {
-  background: rgba(120, 100, 70, 0.28);
+.tab-body::-webkit-scrollbar-track {
+  margin: 6px 0 22px;
   border-radius: 999px;
+  background: rgba(82, 69, 50, 0.07);
+}
+
+.tab-body::-webkit-scrollbar-thumb {
+  background: rgba(96, 80, 56, 0.4);
+  border-radius: 999px;
+}
+
+.tab-body::-webkit-scrollbar-thumb:hover {
+  background: rgba(96, 80, 56, 0.58);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .tab-body {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(96, 80, 56, 0.4) rgba(82, 69, 50, 0.07);
+  }
+}
+
+/* Non-interactive fade pinned to a scroller's bottom edge while more content sits below. */
+.scroll-fade::after {
+  content: '';
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: block;
+  height: 44px;
+  margin-top: -44px;
+  background: linear-gradient(to bottom, transparent, var(--fade-bg, #fbf6ec) 88%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.scroll-fade.more-below::after {
+  opacity: 1;
 }
 
 .tab-content {
@@ -1128,21 +1184,33 @@ textarea:focus-visible {
   position: absolute;
   top: 14px;
   right: 14px;
-  width: 34px;
-  height: 34px;
+  z-index: 2;
+  width: 38px;
+  height: 38px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  border: 0;
-  background: rgba(72, 99, 71, 0.1);
-  color: var(--ink-soft);
+  border: 1.5px solid rgba(58, 49, 36, 0.3);
+  background: rgba(255, 252, 245, 0.92);
+  color: var(--ink);
   cursor: pointer;
+  box-shadow: 0 1px 3px rgba(58, 49, 36, 0.1);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.modal-close svg path {
+  stroke-width: 2.2;
 }
 
 .modal-close:hover {
-  background: rgba(72, 99, 71, 0.17);
-  color: var(--ink);
+  background: #efe6d4;
+  border-color: rgba(58, 49, 36, 0.5);
+}
+
+.modal-close:focus-visible {
+  outline: 2px solid var(--moss-deep);
+  outline-offset: 2px;
 }
 
 .modal .kicker {
@@ -5419,15 +5487,16 @@ textarea:focus-visible {
 
 .needs-bar {
   position: fixed;
-  top: 14px;
-  left: 312px;
+  top: 18px;
+  /* Masthead: 18px inset + 286px max width, then a clear 14px gap. */
+  left: 318px;
   z-index: 8;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 7px 12px;
+  gap: 6px;
+  padding: 9px 14px 10px;
   border-radius: 18px;
-  background: rgba(251, 246, 234, 0.94);
+  background: rgba(251, 246, 234, 0.95);
   border: 1.5px solid rgba(58, 49, 36, 0.35);
   box-shadow:
     0 10px 26px rgba(10, 16, 12, 0.18),
@@ -5441,37 +5510,56 @@ textarea:focus-visible {
 .needs-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+}
+
+.needs-row.secondary {
+  padding-top: 6px;
+  border-top: 1px dashed rgba(82, 69, 50, 0.26);
 }
 
 .needs-who {
-  font-size: 0.65rem;
+  display: flex;
+  flex-direction: column;
+  min-width: 56px;
+  line-height: 1.1;
+}
+
+.needs-who-name {
+  font-size: 0.74rem;
   font-weight: 700;
   color: var(--ink);
-  min-width: 40px;
   letter-spacing: 0.01em;
+}
+
+.needs-who-role {
+  margin-top: 1px;
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #6c6454;
 }
 
 .needs-meters {
   display: flex;
   align-items: flex-end;
-  gap: 7px;
+  gap: 9px;
 }
 
 .needs-meter {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  width: 50px;
+  gap: 4px;
+  width: 60px;
 }
 
 .needs-meter-label {
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 0.62rem;
+  font-size: 0.7rem;
   font-weight: 650;
-  color: var(--ink-soft);
+  color: #3f3a2f;
   white-space: nowrap;
 }
 
@@ -5491,14 +5579,31 @@ textarea:focus-visible {
   overflow: hidden;
 }
 
+.needs-bar .needs-track {
+  height: 8px;
+  background: rgba(64, 54, 40, 0.1);
+  border-color: rgba(64, 54, 40, 0.3);
+}
+
 .needs-fill {
   height: 100%;
   border-radius: 999px;
   transition: width 0.4s ease;
 }
 
+.needs-bar .needs-fill {
+  box-shadow: inset 0 -1px 0 rgba(40, 32, 22, 0.18);
+}
+
 @media (max-width: 1180px) {
   .needs-bar {
+    display: none;
+  }
+}
+
+/* The account nav on the right is wider; keep the strip clear of it. */
+@media (max-width: 1280px) {
+  .has-top-nav .needs-bar {
     display: none;
   }
 }
@@ -6921,6 +7026,14 @@ textarea:focus-visible {
   position: static;
 }
 
+/* Leave a clear 10px+ under the account nav before the pills and the Field notes panel start. */
+@media (min-width: 901px) {
+  .has-top-nav .corner-pills,
+  .has-top-nav .panel {
+    top: 70px;
+  }
+}
+
 .whats-new-pill {
   position: relative;
   display: inline-flex;
@@ -6958,11 +7071,19 @@ textarea:focus-visible {
   vertical-align: middle;
 }
 
+.whats-new-pill:has(.whats-new-dot) {
+  padding-right: 20px;
+}
+
+/* Unseen badge sits inside the pill's top-right corner, clear of the outline. */
 .whats-new-pill .whats-new-dot {
   position: absolute;
-  top: -1px;
-  right: -1px;
+  top: 5px;
+  right: 7px;
+  width: 8px;
+  height: 8px;
   margin: 0;
+  box-shadow: 0 0 0 1.5px #fff;
 }
 
 .dock-more {
@@ -6976,18 +7097,80 @@ textarea:focus-visible {
   margin: 0;
 }
 
+.modal.whats-new-modal {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+
+.whats-new-head {
+  flex: none;
+  padding-right: 44px;
+  border-bottom: 1px solid rgba(82, 69, 50, 0.16);
+}
+
+.whats-new-head .modal-title {
+  margin-bottom: 4px;
+}
+
+/* One gutter: the scroller only borrows the modal's right padding for its scrollbar. */
+.whats-new-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  margin-right: -20px;
+  padding: 10px 14px 28px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  --fade-bg: #fbf6ec;
+}
+
+.whats-new-scroll:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: -2px;
+  border-radius: 12px;
+}
+
+.whats-new-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+
+.whats-new-scroll::-webkit-scrollbar-track {
+  margin: 8px 0 24px;
+  border-radius: 999px;
+  background: rgba(82, 69, 50, 0.08);
+}
+
+.whats-new-scroll::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(96, 80, 56, 0.42);
+}
+
+.whats-new-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(96, 80, 56, 0.6);
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .whats-new-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(96, 80, 56, 0.42) rgba(82, 69, 50, 0.08);
+  }
+}
+
 .whats-new-list {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  margin: 12px 0 14px;
+  margin: 4px 0 16px;
 }
 
 .whats-new-entry {
-  padding: 14px 16px 6px;
+  padding: 14px 16px 8px;
   border-radius: 16px;
-  border: 1px solid rgba(82, 69, 50, 0.14);
-  background: rgba(255, 255, 255, 0.5);
+  border: 1px solid rgba(82, 69, 50, 0.24);
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: 0 1px 2px rgba(58, 49, 36, 0.06);
 }
 
 .whats-new-entry-head {
@@ -7000,7 +7183,7 @@ textarea:focus-visible {
 .whats-new-version {
   padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(95, 125, 87, 0.16);
+  background: rgba(95, 125, 87, 0.18);
   color: var(--moss-deep);
   font-size: 0.72rem;
   font-weight: 700;
@@ -7008,8 +7191,9 @@ textarea:focus-visible {
 }
 
 .whats-new-date {
-  font-size: 0.74rem;
-  color: var(--ink-faint);
+  font-size: 0.78rem;
+  font-weight: 500;
+  color: var(--ink-soft);
 }
 
 .whats-new-entry-title {
@@ -7026,12 +7210,12 @@ textarea:focus-visible {
 }
 
 .whats-new-label {
-  margin: 8px 0 4px;
-  font-size: 0.68rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+  margin: 10px 0 4px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
-  color: var(--gold);
+  color: #8a5a1c;
 }
 
 .whats-new-added .whats-new-label {
@@ -7039,7 +7223,7 @@ textarea:focus-visible {
 }
 
 .whats-new-fixed .whats-new-label {
-  color: #a4593d;
+  color: #9a4a2c;
 }
 
 .whats-new-section ul {
@@ -7047,7 +7231,7 @@ textarea:focus-visible {
   padding-left: 18px;
   font-size: 0.86rem;
   line-height: 1.45;
-  color: #4a4438;
+  color: #3f3a2f;
 }
 
 .whats-new-section li + li {
@@ -7057,8 +7241,8 @@ textarea:focus-visible {
 .whats-new-footer {
   margin: 0;
   padding-top: 10px;
-  border-top: 1px dashed rgba(82, 69, 50, 0.22);
-  font-size: 0.74rem;
+  border-top: 1px dashed rgba(82, 69, 50, 0.28);
+  font-size: 0.78rem;
   color: var(--ink-soft);
   text-align: center;
 }
@@ -7069,9 +7253,20 @@ textarea:focus-visible {
   }
 }
 
+@media (max-width: 720px) {
+  .modal.modal-sheet.whats-new-modal {
+    padding-bottom: 0;
+  }
+
+  .whats-new-scroll {
+    margin-right: -12px;
+    padding: 10px 8px calc(24px + env(safe-area-inset-bottom)) 0;
+  }
+}
+
 @media (max-width: 420px) {
   .whats-new-entry {
-    padding: 12px 12px 4px;
+    padding: 12px 12px 6px;
   }
 
   .whats-new-section ul {
@@ -7290,29 +7485,187 @@ textarea:focus-visible {
   justify-content: center;
 }
 
-@media (max-width: 900px) {
-  /* Only float the pill on phones when someone else is actually here; otherwise it lives in the masthead. */
-  .presence.has-others {
-    display: inline-flex;
-    position: fixed;
-    right: 10px;
-    bottom: calc(84px + env(safe-area-inset-bottom));
-    z-index: 5;
+/* Wide pill: coloured dots for others (or an eye when it's just you) + summary + count. */
+.presence-eye {
+  flex: none;
+  color: var(--moss-deep);
+}
+
+.presence.has-others .presence-eye,
+.presence-short {
+  display: none;
+}
+
+.presence,
+.presence-button {
+  min-width: 0;
+}
+
+.presence-text {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+/* The dock never yields; the presence pill (and its "recognizes you" chip) shrinks instead. */
+@media (min-width: 901px) {
+  .bottom-bar > .action-buttons {
+    flex: none;
   }
 
-  .presence.has-others .presence-text,
-  .presence.has-others .tie-chip {
+  .bottom-bar > .presence {
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+}
+
+.presence-button {
+  flex: none;
+}
+
+.presence .tie-chip {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Compact pill: eye + "2 watching". Narrow desktops need the room for the dock. */
+@media (max-width: 1180px) {
+  .presence .presence-text,
+  .presence .presence-count,
+  .presence .presence-dots,
+  .presence .tie-chip {
     display: none;
   }
 
+  .presence .presence-eye,
+  .presence.has-others .presence-eye,
+  .presence .presence-short {
+    display: inline;
+  }
+
+  .presence-button {
+    gap: 6px;
+    padding: 0 14px 0 12px;
+  }
+
+  .presence-short {
+    color: var(--ink);
+    font-size: 0.78rem;
+    font-weight: 650;
+    white-space: nowrap;
+  }
+}
+
+/* Small laptops/tablets: the full dock takes the row, so the pill rides just above its right end. */
+@media (min-width: 901px) and (max-width: 1080px) {
+  .bottom-bar > .presence {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
+    overflow: visible;
+  }
+}
+
+@media (max-width: 900px) {
+  /* Only float the pill on phones when someone else is actually here; the More sheet always lists watchers.
+     It sits outside the dock's stacking context so nothing in the HUD swallows the tap. */
+  .presence {
+    display: none !important;
+  }
+
+  .presence.has-others {
+    display: inline-flex !important;
+    position: fixed;
+    top: auto;
+    left: auto;
+    right: 10px;
+    bottom: calc(max(10px, env(safe-area-inset-bottom, 0px)) + 74px);
+    z-index: 26;
+    max-width: none;
+    overflow: visible;
+    pointer-events: auto;
+    box-shadow: 0 8px 18px rgba(10, 16, 12, 0.16);
+  }
+
   .presence.has-others .presence-button {
-    padding: 0 6px 0 10px;
+    min-height: 44px;
+    padding: 0 14px 0 12px;
+    touch-action: manipulation;
+  }
+
+  .bottom-bar {
+    z-index: 26;
   }
 
   .watchers-panel {
     left: 10px;
     right: 10px;
     width: auto;
-    bottom: calc(84px + env(safe-area-inset-bottom));
+    bottom: calc(max(10px, env(safe-area-inset-bottom, 0px)) + 126px);
+  }
+}
+
+/* ------------------------------------------------------------------------- */
+/* Phone creature card: same info, less dead space. The 44px chevron floats   */
+/* at the card's right edge instead of setting the status row's height.      */
+
+@media (max-width: 900px) {
+  .masthead {
+    padding: 9px 60px 9px 14px;
+  }
+
+  .masthead .brand-row {
+    margin-bottom: 1px;
+  }
+
+  .masthead .creature-title {
+    line-height: 1;
+  }
+
+  .masthead .activity-line {
+    position: static;
+    margin-top: 4px;
+  }
+
+  .masthead .masthead-toggle {
+    position: absolute;
+    top: 50%;
+    right: 10px;
+    margin: 0;
+    transform: translateY(-50%);
+  }
+
+  .masthead.masthead-expanded {
+    padding-right: 14px;
+  }
+
+  .masthead.masthead-expanded .brand-row,
+  .masthead.masthead-expanded .creature-title {
+    padding-right: 46px;
+  }
+
+  .masthead.masthead-expanded .masthead-toggle {
+    top: 9px;
+    transform: none;
+  }
+}
+
+/* Safe areas: keep fixed navs clear of notches and rounded corners in landscape too. */
+@media (max-width: 720px) {
+  .top-nav {
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+  }
+
+  .bottom-bar {
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (max-width: 360px) {
+  .top-nav {
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: max(8px, env(safe-area-inset-right, 0px));
   }
 }

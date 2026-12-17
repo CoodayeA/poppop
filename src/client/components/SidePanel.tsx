@@ -17,6 +17,7 @@ import { useWorldSky } from '../lib/world-sky';
 import { computeMoodArc } from '../../shared/needs';
 import { composeClearingDialogue } from '../../shared/dialogues';
 import { getLibrary } from '../lib/api';
+import { useMoreBelow } from '../lib/scroll-fade';
 
 export type PanelTab = 'mind' | 'journal' | 'projects' | 'artifacts' | 'atelier' | 'world' | 'eyes' | 'visitors' | 'neighbors';
 
@@ -1681,6 +1682,7 @@ export function SidePanel({
   onEnterDream,
 }: SidePanelProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
+  const moreBelow = useMoreBelow(bodyRef, activeTab);
 
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: 0 });
@@ -1716,7 +1718,7 @@ export function SidePanel({
           </button>
         ))}
       </nav>
-      <div className="tab-body" ref={bodyRef} role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
+      <div className={`tab-body scroll-fade${moreBelow ? ' more-below' : ''}`} ref={bodyRef} role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
         {activeTab === 'mind' && <MindTab snapshot={snapshot} slug={slug} active={open} />}
         {activeTab === 'journal' && <JournalTab snapshot={snapshot} onToggleReaction={onToggleReaction} />}
         {activeTab === 'projects' && <ProjectsTab snapshot={snapshot} />}
