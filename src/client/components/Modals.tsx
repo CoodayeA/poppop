@@ -1,12 +1,35 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import type { Artifact, BenchSession, Creation, Note, Offering, SketchSpec, SketchStroke, WorldSnapshot } from '../../shared/types';
+import type { Artifact, BenchSession, Creation, Note, Offering, SketchSpec, SketchStroke, VisitorRequest, WorldSnapshot } from '../../shared/types';
 import type { CreationTrait, InstrumentTrait, LauncherTrait, TargetTrait, ToggleTrait } from '../../shared/interactive';
 import { creationVerbs, describeCreationState } from '../../shared/interactive';
-import { BIOMES, MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS, PLACES, SKETCH_COLORS, type OfferingId } from '../../shared/catalog';
-import { deleteCreation, editCreation, endBenchSession, interactCreation, postNote, postOffering, remixCreation, sendBenchMessage } from '../lib/api';
+import {
+  BIOMES,
+  MAX_SKETCH_POINTS,
+  MAX_SKETCH_STROKES,
+  MAX_WISH_MESSAGE,
+  OFFERING_IDS,
+  OFFERINGS,
+  PLACES,
+  SKETCH_COLORS,
+  VISITOR_WISH_KINDS,
+  VISITOR_WISHES,
+  type OfferingId,
+  type VisitorWishKind,
+} from '../../shared/catalog';
+import {
+  deleteCreation,
+  editCreation,
+  endBenchSession,
+  interactCreation,
+  postNote,
+  postOffering,
+  postWish,
+  remixCreation,
+  sendBenchMessage,
+} from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
 import { useMoreBelow } from '../lib/scroll-fade';
-import { BenchIcon, CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
+import { BenchIcon, CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon, SparkleIcon } from './Icons';
 import { APP_VERSION, CHANGELOG } from '../../shared/changelog';
 
 interface ModalProps {
@@ -512,6 +535,186 @@ export function OfferingComposerModal({
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+export function WishModal({
+  slug,
+  residentName,
+  defaultName,
+  wishes,
+  onClose,
+  onCreated,
+}: {
+  slug?: string;
+  residentName: string;
+  defaultName?: string;
+  /** Snapshot-driven list: open wishes first, then a few recently answered ones. */
+  wishes: VisitorRequest[];
+  onClose: () => void;
+  onCreated: (wish: VisitorRequest) => void;
+}) {
+  const titleId = useId();
+  const [kind, setKind] = useState<VisitorWishKind | null>(null);
+  const [name, setName] = useState(defaultName ?? '');
+  const [message, setMessage] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sent, setSent] = useState(false);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submitting || !kind) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const wish = await postWish({ kind, message: message.trim() || undefined, name: name.trim() || undefined }, slug);
+      onCreated(wish);
+      setSent(true);
+      setKind(null);
+      setMessage('');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'The wish would not stay pinned.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const open = wishes.filter((w) => w.status === 'open');
+  const answered = wishes.filter((w) => w.status === 'fulfilled');
+
+  return (
+    <Modal onClose={onClose} labelledBy={titleId} sheet>
+      <p className="kicker">the wishing board</p>
+      <h2 id={titleId} className="modal-title">
+        Leave {residentName} a little wish
+      </h2>
+      <p className="modal-copy">
+        Ask for something small. {residentName} sees open wishes when it wakes — it may answer, in its own time and its own way.
+      </p>
+      {sent ? (
+        <div className="wish-sent" role="status">
+          <p>Your wish is pinned beside the others — {residentName} will see it when it wakes.</p>
+          <div className="form-actions">
+            <button type="button" className="btn btn-ghost" onClick={() => setSent(false)}>
+              Make another
+            </button>
+            <button type="button" className="btn btn-primary" onClick={onClose}>
+              Done
+            </button>
+          </div>
+        </div>
+      ) : (
+        <form className="composer" onSubmit={submit}>
+          <fieldset className="offering-picker">
+            <legend className="field-label">What would you wish for?</legend>
+            <div className="offering-grid wish-grid">
+              {VISITOR_WISH_KINDS.map((id) => {
+                const def = VISITOR_WISHES[id];
+                const selected = kind === id;
+                return (
+                  <button
+                    type="button"
+                    key={id}
+                    className={`offering-option${selected ? ' selected' : ''}`}
+                    aria-pressed={selected}
+                    onClick={() => setKind(id)}
+                  >
+                    <span className="offering-emoji" aria-hidden="true">
+                      {def.emoji}
+                    </span>
+                    <span className="offering-label">{def.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {kind && <p className="offering-note">{capitalize(VISITOR_WISHES[kind].hint)}.</p>}
+          </fieldset>
+          <label className="field">
+            <span className="field-label">
+              Say a little more <span className="optional">optional</span>
+            </span>
+            <textarea
+              value={message}
+              onChange={(event) => setMessage(event.target.value.slice(0, MAX_WISH_MESSAGE))}
+              placeholder="draw the moon over the pond…"
+              rows={2}
+              maxLength={MAX_WISH_MESSAGE}
+            />
+            <span className="char-count">
+              {message.length}/{MAX_WISH_MESSAGE}
+            </span>
+          </label>
+          <label className="field">
+            <span className="field-label">
+              Your name <span className="optional">optional</span>
+            </span>
+            <input
+              type="text"
+              value={name}
+              onChange={(event) => setName(event.target.value.slice(0, 24))}
+              placeholder="a visitor"
+              maxLength={24}
+              autoComplete="off"
+            />
+          </label>
+          <FormError message={error} />
+          <div className="form-actions">
+            <button type="button" className="btn btn-ghost" onClick={onClose}>
+              Never mind
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={submitting || !kind}>
+              <SparkleIcon width={17} height={17} />
+              {submitting ? 'Pinning it up…' : 'Make the wish'}
+            </button>
+          </div>
+        </form>
+      )}
+      {(open.length > 0 || answered.length > 0) && (
+        <div className="wish-board">
+          {open.length > 0 && (
+            <>
+              <h3 className="wish-board-title">Waiting to be answered</h3>
+              <ul className="wish-list">
+                {open.map((wish) => (
+                  <li key={wish.id} className="wish-item">
+                    <span className="wish-kind">
+                      <span aria-hidden="true">{VISITOR_WISHES[wish.kind]?.emoji ?? '✨'}</span> {VISITOR_WISHES[wish.kind]?.label ?? wish.kind}
+                    </span>
+                    {wish.message && <p className="wish-message">“{wish.message}”</p>}
+                    <span className="wish-meta">
+                      {wish.visitorName} · {formatRelative(wish.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {answered.length > 0 && (
+            <>
+              <h3 className="wish-board-title">Wishes come true</h3>
+              <ul className="wish-list">
+                {answered.map((wish) => (
+                  <li key={wish.id} className="wish-item fulfilled">
+                    <span className="wish-kind">
+                      <span aria-hidden="true">{VISITOR_WISHES[wish.kind]?.emoji ?? '✨'}</span> {wish.visitorName} wished for a{' '}
+                      {(VISITOR_WISHES[wish.kind]?.label ?? wish.kind).toLowerCase()}
+                    </span>
+                    {wish.message && <p className="wish-message">“{wish.message}”</p>}
+                    {wish.reply && (
+                      <blockquote className="wish-reply">
+                        <span className="wish-reply-label">{residentName} answered:</span> {wish.reply}
+                      </blockquote>
+                    )}
+                    {wish.fulfilledAt && <span className="wish-meta">{formatRelative(wish.fulfilledAt)}</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </div>
+      )}
     </Modal>
   );
 }

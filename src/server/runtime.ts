@@ -79,6 +79,12 @@ import {
   MAX_LAND_RADIUS,
   MAX_NOTE_LENGTH,
   MAX_OFFERING_MESSAGE,
+  MAX_OPEN_WISHES,
+  MAX_OPEN_WISHES_PER_VISITOR,
+  MAX_WISH_MESSAGE,
+  VISITOR_WISHES,
+  VISITOR_WISH_KINDS,
+  type VisitorWishKind,
   MAX_VISITOR_NAME,
   MAX_WORLD_FEATURES,
   MAX_ACTIVE_CREATIONS,
@@ -119,6 +125,7 @@ import type {
   NoteInput,
   NudgeEvent,
   Offering,
+  VisitorRequest,
   OfferingInput,
   OutfitSpec,
   RawAct,
@@ -311,6 +318,9 @@ function computeSkillAwards(response: WakeResponse, acts: ResolvedAct[]): Partia
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
+
+/** A visitor may leave one new wish every ten minutes. */
+const WISH_COOLDOWN_MS = 10 * 60_000;
 
 function sanitizeText(input: string, max: number): string {
   return input
@@ -1028,6 +1038,7 @@ export class Runtime {
       beliefs: [],
       notes: repo.listNotes(this.db, 300),
       offerings: repo.listOfferings(this.db, 300),
+      visitorRequests: repo.listVisitorRequests(this.db, MAX_OPEN_WISHES + 4, 4),
       responses: repo.listResponses(this.db, 300),
       journal: repo.listJournal(this.db, 100),
       projects: repo.listProjects(this.db, 100),
@@ -1674,6 +1685,24 @@ export class Runtime {
         const page = addWonder(this.db, response.wonder, now.getTime());
         events.push({ kind: page.ok ? 'wonder_written' : 'wonder_refused', summary: page.summary, data: { watch: response.wonder.watch } });
         if (page.ok) skillAwards.learning = (skillAwards.learning ?? 0) + 1;
+      }
+      if (response.wish) {
+        const answered = repo.fulfillVisitorRequest(this.db, response.wish.request_id, response.wish.reply, ts);
+        if (answered) {
+          const wishLabel = VISITOR_WISHES[answered.kind]?.label.toLowerCase() ?? answered.kind;
+          events.push({
+            kind: 'wish',
+            summary: `${creature.name} answered ${answered.visitorName}'s wish (${answered.kind}): "${truncate(answered.reply ?? '', 80)}"`,
+            data: { requestId: answered.id, kind: answered.kind },
+          });
+          repo.addMemories(
+            this.db,
+            [{ text: `Answered ${answered.visitorName}'s wish for a ${wishLabel}: "${truncate(answered.reply ?? '', 120)}"`, importance: 0.7 }],
+            ts,
+          );
+          skillAwards.expression = (skillAwards.expression ?? 0) + 1;
+          skillAwards.nature = (skillAwards.nature ?? 0) + 1;
+        }
       }
       if (response.decorate) {
         const decorated = applyDecorate(this.db, response.decorate, now.getTime(), creature.name);
@@ -2457,6 +2486,64 @@ export class Runtime {
     this.hub.broadcast({ type: 'offering', data: offering });
     if (!this.sim.isActive()) this.queueWake('visitor');
     return offering;
+  }
+
+  /** A visitor leaves the resident a small wish; it waits, open, until the resident answers it. */
+  createWish(
+    input: { kind: VisitorWishKind; message?: string; name?: string },
+    ip: string,
+    now = new Date(),
+    actor?: { key: string; isCaretaker: boolean },
+  ): VisitorRequest {
+    if (!(VISITOR_WISH_KINDS as readonly string[]).includes(input.kind)) {
+      throw new HttpError(400, 'unknown_wish', 'That is not a wish the resident knows how to hear.');
+    }
+    const ipHash = this.hashIp(ip);
+    const visitorKey = actor?.key ?? `ip:${ipHash}`;
+    if (repo.countOpenVisitorRequests(this.db) >= MAX_OPEN_WISHES) {
+      throw new HttpError(429, 'wishes_full', 'The wishing board is full — let the resident answer a few first.', 600);
+    }
+    if (repo.countOpenVisitorRequests(this.db, visitorKey) >= MAX_OPEN_WISHES_PER_VISITOR) {
+      throw new HttpError(429, 'too_many_wishes', 'You already have wishes waiting — give the resident time to answer them.', 600);
+    }
+    const last = repo.lastVisitorRequestAt(this.db, visitorKey);
+    if (last) {
+      const waitMs = Date.parse(last) + WISH_COOLDOWN_MS - now.getTime();
+      if (waitMs > 0) {
+        const minutes = Math.max(1, Math.ceil(waitMs / 60_000));
+        throw new HttpError(
+          429,
+          'rate_limited',
+          `Your last wish is still settling — try again in ${minutes} minute${minutes === 1 ? '' : 's'}.`,
+          Math.ceil(waitMs / 1000),
+        );
+      }
+    }
+    const name = (input.name ? sanitizeText(input.name, MAX_VISITOR_NAME) : '') || 'a visitor';
+    const message = input.message ? sanitizeText(input.message, MAX_WISH_MESSAGE) : '';
+    const ts = now.toISOString();
+    const wish = transactional(this.db, () => {
+      const created = repo.addVisitorRequest(this.db, { visitorName: name, visitorKey, kind: input.kind, message, ts });
+      repo.touchVisitorTie(this.db, {
+        actorKey: visitorKey,
+        displayName: name,
+        isCaretaker: actor?.isCaretaker ?? false,
+        ts,
+      });
+      repo.addEvent(this.db, {
+        kind: 'wish_made',
+        summary: `${name} left a wish for a ${VISITOR_WISHES[input.kind].label.toLowerCase()}${message ? `: "${truncate(message, 120)}"` : '.'}`,
+        data: { requestId: created.id, kind: input.kind },
+        source: 'visitor',
+        ts,
+      });
+      return created;
+    });
+
+    this.hub.broadcast({ type: 'request', data: wish });
+    this.hub.broadcast({ type: 'snapshot', data: this.getSnapshot() });
+    if (!this.sim.isActive()) this.queueWake('visitor');
+    return wish;
   }
 
   toggleReaction(input: {

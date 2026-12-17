@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.13.0';
+export const APP_VERSION = '0.14.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,21 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.14.0',
+    date: '2026-12-17',
+    title: 'Wishes for the resident',
+    sections: [
+      {
+        label: 'Added',
+        items: [
+          "Visitors can leave the resident little wishes — a drawing, a story, a song, a treat, a tour or a surprise — from the clearing's menu.",
+          'The resident sees open wishes in its waking thoughts and can answer them with a short reply.',
+          "Fulfilled wishes show the resident's answer for everyone to read.",
+        ],
+      },
+    ],
+  },
   {
     version: '0.13.0',
     date: '2026-12-17',

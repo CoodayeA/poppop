@@ -34,6 +34,7 @@ import type {
   NudgeKind,
   ObjectShapeType,
   OfferingId,
+  VisitorWishKind,
   OutfitAccessory,
   OutfitCloak,
   OutfitHat,
@@ -311,6 +312,8 @@ export interface WakeResponse {
   village_work?: { action: 'levee' | 'raised_shelf' | 'repair_path' } | null;
   sky?: SkySignalRequest | null;
   world_law?: LawRevisionRequest | null;
+  /** Answering an open visitor wish with a short reply. */
+  wish?: { request_id: number; reply: string } | null;
 }
 
 /** Install or remove one functional part. Parts only do what their kind supports. */
@@ -424,6 +427,18 @@ export interface Note {
 }
 
 export type OfferingVerdict = 'kept' | 'remixed' | 'pondered';
+
+/** A small wish a visitor left for the resident. The visitor's key is never exposed. */
+export interface VisitorRequest {
+  id: number;
+  createdAt: string;
+  visitorName: string;
+  kind: VisitorWishKind;
+  message: string;
+  status: 'open' | 'fulfilled';
+  reply: string | null;
+  fulfilledAt: string | null;
+}
 
 export interface Offering {
   id: number;
@@ -1009,6 +1024,8 @@ export interface WorldSnapshot {
   beliefs: Belief[];
   notes: Note[];
   offerings: Offering[];
+  /** Visitor wishes: every open wish (newest first), then a few recently fulfilled ones. */
+  visitorRequests?: VisitorRequest[];
   responses: ResponseRecord[];
   journal: JournalEntry[];
   projects: Project[];
@@ -1062,6 +1079,7 @@ export type ServerMessage =
   | { type: 'visitor_wave'; data: { id: string; name: string; x: number; z: number } }
   | { type: 'note'; data: Note }
   | { type: 'offering'; data: Offering }
+  | { type: 'request'; data: VisitorRequest }
   | { type: 'atelier'; data: LiveAtelierState }
   | { type: 'nudge'; data: NudgeEvent }
   | { type: 'reactions'; data: { key: string; counts: ReactionCounts } }

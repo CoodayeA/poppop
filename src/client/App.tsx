@@ -1,6 +1,18 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { NudgeKind, ReactionKind } from '../shared/catalog';
-import type { BenchSession, ClearingSummary, Creation, Note, Offering, PublicUser, ServerMessage, VisitorTie, VisitorWisp, WorldSnapshot } from '../shared/types';
+import type {
+  BenchSession,
+  ClearingSummary,
+  Creation,
+  Note,
+  Offering,
+  PublicUser,
+  ServerMessage,
+  VisitorRequest,
+  VisitorTie,
+  VisitorWisp,
+  WorldSnapshot,
+} from '../shared/types';
 import type { CreationLiveEvent } from '../shared/interactive';
 import type { DreamScene } from '../shared/dreams';
 import { clearingAudio } from './lib/audio';
@@ -22,6 +34,7 @@ import {
   Modal,
   NoteComposerModal,
   OfferingComposerModal,
+  WishModal,
   Toast,
   VisitorDetailModal,
   WhatsNewModal,
@@ -92,6 +105,17 @@ function mergeOffering(snapshot: WorldSnapshot, offering: Offering): WorldSnapsh
     ...snapshot,
     offerings: [...snapshot.offerings, offering].sort((a, b) => a.id - b.id),
   };
+}
+
+/** Upserts a wish, keeping open wishes first (newest first) and answered ones after. */
+function mergeVisitorRequest(snapshot: WorldSnapshot, wish: VisitorRequest): WorldSnapshot {
+  const others = (snapshot.visitorRequests ?? []).filter((existing) => existing.id !== wish.id);
+  const all = [...others, wish];
+  const open = all.filter((w) => w.status === 'open').sort((a, b) => b.id - a.id);
+  const answered = all
+    .filter((w) => w.status === 'fulfilled')
+    .sort((a, b) => (b.fulfilledAt ?? '').localeCompare(a.fulfilledAt ?? '') || b.id - a.id);
+  return { ...snapshot, visitorRequests: [...open, ...answered] };
 }
 
 function activityText(snapshot: WorldSnapshot): string {
@@ -212,6 +236,7 @@ function ClearingScreen({
   const [spawnBusy, setSpawnBusy] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [offeringOpen, setOfferingOpen] = useState(false);
+  const [wishOpen, setWishOpen] = useState(false);
   const [selectedVisitor, setSelectedVisitor] = useState<SelectedVisitor>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<number | null>(null);
   const [selectedCreationId, setSelectedCreationId] = useState<number | null>(null);
@@ -402,6 +427,10 @@ function ClearingScreen({
       }
       if (message.type === 'offering') {
         setSnapshot((prev) => (prev ? mergeOffering(prev, message.data) : prev));
+        return;
+      }
+      if (message.type === 'request') {
+        setSnapshot((prev) => (prev ? mergeVisitorRequest(prev, message.data) : prev));
         return;
       }
       if (message.type === 'atelier') {
@@ -597,6 +626,10 @@ function ClearingScreen({
     },
     [notify],
   );
+
+  const createdWish = useCallback((wish: VisitorRequest) => {
+    setSnapshot((prev) => (prev ? mergeVisitorRequest(prev, wish) : prev));
+  }, []);
 
   const openNote = useCallback((id: number) => setSelectedVisitor({ kind: 'note', id }), []);
   const openOffering = useCallback((id: number) => setSelectedVisitor({ kind: 'offering', id }), []);
@@ -1057,7 +1090,10 @@ function ClearingScreen({
     className?: string;
     pressed?: boolean;
     hint?: string;
+    /** Longer label for the More sheet, when the dock label is a single word. */
+    sheetLabel?: string;
   };
+  const openWishCount = snapshot?.visitorRequests?.filter((w) => w.status === 'open').length ?? 0;
   const dockActions: DockAction[] = snapshot
     ? [
         ...(hasCreature
@@ -1093,6 +1129,18 @@ function ClearingScreen({
           title: 'Leave a gift at the offering stone',
           disabled: !canInteract,
           primary: false,
+        },
+        {
+          id: 'wish',
+          label: 'Wish',
+          sheetLabel: 'Leave a wish',
+          short: 'Wish',
+          icon: <SparkleIcon width={16} height={16} />,
+          onClick: () => setWishOpen(true),
+          title: 'Leave the resident a little wish',
+          disabled: !canInteract,
+          primary: false,
+          hint: openWishCount > 0 ? `${openWishCount} open wish${openWishCount === 1 ? '' : 'es'}` : undefined,
         },
         {
           id: 'bench',
@@ -1888,7 +1936,7 @@ function ClearingScreen({
                   title={action.title}
                 >
                   {action.icon}
-                  <span className="more-sheet-label">{action.label}</span>
+                  <span className="more-sheet-label">{action.sheetLabel ?? action.label}</span>
                   {action.hint && <span className="more-sheet-hint">{action.hint}</span>}
                 </button>
               ))}
@@ -1985,6 +2033,16 @@ function ClearingScreen({
           dropCoords={cameraMode === 'walk' && minimapState ? { x: minimapState.playerX, z: minimapState.playerZ } : null}
           onClose={() => setOfferingOpen(false)}
           onCreated={createdOffering}
+        />
+      )}
+      {wishOpen && snapshot && (
+        <WishModal
+          slug={slug}
+          residentName={snapshot.creature?.name ?? 'PopPop'}
+          defaultName={user?.displayName}
+          wishes={snapshot.visitorRequests ?? []}
+          onClose={() => setWishOpen(false)}
+          onCreated={createdWish}
         />
       )}
       {sandboxOpen && snapshot && (

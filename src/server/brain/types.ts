@@ -109,6 +109,8 @@ export interface WakeInput {
   activeFeelings?: string;
   /** Unseen paper lanterns floated onto the pond by visitors while sleeping. */
   unseenLanterns?: Array<{ id: number; visitorName: string | null; message: string | null }>;
+  /** Open visitor wishes, as a compact text block (newest first). */
+  visitorRequests?: string;
 }
 
 export interface ReflectionInput {

@@ -4,6 +4,14 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.14.0 — 2026-12-17 · Wishes for the resident
+
+### Added
+
+- Visitors can leave the resident little wishes — a drawing, a story, a song, a treat, a tour or a surprise — from the clearing's menu.
+- The resident sees open wishes in its waking thoughts and can answer them with a short reply.
+- Fulfilled wishes show the resident's answer for everyone to read.
+
 ## 0.13.0 — 2026-12-17 · Roads through the clearing
 
 ### Added

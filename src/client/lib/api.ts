@@ -1,4 +1,4 @@
-import type { NudgeKind, ReactionKind } from '../../shared/catalog';
+import type { NudgeKind, ReactionKind, VisitorWishKind } from '../../shared/catalog';
 import type {
   BenchSession,
   ClearingExportBundle,
@@ -25,6 +25,7 @@ import type {
   PublicUser,
   ReactionCounts,
   VisitSession,
+  VisitorRequest,
   WorldSnapshot,
 } from '../../shared/types';
 
@@ -75,6 +76,17 @@ export function postNote(input: NoteInput, slug?: string): Promise<Note> {
 
 export function postOffering(input: OfferingInput, slug?: string): Promise<Offering> {
   return request<Offering>(`${clearingApiBase(slug)}/offerings`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function postWish(
+  input: { kind: VisitorWishKind; message?: string; name?: string },
+  slug?: string,
+): Promise<VisitorRequest> {
+  return request<VisitorRequest>(`${clearingApiBase(slug)}/requests`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),

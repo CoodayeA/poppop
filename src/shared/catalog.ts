@@ -314,6 +314,23 @@ export const MAX_VISITOR_NAME = 24;
 export const MAX_OFFERING_ITEMS_DISPLAYED = 24;
 export const MAX_NOTES_DISPLAYED = 16;
 
+/** Little wishes visitors can leave for the resident. */
+export const VISITOR_WISH_KINDS = ['drawing', 'story', 'song', 'treat', 'tour', 'surprise'] as const;
+export type VisitorWishKind = (typeof VISITOR_WISH_KINDS)[number];
+export const VISITOR_WISHES: Record<VisitorWishKind, { label: string; emoji: string; hint: string }> = {
+  drawing: { label: 'Drawing', emoji: '🎨', hint: 'a little picture' },
+  story: { label: 'Story', emoji: '📖', hint: 'a tale to read' },
+  song: { label: 'Song', emoji: '🎵', hint: 'a tune or a hum' },
+  treat: { label: 'Treat', emoji: '🍯', hint: 'something sweet to share' },
+  tour: { label: 'Tour', emoji: '🧭', hint: 'show me around' },
+  surprise: { label: 'Surprise', emoji: '✨', hint: 'anything at all' },
+};
+export const MAX_WISH_MESSAGE = 140;
+export const MAX_WISH_REPLY = 240;
+/** Most open wishes the clearing holds at once, and per visitor. */
+export const MAX_OPEN_WISHES = 8;
+export const MAX_OPEN_WISHES_PER_VISITOR = 2;
+
 // ---------------------------------------------------------------------------
 // Atelier, growth, and learning
 

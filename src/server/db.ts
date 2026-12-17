@@ -820,6 +820,21 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE creations ADD COLUMN anchor_yaw REAL;
   `,
+  `
+  CREATE TABLE visitor_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL,
+    visitor_name TEXT NOT NULL,
+    visitor_key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'open',
+    reply TEXT,
+    fulfilled_at TEXT
+  );
+  CREATE INDEX idx_visitor_requests_status ON visitor_requests(status, id);
+  CREATE INDEX idx_visitor_requests_key ON visitor_requests(visitor_key, status);
+  `,
 ];
 
 /**

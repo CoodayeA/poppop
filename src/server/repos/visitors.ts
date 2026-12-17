@@ -4,6 +4,7 @@ import {
   PROJECT_KINDS,
   type OfferingId,
   type ProjectKind,
+  type VisitorWishKind,
 } from '../../shared/catalog';
 import type {
   Artifact,
@@ -14,6 +15,7 @@ import type {
   ProjectDraft,
   ResponseRecord,
   SketchSpec,
+  VisitorRequest,
 } from '../../shared/types';
 import { idOf } from './utils';
 
@@ -382,4 +384,97 @@ export function listArtifacts(db: Db, limit = 100): Artifact[] {
     .prepare('SELECT id, kind, title, caption, spec_json, created_at FROM artifacts ORDER BY id DESC LIMIT ?')
     .all(limit) as unknown as ArtifactRow[];
   return rows.map(mapArtifact);
+}
+
+// ---------------------------------------------------------------------------
+// visitor wishes
+
+type VisitorRequestRow = {
+  id: number;
+  created_at: string;
+  visitor_name: string;
+  kind: string;
+  message: string;
+  status: string;
+  reply: string | null;
+  fulfilled_at: string | null;
+};
+
+const VISITOR_REQUEST_COLUMNS = 'id, created_at, visitor_name, kind, message, status, reply, fulfilled_at';
+
+function mapVisitorRequest(row: VisitorRequestRow): VisitorRequest {
+  return {
+    id: row.id,
+    createdAt: row.created_at,
+    visitorName: row.visitor_name,
+    kind: row.kind as VisitorWishKind,
+    message: row.message,
+    status: row.status === 'fulfilled' ? 'fulfilled' : 'open',
+    reply: row.reply,
+    fulfilledAt: row.fulfilled_at,
+  };
+}
+
+export function addVisitorRequest(
+  db: Db,
+  input: { visitorName: string; visitorKey: string; kind: VisitorWishKind; message: string; ts?: string },
+): VisitorRequest {
+  const ts = input.ts ?? new Date().toISOString();
+  const result = db
+    .prepare('INSERT INTO visitor_requests (created_at, visitor_name, visitor_key, kind, message) VALUES (?, ?, ?, ?, ?)')
+    .run(ts, input.visitorName, input.visitorKey, input.kind, input.message);
+  return getVisitorRequest(db, idOf(result))!;
+}
+
+export function getVisitorRequest(db: Db, id: number): VisitorRequest | null {
+  const row = db.prepare(`SELECT ${VISITOR_REQUEST_COLUMNS} FROM visitor_requests WHERE id = ?`).get(id) as
+    | VisitorRequestRow
+    | undefined;
+  return row ? mapVisitorRequest(row) : null;
+}
+
+/** Every open wish (newest first), then up to `fulfilledLimit` most recently answered ones. */
+export function listVisitorRequests(db: Db, limit = 8, fulfilledLimit = 4): VisitorRequest[] {
+  const open = db
+    .prepare(`SELECT ${VISITOR_REQUEST_COLUMNS} FROM visitor_requests WHERE status = 'open' ORDER BY id DESC LIMIT ?`)
+    .all(limit) as unknown as VisitorRequestRow[];
+  const fulfilled = db
+    .prepare(
+      `SELECT ${VISITOR_REQUEST_COLUMNS} FROM visitor_requests WHERE status = 'fulfilled' ORDER BY fulfilled_at DESC, id DESC LIMIT ?`,
+    )
+    .all(Math.max(0, Math.min(fulfilledLimit, limit - open.length))) as unknown as VisitorRequestRow[];
+  return [...open, ...fulfilled].map(mapVisitorRequest);
+}
+
+export function listOpenVisitorRequests(db: Db, limit = 8): VisitorRequest[] {
+  const rows = db
+    .prepare(`SELECT ${VISITOR_REQUEST_COLUMNS} FROM visitor_requests WHERE status = 'open' ORDER BY id DESC LIMIT ?`)
+    .all(limit) as unknown as VisitorRequestRow[];
+  return rows.map(mapVisitorRequest);
+}
+
+/** Marks an open wish answered. Returns the updated wish, or null when it is missing or already closed. */
+export function fulfillVisitorRequest(db: Db, id: number, reply: string, ts = new Date().toISOString()): VisitorRequest | null {
+  const result = db
+    .prepare("UPDATE visitor_requests SET status = 'fulfilled', reply = ?, fulfilled_at = ? WHERE id = ? AND status = 'open'")
+    .run(reply, ts, id);
+  return Number(result.changes) > 0 ? getVisitorRequest(db, id) : null;
+}
+
+/** Open wishes for one visitor key, or for the whole clearing when no key is given. */
+export function countOpenVisitorRequests(db: Db, visitorKey?: string): number {
+  const row = (
+    visitorKey === undefined
+      ? db.prepare("SELECT COUNT(*) AS n FROM visitor_requests WHERE status = 'open'").get()
+      : db.prepare("SELECT COUNT(*) AS n FROM visitor_requests WHERE status = 'open' AND visitor_key = ?").get(visitorKey)
+  ) as { n: number };
+  return Number(row.n);
+}
+
+/** When this visitor key last left a wish (any status), for gentle rate limiting. */
+export function lastVisitorRequestAt(db: Db, visitorKey: string): string | null {
+  const row = db
+    .prepare('SELECT created_at FROM visitor_requests WHERE visitor_key = ? ORDER BY id DESC LIMIT 1')
+    .get(visitorKey) as { created_at: string } | undefined;
+  return row?.created_at ?? null;
 }
