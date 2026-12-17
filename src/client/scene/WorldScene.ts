@@ -507,7 +507,7 @@ export class WorldScene {
     // Gaze captures read the canvas back directly (compositor screenshots starve under swiftshader).
     const gazeCapture = new URLSearchParams(window.location.search).has('gaze');
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !this.lowSpec || gazeCapture,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: gazeCapture,
     });
