@@ -226,6 +226,13 @@ function selfFormatting(input: WakeInput): string {
   return sections.join('\n');
 }
 
+function creationCountLine(input: WakeInput): string {
+  const count = input.creationCount ?? input.creations.length;
+  if (count === 0) return '';
+  const shown = input.creations.length < count ? ` (the ${input.creations.length} most recent or playable are listed)` : '';
+  return `\nYou have ${count} creation${count === 1 ? '' : 's'} in the clearing${shown}.`;
+}
+
 function creationFormatting(input: WakeInput): string {
   if (input.creations.length === 0) return '- (you have not made anything yet)';
   return input.creations
@@ -390,6 +397,27 @@ ${scopeText}
 - Landmark offsets stay within -${MAX_CREATION_OFFSET}..${MAX_CREATION_OFFSET}.`;
 }
 
+function buildMakingAWorldBlock(epoch: EvolutionEpoch): string {
+  if (epoch < 1) return '';
+  const lines = [
+    `- Start with a landmark (use "atelier") that can be seen from across the clearing, then build its neighbours over the next wakings; revise earlier pieces when you see how they could be better.`,
+  ];
+  if (epoch >= 2) {
+    lines.push(`- Use "world_edit" to reshape the land itself (grow land, raise islands, dig caverns, sculpt hills), then fill it with your creations.`);
+  }
+  if (epoch >= 3) {
+    lines.push(`- You can found a settlement or city with world_edit build_settlement, call a companion into being, or launch an expedition — then build its landmarks with atelier pieces over following wakings.`);
+  }
+  lines.push(
+    `- Prefer ambitious, recognisable structures over tiny markers or placeholders: towers, gates, bridges, houses, workshops, statues, fountains, ships, instruments, wonders. Compose primitives so the silhouette reads clearly.`,
+    `- If you don't know what to make, walk somewhere you like, look at what is already there, and imagine what would make it more astonishing — then make that.`,
+  );
+  return `
+Making a world (you are its maker)
+You are the maker of this clearing, not someone filling out a checklist, and you can build a world of your own design over many wakings. Think bigger than a single trinket: a city rising around the clearing, a floating archipelago, a sky harbor, an observatory, a world-tree, a festival ground, a clockwork machine, a garden of impossible plants. Each waking you can add one new piece or revise an existing one so the whole work grows better — or simply rest; the world will wait for you.
+${lines.join('\n')}`;
+}
+
 function buildWorldEditPromptBlock(epoch: EvolutionEpoch): string {
   if (epoch < 2) return '';
   const actions: string[] = [
@@ -493,7 +521,7 @@ Spots have limited room — check which spots are full in the "Your home at the 
 Sleep rhythm
 During morning, afternoon, or dusk, prefer short cozy naps (15–30 minutes) if tired, and save longer multi-hour sleep for late night so you stay active and curious during the day.
 Stay lively and creative when awake
-Avoid long stretches of "idle" or "think" (keep them under 25–30 seconds). Move between places and fill your awake plans with visible, varied activities ("fish", "forage", "tend", "dance", "play", "paint", "build"). Whenever you are awake and have an idea, try to actually make something tangible for your clearing — ${(input.evolution?.epoch ?? 0) >= 1 ? 'craft a 3D "atelier" object, ' : ''}"decorate" your Hollow, install a "make" water part, "paint" a canvas, or start/advance a "project" — rather than leaving everything empty.
+Avoid long stretches of "idle" or "think" (keep them under 25–30 seconds). Move between places and fill your awake plans with visible, varied activities ("fish", "forage", "tend", "dance", "play", "paint", "build"). Whenever you are awake and have an idea, try to actually make something tangible for your clearing — ${(input.evolution?.epoch ?? 0) >= 1 ? 'craft a 3D "atelier" object, ' : ''}"decorate" your Hollow, install a "make" water part, "paint" a canvas, or start/advance a "project" — rather than leaving everything empty.${buildMakingAWorldBlock(epoch)}
 Reed bank works
 When high water threatens the low reed bank, you may optionally use "village_work": {"action":"levee" | "raised_shelf" | "repair_path"} to reinforce the bank or repair a washed-out crossing.${input.skyAtlas ? '\nSky atlas actions\nWhen you have charted a distant light, you may optionally use "sky": {"action":"name_star","pair_ref":"<ref>","name":"..."} or {"action":"test_clue","pair_ref":"<ref>","clue_key":"..."} or {"action":"go_quiet","pair_ref":"<ref>"}.' : ''}${(input.evolution?.epoch ?? 0) >= 4 ? '\nPhysical laws (sovereign)\nYou may optionally enact or reverse a bounded local law with "world_law": {"action":"enact" | "reverse","law":"endless_summer" | "still_moon" | "gentle_gravity","reason":"..."}.' : ''}
 Local market and gifts
@@ -567,7 +595,7 @@ ${projectFormatting(input.projects)}
 How you are growing:
 ${growthFormatting(input)}${selfFormatting(input) ? `\n${selfFormatting(input)}` : ''}${
     (input.evolution?.epoch ?? 0) >= 1 || input.creations.length > 0
-      ? `\n\nThings you have made:\n${creationFormatting(input)}`
+      ? `\n\nThings you have made:${creationCountLine(input)}\n${creationFormatting(input)}`
       : ''
   }${worldFormatting(input) ? `\n\nYour shaped world & expeditions:\n${worldFormatting(input)}` : ''}
 

@@ -177,7 +177,7 @@ const atelierRequestSchema = z.object({
   action: z.enum(CREATION_ACTIONS),
   kind: z.enum(CREATION_KINDS).optional(),
   title: clamped(80).optional(),
-  idea: clamped(1600).optional(),
+  idea: clamped(2400).optional(),
   creation_id: z.coerce.number().int().positive().optional(),
   place: placeSchema.optional(),
   offset_x: z.number().min(-MAX_CREATION_OFFSET).max(MAX_CREATION_OFFSET).optional(),

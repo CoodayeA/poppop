@@ -316,7 +316,7 @@ Write ONE complete HTML document. It must:
 - contain no offensive, harmful, or unsafe content.
 
 Return ONLY the HTML document. No markdown fences, no commentary, no explanation.
-Output one complete, self-contained document from <!doctype html> through the final </html>. Keep it compact (well under ${Math.round(MAX_WEB_CREATION_BYTES / 1000)} KB) so it finishes within the output limit; prefer a small, polished toy over an ambitious one that gets cut off.`;
+Output one complete, self-contained document from <!doctype html> through the final </html>. Keep it compact (well under ${Math.round(MAX_WEB_CREATION_BYTES / 1000)} KB) so it finishes within the output limit, but make it feel surprising, alive and complete — a little world, toy or instrument visitors will want to play with.`;
     const user = `Title: ${input.title}
 Idea: ${input.idea}
 It will live near ${input.placeName}. The frame around it will glow ${input.accent}.${existingBlock(input)}
@@ -369,7 +369,7 @@ Rules:
 - 1 to ${MAX_OBJECT_SHAPES} shapes. All shapes are positioned relative to the creation's anchor, in the local frame: x and z are horizontal, y is up, ground at the anchor is y = 0. Anchor: ${input.placeName}.
 - position components are between -24 and 24 horizontally, and y between -20 (underground rooms/basements) and 36 (towers, spires, sky-ships); scale components are between 0.05 and 20; rotations are in radians (optional).
 - Shapes are CENTER-origin (their position is their middle, not their base): a box at position y=1.6 with scale y=3.2 spans y=0 to 3.2. Author pieces from the ground up — walls sit on y=0, roofs above them — unless the piece is meant to float, fly, or hang.
-- Keep the whole piece's span under ~40 units: a garden trinket is usually 1-3 units tall, a cottage 6-12. Oversized pieces get scaled down when hung.
+- Scale reference: hand tools 0.3-3 units, cottages 6-12, great works (towers, ships, halls, monuments, world-trees) 20-40 units tall — the local frame allows x/z within ±24 and y from -20 to 36. Large pieces are gently scaled down when hung; compose primitives so the silhouette reads clearly from across the clearing.
 - Shapes are unit primitives scaled by "scale": box/wedge/plane are 1×1×1, sphere/icosa/octa/dodeca/torus/ring have radius 0.5, cone/cylinder are 1 unit tall with radius 0.5, capsule is 1 unit tall with radius 0.28. "wedge" is a pitched triangular prism roof/gable.
 - Compose architectural structures cleanly (walls, doorways, windowpanes with warm emissive glow, beams, wedge roofs, chimneys, porches, staircases) or intricate sculptures/ships. Use your palette (${input.palette.join(', ')}) and the accent ${input.accent} as inspiration, plus natural timber/stone/starlight tones.
 - Up to 4 warm or atmospheric "lights" (optional) to illuminate interiors, lanterns, or celestial engines.
