@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.9.1';
+export const APP_VERSION = '0.10.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,24 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.10.0',
+    date: '2026-12-17',
+    title: 'A roomier world',
+    sections: [
+      {
+        label: 'Fixed',
+        items: [
+          "Creations the resident places by hand now find free ground too — Lanternrow's skyline no longer overlaps itself.",
+          'The whole clearing shares one layout, so neighbouring landmarks keep their creations at a friendly distance.',
+        ],
+      },
+      {
+        label: 'Improved',
+        items: ['Very large creations are scaled to a gentler 12-unit span so the clearing stays readable from every angle.'],
+      },
+    ],
+  },
   {
     version: '0.9.1',
     date: '2026-12-17',

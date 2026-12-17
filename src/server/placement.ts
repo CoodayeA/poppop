@@ -9,7 +9,15 @@
 import type { Db } from './db';
 import { transactional } from './db';
 import { listCreationRecords, updateCreationAnchorOffsets } from './repos/atelier';
-import { MAX_ACTIVE_CREATIONS, MAX_CREATION_OFFSET, MIN_LAND_RADIUS, PLACE_IDS, PLACES, type PlaceId } from '../shared/catalog';
+import {
+  MAX_ACTIVE_CREATIONS,
+  MAX_CREATION_OFFSET,
+  MAX_WORLD_COORD,
+  MIN_LAND_RADIUS,
+  PLACE_IDS,
+  PLACES,
+  type PlaceId,
+} from '../shared/catalog';
 
 export const MIN_FOOTPRINT_RADIUS = 1.0;
 export const MAX_FOOTPRINT_RADIUS = 7.0;
@@ -146,6 +154,11 @@ export interface PlacementBounds {
   landRadius?: number;
   /** Landmark keep-out discs (world space). */
   keepouts?: Footprint[];
+  /**
+   * Hard half-width of the search box around the origin (defaults to MAX_CREATION_OFFSET). When set,
+   * candidates outside it are never returned, even without an origin.
+   */
+  frame?: number;
 }
 
 /**
@@ -170,8 +183,8 @@ export function findFreePlacement(
   const start = snap(desired.x, desired.z);
   if (clearance(start) >= 0) return start;
 
-  const inFrame = (c: { x: number; z: number }) =>
-    Math.abs(c.x - origin.x) <= MAX_CREATION_OFFSET && Math.abs(c.z - origin.z) <= MAX_CREATION_OFFSET;
+  const frame = bounds.frame ?? MAX_CREATION_OFFSET;
+  const inFrame = (c: { x: number; z: number }) => Math.abs(c.x - origin.x) <= frame && Math.abs(c.z - origin.z) <= frame;
   const checkLand = bounds.landRadius !== undefined || bounds.origin !== undefined;
   const onLand = (c: { x: number; z: number }) => {
     if (!checkLand) return true;
@@ -192,7 +205,8 @@ export function findFreePlacement(
 
   const preferred = candidates.filter(inFrame);
   // Outside the frame a spot can't be stored as an offset, so only fall back to it without an origin.
-  const pools = [preferred.filter(onLand), preferred, ...(bounds.origin ? [] : [candidates])];
+  const hardFrame = bounds.origin !== undefined || bounds.frame !== undefined;
+  const pools = [preferred.filter(onLand), preferred, ...(hardFrame ? [] : [candidates])];
   for (const pool of pools) {
     const hit = pool.find((c) => clearance(c) >= 0);
     if (hit) return hit;
@@ -240,20 +254,53 @@ export function placeAnchoredCreation(input: {
 }
 
 /**
+ * Find room for a free-coordinate (world x/z) creation placed by the resident. The desired spot is
+ * kept exactly when it clears every other creation and landmark keep-out; otherwise the nearest
+ * clear world spot (2-decimal, within ±MAX_WORLD_COORD) is returned. Never snaps to a landmark frame.
+ */
+export function resolveFreeWorldPlacement(input: {
+  desired: { x: number; z: number };
+  radius: number;
+  others: PlacementSubject[];
+}): { x: number; z: number } {
+  return freeWorldSpot(occupiedWorld(input.others), landmarkKeepouts(), input.desired, input.radius);
+}
+
+function freeWorldSpot(
+  occupied: Footprint[],
+  keepouts: Footprint[],
+  desired: { x: number; z: number },
+  radius: number,
+): { x: number; z: number } {
+  if (minClearance(occupied, keepouts, desired.x, desired.z, radius) >= 0) return { x: desired.x, z: desired.z };
+  return findFreePlacement(occupied, desired, radius, 16, { keepouts, frame: MAX_WORLD_COORD });
+}
+
+/** True for creations PopPop made itself (atelier builds); human-made pieces are never tidied. */
+export function isResidentCreation(record: { createdBy?: string; source?: string }): boolean {
+  return record.createdBy === 'pop' && (record.source === 'atelier' || record.source === 'pop');
+}
+
+/**
  * One-time global tidy. Free-coord creations are fixed obstacles; active anchored creations are
  * walked in id order across every landmark: keep the ones that already clear everything placed so
  * far and every landmark keep-out, move the rest to the nearest clear world spot (stored back as an
- * offset from their own landmark). Idempotent.
+ * offset from their own landmark). Then the resident's own free-coord creations are walked in id
+ * order against human free pieces, every anchored piece and the resident pieces kept so far, and
+ * nudged to the nearest clear world spot when they overlap or intrude on a landmark. Human free
+ * pieces never move. Idempotent.
  */
 export function relayoutCrowdedPlacements(db: Db, options: { landRadius?: number } = {}): { moved: number; ids: number[] } {
   const active = listCreationRecords(db, { limit: Math.max(200, MAX_ACTIVE_CREATIONS) })
     .filter((r) => r.status === 'active')
     .sort((a, b) => a.id - b.id);
   const records = active.filter((r) => !r.anchor.freeCoords);
-  if (records.length === 0) return { moved: 0, ids: [] };
+  const free = active.filter((r) => r.anchor.freeCoords);
+  const residentFree = free.filter(isResidentCreation);
+  if (records.length === 0 && residentFree.length === 0) return { moved: 0, ids: [] };
 
   const keepouts = landmarkKeepouts();
-  const placed: Footprint[] = occupiedWorld(active.filter((r) => r.anchor.freeCoords));
+  const placed: Footprint[] = occupiedWorld(free);
   const moves: { id: number; offsetX: number; offsetZ: number }[] = [];
   for (const record of records) {
     const r = creationFootprintRadius({ kind: record.kind, data: record.data });
@@ -272,6 +319,21 @@ export function relayoutCrowdedPlacements(db: Db, options: { landRadius?: number
     const offset = offsetFromWorld(record.anchor.place, spot);
     placed.push({ ...creationWorldPosition({ ...record.anchor, ...offset }), r });
     moves.push({ id: record.id, ...offset });
+  }
+
+  // Resident free-coord pieces: fixed obstacles are human free pieces plus every anchored piece.
+  const anchoredPlaced = placed.slice(free.length);
+  const freePlaced: Footprint[] = [...occupiedWorld(free.filter((r) => !isResidentCreation(r))), ...anchoredPlaced];
+  for (const record of residentFree) {
+    const r = creationFootprintRadius({ kind: record.kind, data: record.data });
+    const current = creationWorldPosition(record.anchor);
+    const spot = freeWorldSpot(freePlaced, keepouts, current, r);
+    if ((spot.x === current.x && spot.z === current.z) || minClearance(freePlaced, keepouts, spot.x, spot.z, r) < 0) {
+      freePlaced.push({ ...current, r });
+      continue;
+    }
+    freePlaced.push({ ...spot, r });
+    moves.push({ id: record.id, offsetX: spot.x, offsetZ: spot.z });
   }
 
   if (moves.length > 0) {

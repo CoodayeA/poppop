@@ -4,6 +4,17 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.10.0 — 2026-12-17 · A roomier world
+
+### Fixed
+
+- Creations the resident places by hand now find free ground too — Lanternrow's skyline no longer overlaps itself.
+- The whole clearing shares one layout, so neighbouring landmarks keep their creations at a friendly distance.
+
+### Improved
+
+- Very large creations are scaled to a gentler 12-unit span so the clearing stays readable from every angle.
+
 ## 0.9.1 — 2026-12-17 · Nothing hidden at the edges
 
 ### Fixed
