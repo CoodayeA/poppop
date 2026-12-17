@@ -928,7 +928,7 @@ function ClearingScreen({
           ? [
               {
                 id: 'notes',
-                label: 'Notebook',
+                label: 'Field notes',
                 short: 'Notes',
                 icon: <BookIcon width={16} height={16} />,
                 onClick: () => setPanelOpen(true),
@@ -940,8 +940,8 @@ function ClearingScreen({
           : []),
         {
           id: 'note',
-          label: 'Note',
-          short: 'Note',
+          label: 'Leave a note',
+          short: 'Write',
           icon: <NoteIcon width={16} height={16} />,
           onClick: () => setNoteOpen(true),
           title: 'Leave a note on the notice post',
