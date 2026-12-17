@@ -54,6 +54,7 @@ import {
 } from './creation-runtime';
 import { describeSky, legacyWeather, MAX_LANDSCAPE_CATCHUP_MS } from '../shared/world-clock';
 import { pondSpeciesAt } from '../shared/pond';
+import { bondForInteractions } from '../shared/bonds';
 import { resumePausedPlan } from './continuity';
 import { assembleReflectionContext, assembleWakeContext, localMoment } from './brain/context';
 import { createBrain } from './brain/index';
@@ -139,6 +140,7 @@ import type {
   WakeResponse,
   Weather,
   WorldEditRequest,
+  SelfBond,
   WorldSnapshot,
   WorldStatus,
 } from '../shared/types';
@@ -1080,6 +1082,12 @@ export class Runtime {
     if (!creature) return base;
     const profile = repo.getProfile(this.db);
     const actorKnown = opts.actorKey !== undefined || opts.isOwner === true;
+    const selfTie = opts.actorKey ? repo.getVisitorTie(this.db, opts.actorKey) : null;
+    // Only ever the requesting visitor's own bond.
+    const selfBond: SelfBond | null =
+      selfTie && opts.actorKey
+        ? { tie: selfTie, bond: bondForInteractions(selfTie.interactionsCount), wishes: repo.countVisitorWishes(this.db, opts.actorKey) }
+        : null;
     const creations = repo.listPublicCreations(this.db, 60).map((c) => {
       const pub: Creation = {
         ...c,
@@ -1093,7 +1101,8 @@ export class Runtime {
       ...base,
       creature,
       selfStory: profile?.selfStory ?? null,
-      selfTie: opts.actorKey ? repo.getVisitorTie(this.db, opts.actorKey) : null,
+      // Actor-scoped only: anonymous broadcasts omit both keys so clients keep their own bond.
+      ...(opts.actorKey ? { selfTie, selfBond } : {}),
       beliefs: repo.getBeliefs(this.db),
       position: this.sim.getPosition(),
       place: this.sim.getPlace(),

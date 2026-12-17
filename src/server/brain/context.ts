@@ -7,6 +7,7 @@ import type { MemoryRow } from '../repo';
 import { getGrowthInfo } from '../growth';
 import { computeEvolutionInfo } from '../evolution';
 import { hasPlayableTraits } from '../../shared/interactive';
+import { bondForInteractions } from '../../shared/bonds';
 import { MAX_ACTIVE_PROJECTS, PLACES, type EvolutionEpoch, type PlaceId } from '../../shared/catalog';
 import type { CreatureRecord, Weather } from '../../shared/types';
 import {
@@ -64,13 +65,19 @@ function ageLabel(fromIso: string, nowMs: number): string {
 
 /** Compact text of the newest open visitor wishes (at most 5), or undefined when none wait. */
 export function describeVisitorRequestsForWake(db: Db, nowMs: number): string | undefined {
-  const open = repo.listOpenVisitorRequests(db, 5);
+  const open = repo.listOpenVisitorRequestsWithKeys(db, 5);
   if (open.length === 0) return undefined;
   // Visitor text sits inside an untrusted block: flatten it and strip angle brackets so it can never close the tag.
   const clean = (text: string) => text.replace(/[<>]/g, '').replace(/\s+/g, ' ').trim();
-  const lines = open.map(
-    (w) => `- #${w.id} (${w.kind}) ${clean(w.visitorName)}: ${JSON.stringify(clean(w.message))} (${ageLabel(w.createdAt, nowMs)})`,
-  );
+  // Names also lose square brackets so nobody can spoof the server-added [familiar visitor] marker.
+  const cleanName = (name: string) => clean(name.replace(/[[\]]/g, ''));
+  const lines = open.map(({ request: w, visitorKey }) => {
+    // The key only looks up the bond; it never appears in the text.
+    const tie = repo.getVisitorTie(db, visitorKey);
+    const bond = tie ? bondForInteractions(tie.interactionsCount) : null;
+    const familiar = bond && bond.level >= 2 ? ` [familiar visitor — ${bond.name}, ${bond.interactions} visits]` : '';
+    return `- #${w.id} (${w.kind}) ${cleanName(w.visitorName)}${familiar}: ${JSON.stringify(clean(w.message))} (${ageLabel(w.createdAt, nowMs)})`;
+  });
   return `Visitors have left wishes for you:\n${lines.join('\n')}`;
 }
 

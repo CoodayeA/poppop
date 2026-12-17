@@ -10,7 +10,6 @@ import type {
   PublicUser,
   ServerMessage,
   VisitorRequest,
-  VisitorTie,
   VisitorWisp,
   WorldSnapshot,
 } from '../shared/types';
@@ -43,6 +42,7 @@ import {
   Toast,
   VisitorDetailModal,
   WhatsNewModal,
+  BondModal,
 } from './components/Modals';
 import { APP_VERSION } from '../shared/changelog';
 import { AuthModal } from './components/AuthModal';
@@ -53,6 +53,7 @@ import { LiveState } from './lib/live';
 import { PLACES } from '../shared/catalog';
 import { recordSighting } from './lib/sightings';
 import { mergeLiveSnapshot } from './lib/world-snapshot';
+import { applySelfSnapshot, EMPTY_SELF, type SelfState } from './lib/self-bond';
 import { movePatch, type GroundPoint } from './scene/creation-drag';
 import { overlayPendingMoves, resolveMoveFailure, settleMoveSuccess, shouldToastMove, type PendingMoves } from './lib/creation-moves';
 import { noteSnapshotReceived } from './lib/world-sky';
@@ -184,10 +185,15 @@ function ClearingScreen({
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [windowShelfOpen, setWindowShelfOpen] = useState(false);
   const [awayDigest, setAwayDigest] = useState<string | null>(null);
-  const [selfTie, setSelfTie] = useState<VisitorTie | null>(null);
+  const [self, setSelf] = useState<SelfState>(EMPTY_SELF);
+  const { selfTie, selfBond } = self;
   useEffect(() => {
-    if (snapshot?.selfTie) setSelfTie(snapshot.selfTie);
-  }, [snapshot?.selfTie]);
+    setSelf((prev) => applySelfSnapshot(prev, snapshot));
+  }, [snapshot?.selfTie, snapshot?.selfBond]);
+  const [bondOpen, setBondOpen] = useState(false);
+  useEffect(() => {
+    if (!selfBond) setBondOpen(false);
+  }, [selfBond]);
   const awayCheckedFor = useRef<string | null>(null);
   const [soundOn, setSoundOn] = useState(false);
   const [touchMove, setTouchMove] = useState<{ x: number; y: number } | null>(null);
@@ -361,6 +367,8 @@ function ClearingScreen({
     setSelectedCreationId(null);
     setWindowShelfOpen(false);
     setCelebration(null);
+    setSelf(EMPTY_SELF);
+    setBondOpen(false);
     setArmedCreationId(null);
     setAimPreview(null);
     ownedCreationIds.current = new Set();
@@ -1956,12 +1964,16 @@ function ClearingScreen({
               </span>
             </button>
             {selfTie && selfTie.interactionsCount > 0 && snapshot?.creature && (
-              <span
-                className="tie-chip"
-                title={`${snapshot.creature.name} remembers your ${selfTie.interactionsCount} visit${selfTie.interactionsCount === 1 ? '' : 's'}`}
+              <button
+                type="button"
+                className="tie-chip tie-chip-btn"
+                title={`${snapshot.creature.name} remembers your ${selfTie.interactionsCount} visit${selfTie.interactionsCount === 1 ? '' : 's'} — see your bond`}
+                aria-haspopup="dialog"
+                disabled={!selfBond}
+                onClick={() => setBondOpen(true)}
               >
                 {snapshot.creature.name} recognizes you · visit {selfTie.interactionsCount}
-              </span>
+              </button>
             )}
           </div>
         </div>
@@ -2035,9 +2047,18 @@ function ClearingScreen({
               <span className="more-sheet-watchers-cta">See who’s here</span>
             </button>
             {selfTie && selfTie.interactionsCount > 0 && snapshot.creature && (
-              <span className="tie-chip">
+              <button
+                type="button"
+                className="tie-chip tie-chip-btn"
+                aria-haspopup="dialog"
+                disabled={!selfBond}
+                onClick={() => {
+                  setMoreOpen(false);
+                  setBondOpen(true);
+                }}
+              >
                 {snapshot.creature.name} recognizes you · visit {selfTie.interactionsCount}
-              </span>
+              </button>
             )}
           </div>
         </Modal>
@@ -2184,6 +2205,9 @@ function ClearingScreen({
         />
       )}
       {whatsNewOpen && <WhatsNewModal onClose={() => setWhatsNewOpen(false)} />}
+      {bondOpen && selfBond && snapshot?.creature && (
+        <BondModal selfBond={selfBond} creatureName={snapshot.creature.name} onClose={() => setBondOpen(false)} />
+      )}
       {showIntro && snapshot && hasCreature && <IntroOverlay snapshot={snapshot} onDismiss={dismissIntro} />}
       {spawnOpen && (
         <div

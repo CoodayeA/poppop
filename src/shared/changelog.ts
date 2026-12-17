@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.16.0';
+export const APP_VERSION = '0.17.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,27 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.17.0',
+    date: '2026-12-17',
+    title: 'A bond you build',
+    sections: [
+      {
+        label: 'Added',
+        items: [
+          'Tap “recognizes you” to open your bond card: watch your thread with the resident grow through five tiers, from A New Light to A Thread of Gold, each with a small perk.',
+          'The bond card shows your visits, how many of your wishes the resident has answered, and when you last stopped by.',
+        ],
+      },
+      {
+        label: 'Improved',
+        items: [
+          'The resident now thinks of its regulars by bond when it wakes, and greets familiar visitors by name.',
+          'Wishes from people the resident knows are marked as familiar, and it may answer those first when one sparks it.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.16.0',
     date: '2026-12-17',

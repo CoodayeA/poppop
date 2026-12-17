@@ -1,4 +1,5 @@
 import type { SkyState, WeatherContext } from './world-clock';
+import type { BondInfo } from './bonds';
 import type { DecorateRequest, HomeView } from './home';
 import type { CollectorShape, PartKind, PatchId, WaterPart } from './watershed';
 import type { DreamScene } from './dreams';
@@ -392,6 +393,18 @@ export interface VisitorTie {
   interactionsCount: number;
   affinityNote: string;
   lastSeenAt: string;
+}
+
+export interface VisitorWishCounts {
+  asked: number;
+  answered: number;
+}
+
+/** The requesting visitor's own bond with the resident — never another visitor's. */
+export interface SelfBond {
+  tie: VisitorTie;
+  bond: BondInfo;
+  wishes: VisitorWishCounts;
 }
 
 export interface BenchTurn {
@@ -1035,6 +1048,7 @@ export interface WorldSnapshot {
   selfStory: string | null;
   /** The requesting visitor's own tie with the creature, when known (never other visitors'). */
   selfTie?: VisitorTie | null;
+  selfBond?: SelfBond | null;
   beliefs: Belief[];
   notes: Note[];
   offerings: Offering[];
