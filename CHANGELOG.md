@@ -1,0 +1,33 @@
+# Changelog
+
+User-facing release notes for PopPop, newest first. The same entries power the in-app
+**What's new** sheet and `GET /api/whats-new` — the source of truth is
+[`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
+
+## 0.3.0 — 2026-12-17 · A calmer, brighter clearing
+
+### Improved
+
+- Residents now know when their Wonder Book or a home spot is full.
+- Pages load faster on phones, with lighter 3D on low-power devices.
+- The intro card describes residents honestly by age, like “Elder of the clearing”.
+- The intro’s tea-bench icon now matches the dock’s Bench button.
+- The visitor dock now reads “Field notes” and “Leave a note” clearly.
+
+### Fixed
+
+- Ringing the chime no longer causes big lag spikes.
+- Creations with small formatting slips are repaired instead of thrown away.
+- Atelier builds wait for the next budget window instead of being dropped.
+
+## 0.2.0 — 2026-12-16 · Smoother on phones
+
+### Improved
+
+- Faster first load on phones.
+- A more readable mobile intro, now with a close button.
+- A balanced top nav and a crisper bottom dock.
+
+### Fixed
+
+- A partly garbled waking plan no longer loses the whole waking.

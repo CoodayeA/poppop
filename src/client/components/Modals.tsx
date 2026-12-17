@@ -6,6 +6,7 @@ import { BIOMES, MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS,
 import { deleteCreation, editCreation, endBenchSession, interactCreation, postNote, postOffering, remixCreation, sendBenchMessage } from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
 import { BenchIcon, CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
+import { APP_VERSION, CHANGELOG } from '../../shared/changelog';
 
 interface ModalProps {
   children: ReactNode;
@@ -64,6 +65,49 @@ export function Modal({ children, onClose, labelledBy, wide, sheet }: ModalProps
         {children}
       </div>
     </div>
+  );
+}
+
+function formatReleaseDate(isoDate: string): string {
+  const date = new Date(`${isoDate}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+export function WhatsNewModal({ onClose }: { onClose: () => void }) {
+  return (
+    <Modal onClose={onClose} labelledBy="whats-new-title" sheet>
+      <p className="kicker">Release notes</p>
+      <h2 id="whats-new-title" className="modal-title">
+        What’s new
+      </h2>
+      <div className="whats-new-list">
+        {CHANGELOG.map((entry) => (
+          <section key={entry.version} className="whats-new-entry" aria-labelledby={`whats-new-${entry.version}`}>
+            <header className="whats-new-entry-head">
+              <span className="whats-new-version">v{entry.version}</span>
+              <time className="whats-new-date" dateTime={entry.date}>
+                {formatReleaseDate(entry.date)}
+              </time>
+            </header>
+            <h3 id={`whats-new-${entry.version}`} className="whats-new-entry-title">
+              {entry.title}
+            </h3>
+            {entry.sections.map((section) => (
+              <div key={section.label} className={`whats-new-section whats-new-${section.label.toLowerCase()}`}>
+                <h4 className="whats-new-label">{section.label}</h4>
+                <ul>
+                  {section.items.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </section>
+        ))}
+      </div>
+      <p className="whats-new-footer">You’re on v{APP_VERSION}</p>
+    </Modal>
   );
 }
 
