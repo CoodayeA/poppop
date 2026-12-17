@@ -90,3 +90,20 @@ describe('context token budget trimming', () => {
     db.close();
   });
 });
+
+describe('capacity guidance in the wake prompt', () => {
+  it('tells the resident about Wonder Book and home spot limits', () => {
+    const db = openMemoryDb();
+    const creature = repo.saveCreature(db, FALLBACK_IDENTITY);
+    const { prompts } = assembleWakeContext({
+      db,
+      config: testConfig(),
+      creature,
+      state: { place: creature.favoritePlace, mood: 'calm', weather: 'clear', watchers: 0 },
+      now: new Date('2026-12-14T12:00:00.000Z'),
+    });
+    expect(prompts.system).toContain('The Wonder Book holds at most 4 open questions at once; if the context below says it is full, do not add a new wonder this waking');
+    expect(prompts.system).toContain('Spots have limited room — check which spots are full');
+    db.close();
+  });
+});

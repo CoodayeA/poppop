@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { openMemoryDb } from '../src/server/db';
 import * as repo from '../src/server/repo';
-import { applyDecorate, homeView, listHomeItems } from '../src/server/home';
+import { applyDecorate, describeHomeForWake, homeView, listHomeItems } from '../src/server/home';
 import { MAX_HOME_ITEMS } from '../src/shared/home';
 import { wakeResponseSchema } from '../src/server/brain/schema';
 
@@ -67,6 +67,18 @@ describe('home decorating', () => {
     expect(listHomeItems(db).find(i => i.id === a.id)?.spot).toBeNull();
     // A stored item can come back out where there is room.
     expect(place(db, `home:${a.id}`, 'garden_edge').ok).toBe(true);
+  });
+
+  it('marks a spot full in the wake context only once its room is used up', () => {
+    const db = world();
+    const doorstep = () => describeHomeForWake(db).split('\n').find(l => l.startsWith('- the doorstep'))!;
+    const make = (name: string) => applyDecorate(db, { action: 'make', kind: 'lamp', name, spot: 'doorstep' }, NOW, 'Mallow');
+    expect(doorstep()).toMatch(/\(room for 2\): empty$/);
+    expect(make('a').ok).toBe(true);
+    expect(doorstep()).toContain('(room for 2):');
+    expect(make('b').ok).toBe(true);
+    expect(doorstep()).toContain('(room for 2, full):');
+    expect(describeHomeForWake(db)).not.toMatch(/windowsill.*full/);
   });
 
   it('stops making once the home holds its limit, counting stored things too', () => {

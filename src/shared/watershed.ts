@@ -61,6 +61,8 @@ export const HINGE_RELEASE = 2;
 
 /** At most this many parts per clearing for the pilot. */
 export const MAX_PARTS = 16;
+/** Most Wonder Book pages that may wait to be checked at once. */
+export const WONDER_OPEN_LIMIT = 4;
 
 export interface WaterPart {
   id: number;

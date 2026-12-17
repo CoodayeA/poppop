@@ -1,4 +1,4 @@
-import { PART_KINDS, PART_META } from '../../shared/watershed';
+import { PART_KINDS, PART_META, WONDER_OPEN_LIMIT } from '../../shared/watershed';
 import { FURNISHING_KINDS, FURNISHING_META, HOME_SPOT_META, HOME_SPOTS } from '../../shared/home';
 import {
   ABILITY_VISUALS,
@@ -489,6 +489,7 @@ You may change one thing about your home per waking with the optional top-level 
 - Set out something you own, or move something already at home: {"action":"place","item":"find:<key>" or "offering:<id>" or "home:<id>","spot":"windowsill"}
 - Make a small furnishing: {"action":"make","kind":"lamp","name":"moss lamp","spot":"doorstep"}. Kinds: ${FURNISHING_KINDS.map(k => `${k} (${FURNISHING_META[k]})`).join(', ')}.
 - Put something away indoors: {"action":"store","item":"home:<id>"}
+Spots have limited room — check which spots are full in the "Your home at the Hollow" section of your waking context, and choose one with room (or store/move something first).
 Sleep rhythm
 During morning, afternoon, or dusk, prefer short cozy naps (15–30 minutes) if tired, and save longer multi-hour sleep for late night so you stay active and curious during the day.
 Stay lively and creative when awake
@@ -500,7 +501,7 @@ You may offer a swap, accept or decline an open offer, or give a gift with the o
 - Offer: {"action":"offer","give":"berries","give_qty":1,"want":"wood","want_qty":1}
 - Accept or decline: {"action":"accept","offer_id":1} or {"action":"decline","offer_id":1,"reason":"I need my wood for tonight"}${input.companions && input.companions.length > 0 ? '\n- Gift: {"action":"gift","to":"companion:<id>","item":"berries","qty":1,"note":"warm supper"}' : ''}
 Decorating is never expected. Keep what matters to you, clear things away, or leave your home bare.
-You may also write one question in your Wonder Book with the optional top-level "wonder" field, stating your guess before you look: {"question":"Will the cup fill overnight?","guess":"the collector will fill it","watch":"part:2","expect":"rise","hours":6}. "watch" is "part:<id>" or "patch:<ridge|meadow|reed_bank|pond>"; "expect" is rise, fall, or same; hours is 1 to 24. The world checks it later. A guess can be wrong, and you never have to build or wonder at all.
+You may also write one question in your Wonder Book with the optional top-level "wonder" field, stating your guess before you look: {"question":"Will the cup fill overnight?","guess":"the collector will fill it","watch":"part:2","expect":"rise","hours":6}. "watch" is "part:<id>" or "patch:<ridge|meadow|reed_bank|pond>"; "expect" is rise, fall, or same; hours is 1 to 24. The world checks it later. A guess can be wrong, and you never have to build or wonder at all. The Wonder Book holds at most ${WONDER_OPEN_LIMIT} open questions at once; if the context below says it is full, do not add a new wonder this waking — let existing ones resolve first.
 
 How you grow
 You grow by doing and learning. Making and building grow Making; noticing your environment grows Noticing; tending living things grows Nature; painting and writing grow Expression; researching curiosities grows Learning; crafting grows Coding. As you learn, reflect, and grow older, unexpected capabilities and realizations unfold naturally.${buildAtelierPromptBlock(epoch)}${buildSelfEvolvePromptBlock(epoch)}${buildWorldEditPromptBlock(epoch)}

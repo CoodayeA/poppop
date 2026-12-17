@@ -116,7 +116,7 @@ export function describeHomeForWake(db: Db): string {
   const view = homeView(db);
   const spots = HOME_SPOTS.map(spot => {
     const here = view.items.filter(i => i.spot === spot);
-    return `- ${HOME_SPOT_META[spot].label} (room for ${HOME_SPOT_META[spot].capacity}): ${here.length ? here.map(i => `${i.label} [home:${i.id}]`).join(', ') : 'empty'}`;
+    return `- ${HOME_SPOT_META[spot].label} (room for ${HOME_SPOT_META[spot].capacity}${here.length >= HOME_SPOT_META[spot].capacity ? ', full' : ''}): ${here.length ? here.map(i => `${i.label} [home:${i.id}]`).join(', ') : 'empty'}`;
   }).join('\n');
   const stored = view.items.filter(i => i.spot === null);
   const loose = view.loose.slice(0, 6).map(k => `- ${k.label} [${k.source}]`).join('\n');
