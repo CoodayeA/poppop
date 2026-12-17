@@ -65,7 +65,7 @@ import { FALLBACK_IDENTITY, fallbackWakeResponse } from './brain/fallback';
 import { normalizePalette } from './brain/schema';
 import { renderPainting } from './painting';
 import { HttpError } from './errors';
-import { awardSkills, getGrowthInfo, normalizeSkills, totalSkillXp } from './growth';
+import { awardSkills, getGrowthInfo, getLatestGrowthCelebration, normalizeSkills, totalSkillXp } from './growth';
 import { canUseAction, computeEvolutionInfo, recordEvolution } from './evolution';
 import { AtelierRunner } from './runners/atelier-runner';
 import { ProposalRunner } from './runners/proposal-runner';
@@ -879,8 +879,9 @@ export class Runtime {
     if (act.type === 'use_creation') this.completePopPopPlay(act, planId, index, catchUpNowMs);
     const context = landscapeContext(this.db, this.slug, this.biome, this.config.worldTz);
     const landscapeChanged = settleLandscape(this.db, context, act.endMs, catchUpNowMs - MAX_LANDSCAPE_CATCHUP_MS);
-    const { findChanged } = settleActivity(this.db, context, act, planId, index);
-    if ((!landscapeChanged && !findChanged) || this.landscapeSnapshotQueued) return;
+    const { findChanged, grew } = settleActivity(this.db, context, act, planId, index);
+    // A level-up from an activity should reach watchers promptly so the celebration plays.
+    if ((!landscapeChanged && !findChanged && !grew) || this.landscapeSnapshotQueued) return;
     this.landscapeSnapshotQueued = true;
     // The completion hook runs before Simulation installs the next act.
     queueMicrotask(() => {
@@ -1050,6 +1051,7 @@ export class Runtime {
       creationEditors: this.creationEditors,
       liveAtelier: this.atelierRunner.getLiveState(),
       growth: null,
+      celebration: null,
       gaze,
       proposals: repo.listPublicProposals(this.db, 8),
       reactions: repo.getReactionCountsMap(this.db),
@@ -1098,6 +1100,7 @@ export class Runtime {
       act: this.sim.getCurrentAct(),
       creations,
       growth: getGrowthInfo(this.db, now),
+      celebration: getLatestGrowthCelebration(this.db, now),
     };
   }
 

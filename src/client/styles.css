@@ -1665,6 +1665,192 @@ textarea:focus-visible {
   }
 }
 
+/* Level-up celebration ----------------------------------------------------- */
+
+.levelup-overlay {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 84px);
+  left: 0;
+  right: 0;
+  /* Below the modal layer (60) so it never covers a dialog's close button. */
+  z-index: 58;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.levelup-card {
+  position: relative;
+  box-sizing: border-box;
+  width: min(360px, 100%);
+  padding: 16px 52px 16px 20px;
+  border: 1px solid rgba(201, 138, 60, 0.38);
+  border-radius: 20px;
+  background: linear-gradient(160deg, var(--paper-strong), var(--paper));
+  color: var(--ink);
+  box-shadow: 0 18px 40px rgba(8, 14, 11, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  pointer-events: auto;
+  animation: levelup-pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.25) both;
+}
+
+.levelup-card.is-stage {
+  border-color: rgba(201, 138, 60, 0.7);
+}
+
+.levelup-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.levelup-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.levelup-level,
+.levelup-stage {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.levelup-level {
+  /* Deep moss keeps the warm cream text well above WCAG AA at this small size. */
+  background: var(--moss-deep);
+  color: #f6e3bf;
+}
+
+.levelup-stage {
+  background: rgba(95, 125, 87, 0.16);
+  color: var(--moss-deep);
+}
+
+.levelup-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.levelup-subtitle {
+  margin: 4px 0 0;
+  color: var(--ink-soft);
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.levelup-close {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-faint);
+  font-size: 1.3rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.levelup-close:hover {
+  color: var(--ink);
+  background: rgba(38, 35, 28, 0.06);
+}
+
+.levelup-sparkles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.levelup-sparkle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  margin: -4px 0 0 -4px;
+  border-radius: 2px;
+  background: var(--gold);
+  opacity: 0;
+  transform: rotate(45deg);
+  animation: levelup-sparkle 1.6s ease-out var(--d, 0ms) both;
+}
+
+.levelup-sparkle.is-petal {
+  width: 10px;
+  height: 6px;
+  border-radius: 6px 0;
+  background: #e8a6a0;
+}
+
+@keyframes levelup-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes levelup-sparkle {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) rotate(45deg) scale(0.4);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--dx, 0), var(--dy, 0)) rotate(200deg) scale(1);
+  }
+}
+
+@media (max-width: 720px) {
+  .levelup-overlay {
+    top: calc(env(safe-area-inset-top, 0px) + 76px);
+  }
+
+  .levelup-card {
+    padding: 14px 48px 14px 16px;
+  }
+
+  .levelup-title {
+    font-size: 1.02rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .levelup-card {
+    animation: none;
+  }
+
+  .levelup-sparkles {
+    display: none;
+  }
+}
+
 /* Boot & becoming --------------------------------------------------------- */
 
 .boot-screen {

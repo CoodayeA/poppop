@@ -23,24 +23,26 @@ function activitySummary(ctx: WeatherContext, act: ResolvedAct, eventKey: string
   return 'A little dance ended with a contented pause.';
 }
 
-export function settleActivity(db: Db, ctx: WeatherContext, act: ResolvedAct, planId: number, index: number): { findChanged: boolean } {
+export function settleActivity(db: Db, ctx: WeatherContext, act: ResolvedAct, planId: number, index: number): { findChanged: boolean; grew: boolean } {
   const eventKey = activityEventKey(act.type, planId, index);
-  if (!eventKey) return { findChanged: false };
+  if (!eventKey) return { findChanged: false, grew: false };
   const ts = new Date(act.endMs).toISOString();
   const summary = activitySummary(ctx, act, eventKey);
   return transactional(db, () => {
     const result = db.prepare(`INSERT OR IGNORE INTO activity_outcomes
       (event_key, completed_at, kind, summary) VALUES (?, ?, ?, ?)`).run(eventKey, ts, act.type, summary);
-    if (!result.changes) return { findChanged: false };
+    if (!result.changes) return { findChanged: false, grew: false };
     const findChanged = act.type === 'forage' && act.place === 'old_tree' &&
       discoverLandscapeFind(db, act.place, act.endMs) !== null;
     repo.addEvent(db, { ts, kind: 'activity_outcome', summary, data: { eventKey, place: act.place }, source: 'world' });
     const creature = repo.getCreature(db);
+    let grew = false;
     if (creature) {
       const events: NonNullable<Parameters<typeof awardSkills>[4]> = [];
       awardSkills(db, creature, act.type === 'dance' ? { expression: 1 } : { nature: 1, noticing: 1 }, ts, events);
       for (const event of events) repo.addEvent(db, { ...event, ts, source: 'system' });
+      grew = events.some((event) => event.kind === 'growth');
     }
-    return { findChanged };
+    return { findChanged, grew };
   });
 }

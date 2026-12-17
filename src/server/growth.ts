@@ -9,7 +9,7 @@ import {
   type GrowthStage,
   type SkillId,
 } from '../shared/catalog';
-import type { CreatureRecord, GrowthInfo, SkillInfo } from '../shared/types';
+import type { CreatureRecord, GrowthCelebration, GrowthInfo, SkillInfo } from '../shared/types';
 
 export type SkillMap = Record<SkillId, number>;
 
@@ -95,7 +95,14 @@ export function awardSkills(
   awards: Partial<Record<SkillId, number>>,
   ts: string,
   events?: { kind: string; summary: string; data?: unknown }[],
-): { skills: SkillMap; stage: GrowthStage; totalXp: number; previousStage: GrowthStage } {
+): {
+  skills: SkillMap;
+  stage: GrowthStage;
+  totalXp: number;
+  previousStage: GrowthStage;
+  level: number;
+  previousLevel: number;
+} {
   const before = normalizeSkills(repo.getCreatureSkills(db));
   const after: SkillMap = { ...before };
   for (const id of SKILL_IDS) {
@@ -108,12 +115,70 @@ export function awardSkills(
   const date = new Date(ts);
   const previous = buildGrowthInfo(creature, before, date);
   const current = buildGrowthInfo(creature, after, date);
-  if (previous.stage !== current.stage && events) {
+  const stageChanged = previous.stage !== current.stage;
+  if ((stageChanged || previous.level !== current.level) && events) {
     events.push({
       kind: 'growth',
-      summary: `${creature.name} grew into a ${current.stageLabel.toLowerCase()}.`,
-      data: { from: previous.stage, to: current.stage, xp: current.xp },
+      summary: stageChanged
+        ? `${creature.name} grew into a ${current.stageLabel.toLowerCase()} (Level ${current.level}).`
+        : `${creature.name} reached Level ${current.level}.`,
+      data: {
+        from: previous.stage,
+        to: current.stage,
+        xp: current.xp,
+        fromLevel: previous.level,
+        toLevel: current.level,
+        stageChanged,
+      },
     });
   }
-  return { skills: after, stage: current.stage, totalXp: current.xp, previousStage: previous.stage };
+  return {
+    skills: after,
+    stage: current.stage,
+    totalXp: current.xp,
+    previousStage: previous.stage,
+    level: current.level,
+    previousLevel: previous.level,
+  };
+}
+
+function stageEntry(id: unknown): (typeof GROWTH_STAGES)[number] | null {
+  return GROWTH_STAGES.find((stage) => stage.id === id) ?? null;
+}
+
+/** The newest growth event (level or stage), normalized for the client's celebration card. */
+export function getLatestGrowthCelebration(db: Db, now = new Date()): GrowthCelebration | null {
+  const row = db
+    .prepare("SELECT id, ts, summary, data_json FROM events WHERE kind = 'growth' ORDER BY id DESC LIMIT 1")
+    .get() as { id: number; ts: string; summary: string; data_json: string } | undefined;
+  if (!row) return null;
+  let data: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(row.data_json);
+    if (parsed && typeof parsed === 'object') data = parsed as Record<string, unknown>;
+  } catch {
+    data = {};
+  }
+  const finite = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+  const xp = finite(data.xp);
+  const toLevel = finite(data.toLevel);
+  const fromLevel = finite(data.fromLevel);
+  const to = stageEntry(data.to);
+  const from = stageEntry(data.from);
+  const fallback = to ? null : getGrowthInfo(db, now);
+  const level = toLevel ?? (xp !== undefined ? levelProgress(xp).level : (fallback?.level ?? 1));
+  const celebration: GrowthCelebration = {
+    id: row.id,
+    ts: row.ts,
+    level,
+    stage: to?.id ?? fallback?.stage ?? GROWTH_STAGES[0].id,
+    stageLabel: to?.label ?? fallback?.stageLabel ?? GROWTH_STAGES[0].label,
+    stageChanged: typeof data.stageChanged === 'boolean' ? data.stageChanged : data.from !== data.to,
+    summary: row.summary,
+  };
+  if (fromLevel !== undefined) celebration.fromLevel = fromLevel;
+  if (from) celebration.fromStageLabel = from.label;
+  if (xp !== undefined) celebration.xp = xp;
+  return celebration;
 }

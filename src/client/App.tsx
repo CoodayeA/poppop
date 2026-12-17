@@ -4,6 +4,7 @@ import type {
   BenchSession,
   ClearingSummary,
   Creation,
+  GrowthCelebration,
   Note,
   Offering,
   PublicUser,
@@ -25,6 +26,8 @@ import { RightNowCard } from './components/RightNowCard';
 import { Minimap } from './components/Minimap';
 import { SandboxModal } from './components/SandboxModal';
 import { WindowShelf } from './components/WindowShelf';
+import { LevelUpCelebration } from './components/LevelUpCelebration';
+import { celebrationCopy, nextCelebration, parseSeenCelebration, seenCelebrationKey } from './lib/celebration';
 import { selectWindows, windowShelfCountLabel } from './lib/window-shelf';
 import type { AimPreview, CameraMode, GazeMode, MinimapState } from './scene/WorldScene';
 import {
@@ -256,6 +259,7 @@ function ClearingScreen({
   const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   const [whatsNewUnseen, setWhatsNewUnseen] = useState(readWhatsNewUnseen);
   const [toast, setToast] = useState<string | null>(null);
+  const [celebration, setCelebration] = useState<GrowthCelebration | null>(null);
   const [clockNow, setClockNow] = useState(() => new Date());
 
   const live = useRef<LiveState>(new LiveState()).current;
@@ -274,6 +278,42 @@ function ClearingScreen({
   const gotSnapshot = useRef(false);
   const toastTimer = useRef<number | null>(null);
   const introShownFor = useRef<string | null>(null);
+  // Newest growth event this browser has seen, per clearing (mirrors localStorage).
+  const seenCelebration = useRef<{ key: string; id: number | null } | null>(null);
+
+  // Celebrate growth only when it happens while someone is watching: the first event a browser
+  // sees is a quiet baseline, so reloading never replays an old level-up. Meeting a resident
+  // before any growth stores a `0` baseline so their very first level-up still celebrates.
+  const acceptCelebration = useCallback((event: GrowthCelebration | null | undefined, hasCreature: boolean) => {
+    const key = seenCelebrationKey(slug ?? '');
+    if (seenCelebration.current?.key !== key) {
+      let stored: string | null = null;
+      try {
+        stored = window.localStorage.getItem(key);
+      } catch {
+        stored = null;
+      }
+      seenCelebration.current = { key, id: parseSeenCelebration(stored) };
+    }
+    const decision = nextCelebration(seenCelebration.current.id, event);
+    if (decision.kind === 'ignore' || !event) {
+      if (event || !hasCreature || seenCelebration.current.id !== null) return;
+      seenCelebration.current = { key, id: 0 };
+      try {
+        window.localStorage.setItem(key, '0');
+      } catch {
+        // In-memory baseline still covers this visit.
+      }
+      return;
+    }
+    seenCelebration.current = { key, id: event.id };
+    try {
+      window.localStorage.setItem(key, String(event.id));
+    } catch {
+      // Storage can be full or blocked; the in-memory ref still prevents repeats this visit.
+    }
+    if (decision.kind === 'celebrate') setCelebration(event);
+  }, [slug]);
 
   const notify = useCallback((message: string) => {
     setToast(message);
@@ -320,6 +360,7 @@ function ClearingScreen({
     setSelectedArtifactId(null);
     setSelectedCreationId(null);
     setWindowShelfOpen(false);
+    setCelebration(null);
     setArmedCreationId(null);
     setAimPreview(null);
     ownedCreationIds.current = new Set();
@@ -339,6 +380,7 @@ function ClearingScreen({
         gotSnapshot.current = true;
         if (data.position) live.setPosition(data.position);
         setSnapshot(data);
+        acceptCelebration(data.celebration, Boolean(data.creature));
       })
       .catch((error) => {
         if (cancelled) return;
@@ -347,7 +389,7 @@ function ClearingScreen({
     return () => {
       cancelled = true;
     };
-  }, [live, slug]);
+  }, [acceptCelebration, live, slug]);
 
   // Live WebSocket connection.
   useEffect(() => {
@@ -375,6 +417,7 @@ function ClearingScreen({
           };
         });
         if (message.data.position) live.setPosition(message.data.position);
+        acceptCelebration(message.data.celebration, Boolean(message.data.creature));
         return;
       }
       if (message.type === 'position') {
@@ -568,7 +611,7 @@ function ClearingScreen({
         // ignore
       }
     };
-  }, [live, gazeMode, slug]);
+  }, [acceptCelebration, live, gazeMode, slug]);
 
   useEffect(() => {
     const timer = window.setInterval(() => setClockNow(new Date()), 15_000);
@@ -2282,6 +2325,16 @@ function ClearingScreen({
             </button>
           </div>
         </div>
+      )}
+      <div className="levelup-live" role="status" aria-live="polite">
+        {celebration ? celebrationCopy(celebration, snapshot?.creature?.name ?? 'Resident').title : ''}
+      </div>
+      {celebration && (
+        <LevelUpCelebration
+          event={celebration}
+          name={snapshot?.creature?.name ?? 'Resident'}
+          onDone={() => setCelebration(null)}
+        />
       )}
       {toast && <Toast message={toast} raised={Boolean(armedCreation)} />}
     </div>

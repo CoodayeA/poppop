@@ -205,6 +205,40 @@ class ClearingAudio {
     overtone.stop(now + dur + 0.05);
   }
 
+  /** A soft rising pentatonic arpeggio for a level or stage gained. */
+  playLevelUp(): void {
+    if (!this.enabled) return;
+    this.ensureContext();
+    if (!this.ctx || !this.masterGain) return;
+    const start = this.ctx.currentTime;
+    const steps = [2, 4, 5, 7];
+    steps.forEach((step, i) => {
+      if (!this.ctx || !this.masterGain) return;
+      const freq = PENTATONIC_HZ[step];
+      const at = start + i * 0.09;
+      const dur = 0.9;
+      const osc = this.ctx.createOscillator();
+      const overtone = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      const overGain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq;
+      overtone.type = 'sine';
+      overtone.frequency.value = freq * 2.005;
+      overGain.gain.value = 0.12;
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      osc.connect(g);
+      overtone.connect(overGain).connect(g);
+      g.connect(this.masterGain);
+      osc.start(at);
+      overtone.start(at);
+      osc.stop(at + dur + 0.05);
+      overtone.stop(at + dur + 0.05);
+    });
+  }
+
   playPondPlop(): void {
     if (!this.enabled) return;
     this.ensureContext();
