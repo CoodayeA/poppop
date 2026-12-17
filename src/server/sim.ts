@@ -28,7 +28,7 @@ export function clamp(value: number, lo: number, hi: number): number {
 }
 
 function actLabel(act: ResolvedAct): string {
-  const placeName = act.place ? PLACES[act.place].name : 'the clearing';
+  const placeName = (act.place ? PLACES[act.place]?.name : undefined) ?? 'the clearing';
   switch (act.type) {
     case 'walk':
       return `wandering to ${placeName}`;
@@ -85,7 +85,7 @@ function targetPlaceFor(raw: RawAct, currentPlace: PlaceId, projects: Project[])
       return raw.at ?? null;
     case 'build': {
       const project = projects.find((p) => p.id === raw.project_id);
-      return project ? PROJECT_KINDS[project.kind].place : null;
+      return project ? (PROJECT_KINDS[project.kind]?.place ?? null) : null;
     }
     case 'write':
       return raw.at ?? null;
@@ -129,7 +129,8 @@ export function resolvePlan(rawActs: RawAct[], opts: ResolveOptions): ResolvedPl
   let cursor = startMs;
   let awakeMs = 0;
   const maxAwakeMs = opts.maxPlanSeconds * 1000;
-  let place = opts.currentPlace;
+  // A stale/unknown place (old DB row, renamed place) must not crash every lookup below.
+  let place: PlaceId = NAV_NODES[opts.currentPlace] && PLACES[opts.currentPlace] ? opts.currentPlace : 'hollow';
   const acts: ResolvedAct[] = [];
 
   const push = (act: Omit<ResolvedAct, 'label'>): void => {
@@ -231,7 +232,8 @@ export function resolvePlan(rawActs: RawAct[], opts: ResolveOptions): ResolvedPl
       continue;
     }
     const isGoTo = raw.type === 'go_to';
-    const target = targetPlaceFor(raw, place, opts.projects);
+    const wanted = targetPlaceFor(raw, place, opts.projects);
+    const target = wanted && PLACES[wanted] && NAV_NODES[wanted] ? wanted : null;
     if (raw.type === 'go_to' && !target) continue;
     if (raw.type === 'build' && !target) continue;
 

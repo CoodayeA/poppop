@@ -86,11 +86,11 @@ describe('home decorating', () => {
     expect(listHomeItems(db)).toHaveLength(MAX_HOME_ITEMS);
   });
 
-  it('accepts the decorate field from the model and rejects malformed references', () => {
+  it('accepts the decorate field from the model and drops malformed references', () => {
     const base = { mood: 'calm', thought: 'hm', plan: [{ type: 'idle' }] };
     expect(wakeResponseSchema.parse({ ...base, decorate: { action: 'place', item: 'find:v1:storm:1:storm_glass', spot: 'windowsill' } }).decorate)
       .toEqual({ action: 'place', item: 'find:v1:storm:1:storm_glass', spot: 'windowsill' });
-    expect(() => wakeResponseSchema.parse({ ...base, decorate: { action: 'place', item: 'drop table', spot: 'windowsill' } })).toThrow();
-    expect(() => wakeResponseSchema.parse({ ...base, decorate: { action: 'make', kind: 'throne', name: 'x', spot: 'roof' } })).toThrow();
+    expect(wakeResponseSchema.parse({ ...base, decorate: { action: 'place', item: 'drop table', spot: 'windowsill' } }).decorate).toBeUndefined();
+    expect(wakeResponseSchema.parse({ ...base, decorate: { action: 'make', kind: 'throne', name: 'x', spot: 'roof' } }).decorate).toBeUndefined();
   });
 });

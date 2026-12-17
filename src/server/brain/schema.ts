@@ -408,13 +408,16 @@ const researchRequestSchema = z
     message: 'research needs at least one of question, query, url, or source',
   });
 
-export const wakeResponseSchema = z.object({
+const MAX_WAKE_REPLIES = 3;
+const MAX_WAKE_MEMORIES = 3;
+
+const wakeObjectSchema = z.object({
   mood: clamped(40),
   thought: clamped(240),
   plan: z.array(rawActSchema).min(1).max(MAX_PLAN_ACTS),
-  memories: z.array(memoryDraftSchema).max(3).optional().default([]),
+  memories: z.array(memoryDraftSchema).max(MAX_WAKE_MEMORIES).optional().default([]),
   project: projectDraftSchema.nullable().optional(),
-  replies: z.array(replySchema).max(3).optional().default([]),
+  replies: z.array(replySchema).max(MAX_WAKE_REPLIES).optional().default([]),
   journal: z
     .object({ title: clamped(120), body: clamped(1400) })
     .nullable()
@@ -524,6 +527,142 @@ export const wakeResponseSchema = z.object({
     .nullable()
     .optional(),
 });
+
+/** Optional top-level wake blocks: a malformed one is dropped instead of failing the whole wake. */
+const OPTIONAL_WAKE_BLOCKS = [
+  'project',
+  'journal',
+  'atelier',
+  'research',
+  'core_proposal',
+  'social',
+  'world_edit',
+  'self_evolve',
+  'make',
+  'decorate',
+  'wonder',
+  'trade',
+  'village_work',
+  'sky',
+  'world_law',
+] as const satisfies readonly (keyof typeof wakeObjectSchema.shape)[];
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isPlaceId = (value: unknown): boolean =>
+  typeof value === 'string' && (PLACE_IDS as readonly string[]).includes(value);
+
+const isPositiveId = (value: unknown): boolean => {
+  if (value === null || value === undefined || typeof value === 'boolean' || value === '') return false;
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0;
+};
+
+const HEX_RE = /^#[0-9a-fA-F]{6}$/;
+
+/**
+ * Repairs the small, common slips models make in a single act (missing paint fields, unknown
+ * places, junk ids) and returns null when the act cannot be saved. Valid acts pass unchanged.
+ */
+function salvageAct(value: unknown): Record<string, unknown> | null {
+  if (!isRecord(value)) return null;
+  const act: Record<string, unknown> = { ...value };
+  if ('at' in act && act.at !== undefined && !isPlaceId(act.at)) delete act.at;
+  if ('duration' in act && act.duration !== undefined && !(typeof act.duration === 'number' && Number.isFinite(act.duration))) {
+    delete act.duration;
+  }
+  switch (act.type) {
+    case 'go_to':
+      if (!isPlaceId(act.place)) return null;
+      break;
+    case 'build':
+      if (!isPositiveId(act.project_id)) return null;
+      break;
+    case 'use_creation':
+      if (!isPositiveId(act.creation_id)) return null;
+      break;
+    case 'paint': {
+      if (typeof act.title !== 'string' || !act.title.trim()) act.title = 'A small painting';
+      const colors = Array.isArray(act.palette)
+        ? act.palette.filter((c): c is string => typeof c === 'string' && HEX_RE.test(c)).slice(0, 6)
+        : [];
+      act.palette = colors.length > 0 ? colors : [...DEFAULT_PALETTE];
+      if (!(PAINTING_STYLES as readonly unknown[]).includes(act.style)) act.style = 'meadow';
+      if (!(PAINTING_MOTIFS as readonly unknown[]).includes(act.motif)) act.motif = 'bloom';
+      if (act.seed !== undefined && !(typeof act.seed === 'number' && Number.isFinite(act.seed))) act.seed = 1;
+      if (act.caption !== undefined && typeof act.caption !== 'string') delete act.caption;
+      break;
+    }
+  }
+  return rawActSchema.safeParse(act).success ? act : null;
+}
+
+const keepValid = (items: unknown, schema: z.ZodType, max: number): unknown =>
+  Array.isArray(items) ? items.filter((item) => schema.safeParse(item).success).slice(0, max) : undefined;
+
+/** Short, model-text-free label for an act in salvage logs. */
+const actLabel = (value: unknown): string =>
+  isRecord(value) && typeof value.type === 'string' ? value.type.slice(0, 24) : typeof value;
+
+const droppedCount = (before: unknown, after: unknown): string | null => {
+  if (before === undefined) return null;
+  if (!Array.isArray(before)) return 'not a list';
+  const dropped = before.length - (Array.isArray(after) ? after.length : 0);
+  return dropped > 0 ? String(dropped) : null;
+};
+
+/**
+ * Salvages a model wake reply before strict validation: one malformed act, reply, memory or
+ * optional block is dropped (or repaired) instead of rejecting the whole wake. mood/thought and a
+ * non-empty plan array are still required, and a plan whose acts are all invalid is emptied so
+ * strict validation fails and LiveBrain's repair turn runs. Anything changed is logged once.
+ */
+function salvageWakeResponse(value: unknown): unknown {
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = { ...value };
+  const summary: Record<string, string> = {};
+  if (Array.isArray(out.plan) && out.plan.length > 0) {
+    const repaired: string[] = [];
+    const dropped: string[] = [];
+    const acts: Record<string, unknown>[] = [];
+    for (const raw of out.plan) {
+      const act = salvageAct(raw);
+      if (!act) dropped.push(actLabel(raw));
+      else {
+        if (JSON.stringify(act) !== JSON.stringify(raw)) repaired.push(actLabel(act));
+        acts.push(act);
+      }
+    }
+    out.plan = acts.slice(0, MAX_PLAN_ACTS);
+    if (repaired.length) summary.repaired_acts = repaired.join(',');
+    if (dropped.length) summary.dropped_acts = `${dropped.join(',')} (${dropped.length}/${(value.plan as unknown[]).length})`;
+    if (acts.length > MAX_PLAN_ACTS) summary.trimmed_acts = String(acts.length - MAX_PLAN_ACTS);
+  }
+  if ('replies' in out) {
+    out.replies = keepValid(out.replies, replySchema, MAX_WAKE_REPLIES);
+    const dropped = droppedCount(value.replies, out.replies);
+    if (dropped) summary.dropped_replies = dropped;
+  }
+  if ('memories' in out) {
+    out.memories = keepValid(out.memories, memoryDraftSchema, MAX_WAKE_MEMORIES);
+    const dropped = droppedCount(value.memories, out.memories);
+    if (dropped) summary.dropped_memories = dropped;
+  }
+  const droppedBlocks: string[] = [];
+  for (const key of OPTIONAL_WAKE_BLOCKS) {
+    if (out[key] === undefined || out[key] === null) continue;
+    if (!wakeObjectSchema.shape[key].safeParse(out[key]).success) {
+      delete out[key];
+      droppedBlocks.push(key);
+    }
+  }
+  if (droppedBlocks.length) summary.dropped_blocks = droppedBlocks.join(',');
+  if (Object.keys(summary).length > 0) console.warn('[poppop] wake response salvaged:', summary);
+  return out;
+}
+
+export const wakeResponseSchema = z.preprocess(salvageWakeResponse, wakeObjectSchema);
 
 export const reflectionResponseSchema = z.object({
   beliefs: z

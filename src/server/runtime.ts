@@ -1424,7 +1424,12 @@ export class Runtime {
     } catch (error) {
       if (!this.canFinishWake(pauseVersion)) return;
       this.failureCount += 1;
-      this.warn(`wake failed (${trigger}):`, errorMessage(error));
+      // Unexpected errors (TypeErrors etc.) carry a frame or two so they can be located from logs.
+      const where =
+        error instanceof Error && !(error instanceof BrainValidationError)
+          ? error.stack?.split('\n').slice(1, 3).map((line) => line.trim()).join(' | ')
+          : undefined;
+      this.warn(`wake failed (${trigger}):`, where ? `${errorMessage(error)} @ ${where}` : errorMessage(error));
       this.status = 'quiet';
       try {
         this.applyFallback(new Date());
@@ -2567,7 +2572,7 @@ export class Runtime {
       });
       const whereName = placement.anchor.freeCoords
         ? `world (${placement.anchor.offsetX}, ${placement.anchor.offsetY ?? 0}, ${placement.anchor.offsetZ})`
-        : `near ${PLACES[placement.anchor.place].name}`;
+        : `near ${PLACES[placement.anchor.place]?.name ?? 'the clearing'}`;
       repo.addEvent(this.db, {
         ts,
         kind: source === 'visitor' ? 'visitor_spawn' : 'creation_spawn',
@@ -3367,7 +3372,7 @@ export class Runtime {
   }
 
   getPlaceName(place: PlaceId | null): string | null {
-    return place ? PLACES[place].name : null;
+    return place ? (PLACES[place]?.name ?? null) : null;
   }
 }
 
