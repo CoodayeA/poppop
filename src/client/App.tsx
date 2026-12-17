@@ -875,6 +875,7 @@ function ClearingScreen({
   const watchers = snapshot?.watchers ?? 0;
   const otherVisitors = useMemo(() => visitors.filter((v) => v.id !== selfWispId), [visitors, selfWispId]);
   const watcherText = watcherSummary(otherVisitors, watchers);
+  const watcherCount = Math.max(watchers, otherVisitors.length + 1);
   const closeWatchers = useCallback(() => setWatchersOpen(false), []);
   const hasCreature = Boolean(creature);
   const canInteract = Boolean(snapshot && creature);
@@ -1829,17 +1830,19 @@ function ClearingScreen({
               aria-expanded={watchersOpen}
               aria-label={`${watcherText}. See who's here and wave.`}
             >
-              {otherVisitors.length > 0 ? (
+              <EyeIcon className="presence-eye" width={16} height={16} />
+              {otherVisitors.length > 0 && (
                 <span className="presence-dots" aria-hidden="true">
                   {otherVisitors.slice(0, 3).map((v) => (
                     <span key={v.id} className="watcher-dot" style={{ background: v.color }} />
                   ))}
                 </span>
-              ) : (
-                <EyeIcon width={16} height={16} />
               )}
               <span className="presence-text" aria-live="polite">{watcherText}</span>
-              <span className="presence-count" aria-hidden="true">{Math.max(watchers, otherVisitors.length + 1)}</span>
+              <span className="presence-count" aria-hidden="true">{watcherCount}</span>
+              <span className="presence-short" aria-hidden="true">
+                {watcherCount} watching
+              </span>
             </button>
             {selfTie && selfTie.interactionsCount > 0 && snapshot?.creature && (
               <span

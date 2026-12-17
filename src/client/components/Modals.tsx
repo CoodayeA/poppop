@@ -5,6 +5,7 @@ import { creationVerbs, describeCreationState } from '../../shared/interactive';
 import { BIOMES, MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS, PLACES, SKETCH_COLORS, type OfferingId } from '../../shared/catalog';
 import { deleteCreation, editCreation, endBenchSession, interactCreation, postNote, postOffering, remixCreation, sendBenchMessage } from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
+import { useMoreBelow } from '../lib/scroll-fade';
 import { BenchIcon, CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
 import { APP_VERSION, CHANGELOG } from '../../shared/changelog';
 
@@ -15,9 +16,10 @@ interface ModalProps {
   wide?: boolean;
   /** Bottom sheet on phones, centered card on wider screens. */
   sheet?: boolean;
+  className?: string;
 }
 
-export function Modal({ children, onClose, labelledBy, wide, sheet }: ModalProps) {
+export function Modal({ children, onClose, labelledBy, wide, sheet, className }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -53,7 +55,7 @@ export function Modal({ children, onClose, labelledBy, wide, sheet }: ModalProps
     >
       <div
         ref={dialogRef}
-        className={`modal${wide ? ' modal-wide' : ''}${sheet ? ' modal-sheet' : ''}`}
+        className={`modal${wide ? ' modal-wide' : ''}${sheet ? ' modal-sheet' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={labelledBy}
@@ -75,38 +77,51 @@ function formatReleaseDate(isoDate: string): string {
 }
 
 export function WhatsNewModal({ onClose }: { onClose: () => void }) {
+  // Only the release list scrolls; a fade at its foot shows while there's more below.
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const moreBelow = useMoreBelow(scrollRef);
+
   return (
-    <Modal onClose={onClose} labelledBy="whats-new-title" sheet>
-      <p className="kicker">Release notes</p>
-      <h2 id="whats-new-title" className="modal-title">
-        What’s new
-      </h2>
-      <div className="whats-new-list">
-        {CHANGELOG.map((entry) => (
-          <section key={entry.version} className="whats-new-entry" aria-labelledby={`whats-new-${entry.version}`}>
-            <header className="whats-new-entry-head">
-              <span className="whats-new-version">v{entry.version}</span>
-              <time className="whats-new-date" dateTime={entry.date}>
-                {formatReleaseDate(entry.date)}
-              </time>
-            </header>
-            <h3 id={`whats-new-${entry.version}`} className="whats-new-entry-title">
-              {entry.title}
-            </h3>
-            {entry.sections.map((section) => (
-              <div key={section.label} className={`whats-new-section whats-new-${section.label.toLowerCase()}`}>
-                <h4 className="whats-new-label">{section.label}</h4>
-                <ul>
-                  {section.items.map((item) => (
-                    <li key={item}>{item}</li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-          </section>
-        ))}
+    <Modal onClose={onClose} labelledBy="whats-new-title" sheet className="whats-new-modal">
+      <header className="whats-new-head">
+        <p className="kicker">Release notes</p>
+        <h2 id="whats-new-title" className="modal-title">
+          What’s new
+        </h2>
+      </header>
+      <div
+        ref={scrollRef}
+        className={`whats-new-scroll scroll-fade${moreBelow ? ' more-below' : ''}`}
+        tabIndex={0}
+        aria-label="Release notes"
+      >
+        <div className="whats-new-list">
+          {CHANGELOG.map((entry) => (
+            <section key={entry.version} className="whats-new-entry" aria-labelledby={`whats-new-${entry.version}`}>
+              <header className="whats-new-entry-head">
+                <span className="whats-new-version">v{entry.version}</span>
+                <time className="whats-new-date" dateTime={entry.date}>
+                  {formatReleaseDate(entry.date)}
+                </time>
+              </header>
+              <h3 id={`whats-new-${entry.version}`} className="whats-new-entry-title">
+                {entry.title}
+              </h3>
+              {entry.sections.map((section) => (
+                <div key={section.label} className={`whats-new-section whats-new-${section.label.toLowerCase()}`}>
+                  <h4 className="whats-new-label">{section.label}</h4>
+                  <ul>
+                    {section.items.map((item) => (
+                      <li key={item}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
+        <p className="whats-new-footer">You’re on v{APP_VERSION}</p>
       </div>
-      <p className="whats-new-footer">You’re on v{APP_VERSION}</p>
     </Modal>
   );
 }

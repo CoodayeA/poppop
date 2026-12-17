@@ -23,7 +23,10 @@ export function NeedsBar({ snapshot }: { snapshot: WorldSnapshot | null }) {
     >
       {entries.map((entry) => (
         <div key={entry.name} className={`needs-row${entry.isPrimary ? ' primary' : ' secondary'}`}>
-          <span className="needs-who">{entry.name}</span>
+          <span className="needs-who">
+            <span className="needs-who-name">{entry.name}</span>
+            {!entry.isPrimary && <span className="needs-who-role">companion</span>}
+          </span>
           <div className="needs-meters">
             {METERS.map((m) => {
               const val = entry.needs[m.key];
