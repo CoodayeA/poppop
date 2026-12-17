@@ -486,6 +486,8 @@ export interface CreationAnchor {
   offsetY?: number;
   offsetZ: number;
   freeCoords?: boolean;
+  /** Facing in radians, (-PI, PI]. Absent = legacy facing (face the centre, or authored axes if free). */
+  yaw?: number;
 }
 
 export interface ObjectShapeSpec {

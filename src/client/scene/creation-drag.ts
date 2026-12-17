@@ -41,14 +41,27 @@ export function dragDropPoint(hit: GroundPoint, grabOffset: GroundPoint): Ground
   return clampDropPoint({ x: hit.x + grabOffset.x, z: hit.z + grabOffset.z });
 }
 
-/** The anchor a dropped creation ends up with (mirrors the server's worldX/worldZ edit). */
-export function movedAnchor(anchor: CreationAnchor, drop: GroundPoint): CreationAnchor {
-  return { ...anchor, freeCoords: true, offsetX: drop.x, offsetZ: drop.z };
+/** Wrap a yaw into (-PI, PI], rounded to 3 decimals (mirrors the server); non-finite -> undefined. */
+export function normalizeYaw(yaw: number | undefined): number | undefined {
+  if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return undefined;
+  const turn = Math.PI * 2;
+  let wrapped = yaw - turn * Math.floor(yaw / turn);
+  if (wrapped > Math.PI) wrapped -= turn;
+  const rounded = Math.round(wrapped * 1000) / 1000;
+  if (rounded <= -Math.PI) return Math.round((rounded + turn) * 1000) / 1000;
+  return rounded === 0 ? 0 : rounded;
 }
 
-/** PATCH body for a drop. */
-export function movePatch(drop: GroundPoint): { worldX: number; worldZ: number } {
-  return { worldX: drop.x, worldZ: drop.z };
+/** The anchor a dropped creation ends up with (mirrors the server's worldX/worldZ edit). */
+export function movedAnchor(anchor: CreationAnchor, drop: GroundPoint, yaw?: number): CreationAnchor {
+  const moved: CreationAnchor = { ...anchor, freeCoords: true, offsetX: drop.x, offsetZ: drop.z };
+  const facing = normalizeYaw(yaw);
+  return facing === undefined ? moved : { ...moved, yaw: facing };
+}
+
+/** PATCH body for a drop, carrying the facing the piece was dropped with. */
+export function movePatch(drop: GroundPoint, yaw?: number): { worldX: number; worldZ: number; yaw?: number } {
+  return typeof yaw === 'number' && Number.isFinite(yaw) ? { worldX: drop.x, worldZ: drop.z, yaw } : { worldX: drop.x, worldZ: drop.z };
 }
 
 /** True when a drop is far enough from where the carry started to count as a move. */
@@ -66,13 +79,14 @@ export function faceCenterYaw(x: number, z: number): number {
 
 /**
  * Yaw a creation renders with. Web frames always face the clearing from wherever they stand;
- * place-anchored objects face it too, free-coord builds keep authored axes. `kept` is a yaw the
- * scene carried through a drag (a place-anchored piece dropped somewhere becomes free-coord, and
- * shouldn't swing to its authored axes). The anchor has no yaw column, so `kept` lasts the session.
+ * place-anchored objects face it too, free-coord builds keep authored axes. A stored `anchor.yaw`
+ * (saved with a drop) wins, so a reload restores it. `kept` is the yaw the scene carried through a
+ * drag this session, used until the saved anchor shows up.
  */
 export function creationYaw(creation: Pick<Creation, 'kind' | 'anchor'>, kept?: number): number {
   const { x, z } = anchorWorldPosition(creation.anchor);
   if (creation.kind === 'web') return faceCenterYaw(x, z);
+  if (typeof creation.anchor.yaw === 'number') return creation.anchor.yaw;
   if (kept !== undefined) return kept;
   return creation.anchor.freeCoords ? 0 : faceCenterYaw(x, z);
 }

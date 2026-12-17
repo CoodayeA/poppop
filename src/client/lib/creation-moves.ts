@@ -7,6 +7,8 @@ import { movedAnchor, type GroundPoint } from '../scene/creation-drag';
  */
 export interface PendingMove {
   drop: GroundPoint;
+  /** Facing the piece was dropped with (radians). */
+  yaw?: number;
   token: number;
   /** Version the PATCH returned; null while the request is in flight. */
   savedVersion: number | null;
@@ -24,7 +26,7 @@ export function overlayPendingMoves(creations: Creation[], pending: PendingMoves
       pending.delete(creation.id);
       return creation;
     }
-    return { ...creation, anchor: movedAnchor(creation.anchor, move.drop) };
+    return { ...creation, anchor: movedAnchor(creation.anchor, move.drop, move.yaw) };
   });
 }
 

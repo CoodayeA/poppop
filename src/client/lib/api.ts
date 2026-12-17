@@ -273,10 +273,12 @@ export interface CreationEditPayload {
     offsetY?: number;
     offsetZ?: number;
     freeCoords?: boolean;
+    yaw?: number;
   };
   worldX?: number;
   worldY?: number;
   worldZ?: number;
+  yaw?: number;
   spec?: ObjectCreationSpec;
   traits?: unknown;
   parts?: unknown;

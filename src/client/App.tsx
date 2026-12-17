@@ -672,7 +672,7 @@ function ClearingScreen({
   // snapshot up front (that would rebuild every creation twice). Resolves false when the scene
   // should snap the mesh back to the snapshot's position.
   const handleMoveCreation = useCallback(
-    (id: number, drop: GroundPoint): boolean | Promise<boolean> => {
+    (id: number, drop: GroundPoint, yaw?: number): boolean | Promise<boolean> => {
       const creation = snapshotRef.current?.creations.find((item) => item.id === id);
       if (!creation) return false;
       if (creation.canEdit !== true) {
@@ -681,8 +681,8 @@ function ClearingScreen({
       }
       const previousAnchor = creation.anchor;
       const token = ++moveToken.current;
-      pendingMoves.current.set(id, { drop, token, savedVersion: null });
-      return editCreation(id, movePatch(drop), slug).then(
+      pendingMoves.current.set(id, { drop, yaw, token, savedVersion: null });
+      return editCreation(id, movePatch(drop, yaw), slug).then(
         (updated) => {
           const current = snapshotRef.current?.creations.find((item) => item.id === id);
           if (!settleMoveSuccess(pendingMoves.current, id, token, updated.version, current?.version)) return true;

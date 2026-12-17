@@ -817,6 +817,9 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE creations ADD COLUMN behavior_version INTEGER NOT NULL DEFAULT 0;
   `,
+  `
+  ALTER TABLE creations ADD COLUMN anchor_yaw REAL;
+  `,
 ];
 
 /**
