@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 
+/** Largest span (units) an object creation is drawn at; bigger works are scaled down to fit the clearing. */
+export const VISUAL_MAX_SPAN = 22;
+
+/** Uniform scale that brings a creation's largest dimension within VISUAL_MAX_SPAN (1 when it already fits). */
+export function visualSpanScale(maxDim: number): number {
+  return Number.isFinite(maxDim) && maxDim > VISUAL_MAX_SPAN ? VISUAL_MAX_SPAN / maxDim : 1;
+}
+
 export function mulberry32(seed: number): () => number {
   let a = (Math.abs(Math.floor(seed)) % 0xffffffff) || 1;
   return () => {

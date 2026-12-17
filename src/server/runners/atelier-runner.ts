@@ -4,6 +4,7 @@ import * as repo from '../repo';
 import { errorMessage } from '../brain/errors';
 import { placeDisplayName, validateCreation } from '../atelier';
 import { resolveCreationBehavior } from '../creation-runtime';
+import { creationFootprintRadius, findFreePlacement, occupiedAt } from '../placement';
 import { awardSkills } from '../growth';
 import {
   MAX_ACTIVE_CREATIONS,
@@ -11,6 +12,7 @@ import {
   MAX_WORLD_COORD,
   MAX_WORLD_Y,
   MIN_WORLD_Y,
+  PLACES,
   type CreationKind,
   type PlaceId,
 } from '../../shared/catalog';
@@ -397,6 +399,16 @@ export class AtelierRunner {
       collider: ('collider' in checked ? checked.collider : undefined) ?? existing?.collider ?? null,
       state: existing?.state ?? null,
     });
+    if (!existing && !freeCoords) {
+      // New anchored works get room around their landmark instead of stacking on the model's offset.
+      const neighbours = occupiedAt(repo.listCreationRecords(this.deps.db, { limit: 200 }), place);
+      const spot = findFreePlacement(neighbours, { x: offsetX, z: offsetZ }, creationFootprintRadius({ kind, data: checked.data }), 16, {
+        base: PLACES[place].feature,
+        landRadius: repo.getWorldState(this.deps.db).landRadius,
+      });
+      offsetX = spot.x;
+      offsetZ = spot.z;
+    }
     try {
       saved = transactional(this.deps.db, () => {
         const description = existing ? existing.description : idea;

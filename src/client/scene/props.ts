@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import type { Artifact, Creation, Note, ObjectCreationSpec, Offering, Project } from '../../shared/types';
 import type { ProjectileSpec } from '../../shared/interactive';
 import { OFFERINGS, PLACES, PROJECT_KINDS, type PlaceId } from '../../shared/catalog';
-import { canvasTexture, flatStandard, mulberry32, pick } from './utils';
+import { canvasTexture, flatStandard, mulberry32, pick, visualSpanScale } from './utils';
 import { anchorWorldPosition, creationYaw } from './creation-drag';
 
 const gltfLoader = new GLTFLoader();
@@ -855,7 +855,8 @@ function buildObjectCreation(spec: ObjectCreationSpec, creation: Creation, anima
   if (!box.isEmpty()) {
     const size = box.getSize(new THREE.Vector3());
     const maxDim = Math.max(size.x, size.y, size.z);
-    if (maxDim > 34) inner.scale.setScalar(34 / maxDim);
+    const spanScale = visualSpanScale(maxDim);
+    if (spanScale < 1) inner.scale.setScalar(spanScale);
     const fitted = new THREE.Box3().setFromObject(inner);
     const hasFloaty = spec.shapes.some((s) => s.animation === 'float' || s.animation === 'orbit');
     if (!hasFloaty) {

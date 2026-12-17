@@ -96,7 +96,9 @@ describe('atelier build prompts encourage ambition', () => {
 
   it('object prompt carries the great-works scale reference', () => {
     const { system } = buildCreationPrompts(base);
-    expect(system).toContain('great works (towers, ships, halls, monuments, world-trees) 20-40 units tall');
+    expect(system).toContain('great works (towers, ships, halls, monuments, world-trees) 12-24 units tall');
+    expect(system).toContain('Pieces taller than ~22 units are scaled down gently when hung');
+    expect(system).not.toContain('20-40 units tall');
     expect(system).not.toContain('a garden trinket is usually 1-3 units tall');
   });
 
