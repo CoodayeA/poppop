@@ -48,7 +48,8 @@ import { APP_VERSION } from '../shared/changelog';
 import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorldLoading } from './components/WorldLoading';
-import { BenchIcon, BookIcon, ChevronIcon, ChimeIcon, DoorIcon, EyeIcon, FollowIcon, GiftIcon, LanternIcon, LeafMark, MoonIcon, NoteIcon, PondIcon, SoundOffIcon, SoundOnIcon, SparkleIcon, SunIcon, WandIcon, WindowIcon } from './components/Icons';
+import { BenchIcon, BookIcon, CameraIcon, ChevronIcon, ChimeIcon, DoorIcon, EggIcon, EyeIcon, FollowIcon, FriendsIcon, GearIcon, GiftIcon, LanternIcon, LeafMark, MeadowIcon, MenuIcon, MoonIcon, NoteIcon, PondIcon, SoundOffIcon, SoundOnIcon, SparkleIcon, SunIcon, UserIcon, WalkIcon, WandIcon, WindowIcon } from './components/Icons';
+import { PHONE_THOUGHT_LINGER_MS, activeDockTab, isFreshThought, speechPreview } from './lib/phone-chrome';
 import { LiveState } from './lib/live';
 import { PLACES } from '../shared/catalog';
 import { recordSighting } from './lib/sightings';
@@ -163,6 +164,11 @@ function ClearingScreen({
   const [activeTab, setActiveTab] = useState<PanelTab>('mind');
   const [panelOpen, setPanelOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  // Phone chrome: the slim top bar's status sheet and menu sheet, and the speech card above the dock.
+  const [statusSheetOpen, setStatusSheetOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [speechId, setSpeechId] = useState<number | null>(null);
+  const [speechExpanded, setSpeechExpanded] = useState(false);
   const [cardExpanded, setCardExpanded] = useState(() => !(typeof window !== 'undefined' && (window.matchMedia?.('(max-width: 720px)').matches ?? false)));
   const [insideHome, setInsideHome] = useState(false);
   const [leaveHomeSeq, setLeaveHomeSeq] = useState(0);
@@ -963,6 +969,16 @@ function ClearingScreen({
   const watchers = snapshot?.watchers ?? 0;
   const otherVisitors = useMemo(() => visitors.filter((v) => v.id !== selfWispId), [visitors, selfWispId]);
   const watcherText = watcherSummary(otherVisitors, watchers);
+
+  // A fresh thought shows as the phone speech card for a little while (desktop keeps the floating bubble).
+  const lastThought = snapshot?.lastThought ?? null;
+  useEffect(() => {
+    if (showIntro || !lastThought || !isFreshThought(lastThought.createdAt, Date.now())) return;
+    setSpeechId(lastThought.id);
+    setSpeechExpanded(false);
+    const timer = window.setTimeout(() => setSpeechId((id) => (id === lastThought.id ? null : id)), PHONE_THOUGHT_LINGER_MS);
+    return () => window.clearTimeout(timer);
+  }, [lastThought?.id, showIntro]);
   const watcherCount = Math.max(watchers, otherVisitors.length + 1);
   const closeWatchers = useCallback(() => setWatchersOpen(false), []);
   const hasCreature = Boolean(creature);
@@ -1306,6 +1322,14 @@ function ClearingScreen({
         },
       ]
     : [];
+  const dockTab = activeDockTab({
+    panelOpen,
+    moreOpen,
+    noteOpen,
+    spawnOpen: spawnOpen || spawnPicking,
+    moreChildOpen: offeringOpen || wishOpen || sandboxOpen || windowShelfOpen || Boolean(benchModalSession),
+  });
+  const speechThought = speechId !== null && lastThought?.id === speechId ? lastThought : null;
 
   return (
     <div
@@ -1525,6 +1549,37 @@ function ClearingScreen({
             </button>
           )}
         </nav>
+      )}
+
+      {snapshot && !activeDream && !gazeMode && (
+        <div className="phone-topbar" role="banner">
+          <button
+            type="button"
+            className="status-chip"
+            onClick={() => setStatusSheetOpen(true)}
+            aria-haspopup="dialog"
+            aria-label={creature ? `${creature.name}: ${activityText(snapshot)}. Show details.` : 'Show clearing details'}
+          >
+            <LeafMark className="status-chip-leaf" width={16} height={16} />
+            <span className="status-chip-name">{creature?.name ?? snapshot.siteName}</span>
+            <span
+              className={`pulse status-chip-pulse${snapshot.status === 'quiet' || snapshot.status === 'resting' ? ' dim' : ''}`}
+              aria-hidden="true"
+            />
+            <span className="status-chip-text">{creature ? capitalize(activityText(snapshot)) : 'something is stirring…'}</span>
+            <ChevronIcon className="status-chip-chevron" width={14} height={14} />
+          </button>
+          <button
+            type="button"
+            className="mobile-menu-btn"
+            onClick={() => setMenuOpen(true)}
+            aria-haspopup="dialog"
+            aria-label="Open menu"
+          >
+            <MenuIcon width={20} height={20} />
+            {(whatsNewUnseen || pendingRequestsCount > 0) && <span className="whats-new-dot mobile-menu-dot" aria-hidden="true" />}
+          </button>
+        </div>
       )}
 
       {snapshot && !activeDream && (
@@ -1769,8 +1824,10 @@ function ClearingScreen({
               setCameraMode((m) => (m === 'orbit' ? 'walk' : 'orbit'));
             }}
             title="Switch between First-Person Walk Mode and God View (Tab)"
+            aria-label={cameraMode === 'walk' ? 'Exit walk mode' : 'Walk inside the clearing'}
           >
-            {cameraMode === 'walk' ? 'Exit walk' : 'Walk inside'}
+            <WalkIcon className="tool-icon" width={18} height={18} />
+            <span className="tool-label">{cameraMode === 'walk' ? 'Exit walk' : 'Walk inside'}</span>
           </button>
           <div className="view-popover-anchor">
             <button
@@ -1778,8 +1835,10 @@ function ClearingScreen({
               className={`tool-button${viewMenuOpen ? ' active' : ''}`}
               onClick={() => setViewMenuOpen((v) => !v)}
               aria-expanded={viewMenuOpen}
+              aria-label="View and camera options"
             >
-              View ▾
+              <CameraIcon className="tool-icon" width={18} height={18} />
+              <span className="tool-label">View ▾</span>
             </button>
             {viewMenuOpen && (
               <div className="view-popover" role="menu">
@@ -1922,18 +1981,25 @@ function ClearingScreen({
               <button
                 key={action.id}
                 type="button"
-                className={`btn ${action.tone === 'primary' ? 'btn-primary' : 'btn-paper'}${action.primary ? ' dock-primary' : ' dock-secondary'}${action.className ? ` ${action.className}` : ''}`}
+                className={`btn ${action.tone === 'primary' ? 'btn-primary' : 'btn-paper'}${action.primary ? ' dock-primary' : ' dock-secondary'}${action.className ? ` ${action.className}` : ''}${dockTab === action.id ? ' is-active' : ''}`}
                 onClick={action.onClick}
                 disabled={action.disabled}
                 title={action.title}
                 aria-pressed={action.id === 'sound' ? action.pressed : undefined}
+                aria-current={dockTab === action.id ? 'true' : undefined}
               >
                 {action.icon}
                 <span className="label-full">{action.label}</span>
                 <span className="label-short">{action.short}</span>
               </button>
             ))}
-            <button type="button" className="btn btn-paper dock-more" onClick={() => setMoreOpen(true)} title="More actions">
+            <button
+              type="button"
+              className={`btn btn-paper dock-more${dockTab === 'more' ? ' is-active' : ''}`}
+              onClick={() => setMoreOpen(true)}
+              title="More actions"
+              aria-current={dockTab === 'more' ? 'true' : undefined}
+            >
               <SparkleIcon width={16} height={16} />
               {whatsNewUnseen && <span className="whats-new-dot dock-more-dot" aria-label="(something new)" />}
               <span className="label-full">More</span>
@@ -1977,6 +2043,194 @@ function ClearingScreen({
             )}
           </div>
         </div>
+      )}
+
+      {speechThought && snapshot && hasCreature && !panelOpen && !insideHome && !activeDream && !gazeMode && cameraMode === 'orbit' && (
+        <div className={`phone-speech${speechExpanded ? ' expanded' : ''}`} role="status" aria-live="polite">
+          <button
+            type="button"
+            className="phone-speech-body"
+            onClick={() => setSpeechExpanded((v) => !v)}
+            aria-expanded={speechExpanded}
+            aria-label={`${creature?.name ?? 'The resident'} thinks: ${speechThought.body}`}
+          >
+            <span className="phone-speech-leaf" aria-hidden="true">
+              <LeafMark width={14} height={14} />
+            </span>
+            <span className="phone-speech-text">
+              <span className="phone-speech-who">{creature?.name} thinks</span>
+              <span className="phone-speech-words">“{speechExpanded ? speechThought.body.trim() : speechPreview(speechThought.body)}”</span>
+            </span>
+          </button>
+          <button type="button" className="phone-speech-close" onClick={() => setSpeechId(null)} aria-label="Dismiss thought">
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+      )}
+
+      {statusSheetOpen && snapshot && !activeDream && (
+        <Modal onClose={() => setStatusSheetOpen(false)} labelledBy="status-sheet-title" sheet className="status-sheet">
+          <p className="kicker status-sheet-kicker">
+            <LeafMark width={14} height={14} />
+            {snapshot.siteName}
+            <span className="status-sheet-slug">{slug ? `/c/${slug}` : 'a small world'}</span>
+          </p>
+          <h2 id="status-sheet-title" className="status-sheet-name">
+            {creature?.name ?? 'Something is stirring'}
+            {creature && <span className="status-sheet-species">the {creature.species}</span>}
+          </h2>
+          {creature && (
+            <>
+              <p className="status-sheet-activity">
+                <span className={`pulse${snapshot.status === 'quiet' || snapshot.status === 'resting' ? ' dim' : ''}`} aria-hidden="true" />
+                {capitalize(activityText(snapshot))}
+              </p>
+              <p className="status-sheet-meta">
+                <span>{snapshot.mood ? `feeling ${snapshot.mood}` : 'settling in'}</span>
+                <span className="status-sheet-meta-time">
+                  {phase === 'night' ? <MoonIcon width={13} height={13} /> : <SunIcon width={13} height={13} />}
+                  {phaseLabel(phase)} {clockLabel}
+                </span>
+                {snapshot.growth && (
+                  <span className="growth-chip">
+                    Level {snapshot.growth.level} · {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
+                  </span>
+                )}
+              </p>
+              {!insideHome && (
+                <RightNowCard
+                  snapshot={snapshot}
+                  onOpenDiary={() => {
+                    setStatusSheetOpen(false);
+                    setActiveTab('journal');
+                    setPanelOpen(true);
+                  }}
+                  onEnterDream={
+                    snapshot.status === 'sleeping' && snapshot.dreams?.active
+                      ? () => {
+                          setStatusSheetOpen(false);
+                          openDream(snapshot.dreams!.active!);
+                        }
+                      : undefined
+                  }
+                />
+              )}
+              <div className="status-sheet-actions">
+                <button
+                  type="button"
+                  className="btn btn-paper"
+                  onClick={() => {
+                    setStatusSheetOpen(false);
+                    setActiveTab('mind');
+                    setPanelOpen(true);
+                  }}
+                >
+                  <BookIcon width={16} height={16} />
+                  Field notes
+                </button>
+                {!insideHome && (
+                  <button
+                    type="button"
+                    className="btn btn-paper"
+                    onClick={() => {
+                      setStatusSheetOpen(false);
+                      setFollow(true);
+                    }}
+                  >
+                    <FollowIcon width={16} height={16} />
+                    Follow {creature.name}
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+          {!connected && snapshot.status !== 'genesis' && <p className="offline-line">reconnecting to the clearing…</p>}
+          <button
+            type="button"
+            className="status-sheet-watchers"
+            data-watchers-trigger
+            onClick={() => {
+              setStatusSheetOpen(false);
+              setWatchersOpen(true);
+            }}
+          >
+            <EyeIcon width={14} height={14} />
+            <span>{watcherText}</span>
+            <span className="more-sheet-watchers-cta">See who’s here</span>
+          </button>
+        </Modal>
+      )}
+
+      {menuOpen && snapshot && !activeDream && (
+        <Modal onClose={() => setMenuOpen(false)} labelledBy="phone-menu-title" sheet className="phone-menu-sheet">
+          <p className="kicker">{snapshot.siteName}</p>
+          <h2 id="phone-menu-title" className="modal-title">
+            Menu
+          </h2>
+          {effectiveDeploymentMode === 'multi' && (
+            <div className="more-sheet-list phone-menu-group" role="group" aria-label="Go to">
+              <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); navigate('/meadow'); }}>
+                <MeadowIcon width={16} height={16} />
+                <span className="more-sheet-label">Meadow</span>
+                <span className="more-sheet-hint">every clearing</span>
+              </button>
+              <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); navigate('/friends'); }}>
+                <FriendsIcon width={16} height={16} />
+                <span className="more-sheet-label">
+                  Friends
+                  {pendingRequestsCount > 0 && <span className="nav-badge alert">{pendingRequestsCount}</span>}
+                </span>
+                {friendsCount > 0 && <span className="more-sheet-hint">{friendsCount} online</span>}
+              </button>
+              <button type="button" className="btn btn-paper more-sheet-item phone-menu-accent" onClick={() => { setMenuOpen(false); navigate('/hatch'); }}>
+                <EggIcon width={16} height={16} />
+                <span className="more-sheet-label">Hatch yours</span>
+              </button>
+              {snapshot.isOwner && clearingSlug && (
+                <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); navigate(`/c/${clearingSlug}/settings`); }}>
+                  <GearIcon width={16} height={16} />
+                  <span className="more-sheet-label">Settings</span>
+                </button>
+              )}
+              {user ? (
+                <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); onLogout(); }}>
+                  <UserIcon width={16} height={16} />
+                  <span className="more-sheet-label">Sign out</span>
+                  <span className="more-sheet-hint">{user.displayName}</span>
+                </button>
+              ) : (
+                <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); onOpenAuth('login'); }}>
+                  <UserIcon width={16} height={16} />
+                  <span className="more-sheet-label">Sign in</span>
+                </button>
+              )}
+            </div>
+          )}
+          <div className="more-sheet-list phone-menu-group" role="group" aria-label="In this clearing">
+            {hasCreature && (
+              <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); setPanelOpen(true); }}>
+                <BookIcon width={16} height={16} />
+                <span className="more-sheet-label">Field notes</span>
+                <span className="more-sheet-hint">mind, journal, projects</span>
+              </button>
+            )}
+            {windows.length > 0 && (
+              <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); setWindowShelfOpen(true); }}>
+                <WindowIcon width={16} height={16} />
+                <span className="more-sheet-label">The Window Shelf</span>
+                <span className="more-sheet-hint">{windowShelfCountLabel(windows.length)}</span>
+              </button>
+            )}
+            <button type="button" className="btn btn-paper more-sheet-item" onClick={() => { setMenuOpen(false); openWhatsNew(); }}>
+              <SparkleIcon width={16} height={16} />
+              <span className="more-sheet-label">
+                What’s new
+                {whatsNewUnseen && <span className="whats-new-dot" aria-label="(new)" />}
+              </span>
+              <span className="more-sheet-hint">v{APP_VERSION}</span>
+            </button>
+          </div>
+        </Modal>
       )}
 
       {watchersOpen && snapshot && !activeDream && !gazeMode && (

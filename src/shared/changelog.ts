@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.17.0';
+export const APP_VERSION = '0.18.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,27 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.18.0',
+    date: '2026-12-17',
+    title: 'A phone-first clearing',
+    sections: [
+      {
+        label: 'Improved',
+        items: [
+          'Phones got a real overhaul: a slim opaque top bar and compact bottom nav give the world most of the screen back, with clear selected states and 44px touch targets.',
+          'Portrait framing now centres the resident with the camera tuned for phones, and the speech appears as a tidy card instead of floating over the scene.',
+          'Walk inside and View moved into neat icon buttons; sheets, tabs and modals fit cleanly down to 320px wide with their own scrolling and safe areas.',
+        ],
+      },
+      {
+        label: 'Fixed',
+        items: [
+          'Blank signboards and kiosk panels now show warm little painted signs, and the SidePanel tab strip no longer overflows the page.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.17.0',
     date: '2026-12-17',

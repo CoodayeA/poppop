@@ -211,3 +211,74 @@ export function WindowIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function WalkIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <circle cx="13" cy="4.6" r="1.8" stroke="currentColor" strokeWidth="1.5" />
+      <path d="m9.2 20.5 2.3-5.2 2.6 2.1v3.1M11.5 15.3l.9-4.7m0 0-3.4 1.6-1 3M12.4 10.6l2.2 2.6 2.9.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function CameraIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M4.5 8.5A1.5 1.5 0 0 1 6 7h2.2l1.3-2h5l1.3 2H18a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 18 19H6a1.5 1.5 0 0 1-1.5-1.5v-9Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <circle cx="12" cy="12.8" r="3.3" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  );
+}
+
+export function MenuIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M5 7.5h14M5 12h14M5 16.5h14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function MeadowIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M3.5 18.5h17M6 18.5c0-3 1-5.5 2.5-7M12 18.5V9.5M18 18.5c0-3-1-5.5-2.5-7M12 9.5c-1.6-1-2.4-2.4-2.2-4.3 1.8.1 3 1.1 3.4 2.7M12 9.5c1.6-1 2.4-2.4 2.2-4.3-1.8.1-3 1.1-3.4 2.7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function FriendsIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <circle cx="9" cy="9" r="3.2" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="16.5" cy="10" r="2.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M3.5 19c.7-3 2.8-4.7 5.5-4.7s4.8 1.7 5.5 4.7M14.6 14.6c.6-.2 1.2-.3 1.9-.3 2.2 0 3.8 1.4 4.4 3.9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function EggIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <path d="M12 3.5c3.3 0 6 5.2 6 9.3a6 6 0 0 1-12 0c0-4.1 2.7-9.3 6-9.3Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="m8.5 13 1.8 1.5 1.7-1.5 1.7 1.5 1.8-1.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+export function UserIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <circle cx="12" cy="8.5" r="3.6" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M5 19.5c.8-3.3 3.6-5.2 7-5.2s6.2 1.9 7 5.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function GearIcon(props: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" {...props}>
+      <circle cx="12" cy="12" r="3" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M12 3.5v2.2M12 18.3v2.2M20.5 12h-2.2M5.7 12H3.5M18 6l-1.6 1.6M7.6 16.4 6 18M18 18l-1.6-1.6M7.6 7.6 6 6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
