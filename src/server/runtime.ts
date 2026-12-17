@@ -699,6 +699,7 @@ export class Runtime {
     this.popShotTimers.clear();
     this.popPlays.clear();
     this.creationWorld.stop();
+    this.atelierRunner.stop();
     void this.gazeRunner.close();
   }
 

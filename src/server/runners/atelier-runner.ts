@@ -15,7 +15,24 @@ import {
   type PlaceId,
 } from '../../shared/catalog';
 import type { AtelierRequest, BrainUsage, LiveAtelierState } from '../../shared/types';
+import type { BudgetCheck, BudgetReason } from '../budget';
 import type { RunnerDeps } from './types';
+
+/** How many times a build may wait for the hourly budget to reopen before it gives up. */
+const MAX_BUDGET_DEFERRALS = 2;
+const MIN_DEFER_MS = 5000;
+const HOURLY_BUDGET_MESSAGE = 'The atelier has no budget left for this hour.';
+const DAILY_BUDGET_MESSAGES: Record<Exclude<BudgetReason, 'hourly'>, string> = {
+  'daily-calls': 'The atelier has no budget left today.',
+  'daily-tokens': "The atelier has reached today's token budget.",
+};
+
+interface QueuedAtelierRequest {
+  request: AtelierRequest;
+  deferrals: number;
+  /** The live session carried across budget deferrals so viewers see one continuous build. */
+  session: LiveAtelierState | null;
+}
 
 function truncate(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
@@ -37,8 +54,10 @@ function safeAccent(value: string | undefined, fallback: string): string {
 
 export class AtelierRunner {
   private liveAtelier: LiveAtelierState | null = null;
-  private queue: AtelierRequest[] = [];
+  private queue: QueuedAtelierRequest[] = [];
   private running = false;
+  private stopped = false;
+  private readonly retryTimers = new Map<ReturnType<typeof setTimeout>, QueuedAtelierRequest>();
 
   constructor(private readonly deps: RunnerDeps) {}
 
@@ -47,8 +66,38 @@ export class AtelierRunner {
   }
 
   enqueue(request: AtelierRequest): void {
-    this.queue.push(request);
+    // A runtime can be stopped and started again; new work re-arms the runner.
+    this.stopped = false;
+    this.queue.push({ request, deferrals: 0, session: null });
     void this.pump();
+  }
+
+  /** Cancel pending budget retries; parked sessions are closed out as failed. */
+  stop(): void {
+    this.stopped = true;
+    for (const [timer, entry] of this.retryTimers) {
+      clearTimeout(timer);
+      const session = entry.session;
+      if (!session || session.status !== 'thinking' || session.finishedAt) continue;
+      session.status = 'error';
+      session.message = 'The atelier stopped while waiting for the model budget.';
+      session.finishedAt = new Date().toISOString();
+      this.liveAtelier = session;
+      this.deps.broadcastAtelier(session);
+      this.deps.log('atelier:', 'stopped while waiting for the budget window');
+    }
+    this.retryTimers.clear();
+  }
+
+  private scheduleRetry(entry: QueuedAtelierRequest, delayMs: number): void {
+    if (this.stopped) return;
+    const timer = setTimeout(() => {
+      this.retryTimers.delete(timer);
+      if (this.stopped) return;
+      this.queue.push(entry);
+      void this.pump();
+    }, delayMs);
+    this.retryTimers.set(timer, entry);
   }
 
   private async pump(): Promise<void> {
@@ -56,10 +105,10 @@ export class AtelierRunner {
     this.running = true;
     try {
       while (this.queue.length > 0) {
-        const request = this.queue.shift();
-        if (!request) continue;
+        const entry = this.queue.shift();
+        if (!entry) continue;
         try {
-          await this.process(request);
+          await this.process(entry);
         } catch (error) {
           this.deps.warn('atelier request failed:', errorMessage(error));
         }
@@ -69,10 +118,11 @@ export class AtelierRunner {
     }
   }
 
-  private async process(request: AtelierRequest): Promise<void> {
+  private async process(entry: QueuedAtelierRequest): Promise<void> {
+    const { request } = entry;
     const creature = repo.getCreature(this.deps.db);
     if (!creature) return;
-    const session: LiveAtelierState = {
+    const session: LiveAtelierState = entry.session ?? {
       sessionId: randomUUID(),
       action: request.action,
       kind: request.kind ?? 'object',
@@ -94,6 +144,33 @@ export class AtelierRunner {
       session.finishedAt = new Date().toISOString();
       publish();
       this.deps.log('atelier:', message);
+    };
+    /**
+     * Budget refused: daily limits fail fast; the hourly window parks the request until it reopens,
+     * up to MAX_BUDGET_DEFERRALS times. A check that passes here means beginCall() lost a race, so
+     * it is treated as a short hourly wait.
+     *
+     * The retry deliberately resumes with the original sessionId/startedAt (one continuous build for
+     * viewers) but re-joins the back of the queue: it does not keep its queue position, so newer
+     * requests are not blocked behind a parked one.
+     */
+    const handleBudgetRefusal = (check: BudgetCheck): void => {
+      if (!check.allowed && check.reason !== 'hourly') {
+        fail(DAILY_BUDGET_MESSAGES[check.reason]);
+        return;
+      }
+      if (entry.deferrals >= MAX_BUDGET_DEFERRALS || this.stopped) {
+        fail(HOURLY_BUDGET_MESSAGE);
+        return;
+      }
+      const resumeAt = check.allowed ? new Date(Date.now() + MIN_DEFER_MS) : check.resumeAt;
+      const delayMs = Math.max(MIN_DEFER_MS, resumeAt.getTime() - Date.now() + 500);
+      const minutes = Math.max(1, Math.ceil(delayMs / 60_000));
+      session.status = 'thinking';
+      session.message = `The atelier is resting until the model budget reopens (about ${minutes} min).`;
+      session.code = '';
+      publish();
+      this.scheduleRetry({ request, deferrals: entry.deferrals + 1, session }, delayMs);
     };
 
     if (request.action === 'remove') {
@@ -224,9 +301,12 @@ export class AtelierRunner {
       fail('This brain has no atelier yet.');
       return;
     }
-    if (this.deps.brain.mode === 'live' && !this.deps.budget.check(new Date()).allowed) {
-      fail('The atelier has no budget left for this hour.');
-      return;
+    if (this.deps.brain.mode === 'live') {
+      const budgetCheck = this.deps.budget.check(new Date());
+      if (!budgetCheck.allowed) {
+        handleBudgetRefusal(budgetCheck);
+        return;
+      }
     }
 
     session.status = 'writing';
@@ -237,7 +317,7 @@ export class AtelierRunner {
     let result: { data: string; usage: BrainUsage };
     const atelierReserved = this.deps.brain.mode === 'live' ? this.deps.budget.beginCall() : false;
     if (this.deps.brain.mode === 'live' && !atelierReserved) {
-      fail('The atelier has no budget left for this hour.');
+      handleBudgetRefusal(this.deps.budget.check(new Date()));
       return;
     }
     try {
