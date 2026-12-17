@@ -4,6 +4,20 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.8.0 — 2026-12-17 · Cleaner, calmer screens
+
+### Fixed
+
+- Open panels and release notes now scroll cleanly with a soft fade — nothing is clipped at the edges anymore.
+- The presence pill on phones shows who is watching clearly and opens the watchers list with one tap.
+- The What's new badge no longer sits across its pill, and an unread dot clears when you open it.
+
+### Improved
+
+- Easier-to-read needs meters and a labelled companion row.
+- Release notes are easier to read with stronger contrast and tidier cards.
+- Phone layout respects safe areas and gives the world more breathing room.
+
 ## 0.7.0 — 2026-12-17 · A clearing with room to breathe
 
 ### Fixed

@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.7.0';
+export const APP_VERSION = '0.8.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,29 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.8.0',
+    date: '2026-12-17',
+    title: 'Cleaner, calmer screens',
+    sections: [
+      {
+        label: 'Fixed',
+        items: [
+          'Open panels and release notes now scroll cleanly with a soft fade — nothing is clipped at the edges anymore.',
+          'The presence pill on phones shows who is watching clearly and opens the watchers list with one tap.',
+          "The What's new badge no longer sits across its pill, and an unread dot clears when you open it.",
+        ],
+      },
+      {
+        label: 'Improved',
+        items: [
+          'Easier-to-read needs meters and a labelled companion row.',
+          'Release notes are easier to read with stronger contrast and tidier cards.',
+          'Phone layout respects safe areas and gives the world more breathing room.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.7.0',
     date: '2026-12-17',
