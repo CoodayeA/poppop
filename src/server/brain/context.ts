@@ -221,6 +221,7 @@ export function assembleWakeContext(params: {
     maxPlanSeconds: config.maxPlanMinutes * 60,
     maxSleepSeconds: config.maxSleepSeconds,
     creations,
+    creationCount: creationsAll.length,
     library,
     growth,
     gazeFrames,

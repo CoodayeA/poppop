@@ -63,6 +63,8 @@ export interface WakeInput {
   maxPlanSeconds: number;
   maxSleepSeconds: number;
   creations: Creation[];
+  /** Total creations in the clearing, before the context list is capped/trimmed. */
+  creationCount?: number;
   library: LibraryEntry[];
   growth: GrowthInfo | null;
   gazeFrames: { angle: string; caption: string; createdAt: string; filePath: string }[];
