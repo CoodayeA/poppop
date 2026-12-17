@@ -56,20 +56,23 @@ export function computeEvolutionInfo(
     const worldFeaturesCount = repo.listWorldFeatures(db, 64).length;
     const expeditionsCount = repo.countRows(db, 'expeditions');
 
-    if (xp >= 25 || (wakeCount >= 3 && libraryCount >= 1)) {
+    // Later epochs ask for time and proof of what was built, not just XP. Already-stored
+    // epochs are kept above, so tightening these never takes a power away.
+    if (xp >= 40 || (wakeCount >= 3 && libraryCount >= 1)) {
       unlocked = Math.max(unlocked, 1) as EvolutionEpoch;
     }
-    if (xp >= 90 && (wakeCount >= 6 || creationsCount >= 2)) {
+    if (xp >= 260 && ageHours >= 8 && (creationsCount >= 2 || wakeCount >= 10)) {
       unlocked = Math.max(unlocked, 2) as EvolutionEpoch;
     }
-    if (xp >= 220 && (ageHours >= 6 || wakeCount >= 12)) {
+    if (xp >= 900 && ageHours >= 24 && (creationsCount >= 6 || wakeCount >= 30)) {
       unlocked = Math.max(unlocked, 3) as EvolutionEpoch;
     }
     if (
-      xp >= 450 &&
-      ageHours >= 24 &&
-      worldFeaturesCount >= 3 &&
-      (libraryCount >= 3 || expeditionsCount >= 2)
+      xp >= 2600 &&
+      ageHours >= 72 &&
+      worldFeaturesCount >= 4 &&
+      creationsCount >= 12 &&
+      (libraryCount >= 4 || expeditionsCount >= 3)
     ) {
       unlocked = Math.max(unlocked, 4) as EvolutionEpoch;
     }
@@ -84,9 +87,10 @@ export function computeEvolutionInfo(
   const def = EVOLUTION_EPOCHS[unlocked] ?? EVOLUTION_EPOCHS[0];
   let nextHint: string | null = null;
   if (unlocked === 0) nextHint = 'Notice the clearing, research curiosities, and gather experience.';
-  else if (unlocked === 1) nextHint = 'Craft objects and keep exploring to feel deeper power.';
-  else if (unlocked === 2) nextHint = 'Shape the land and grow toward grand architecture.';
-  else if (unlocked === 3) nextHint = 'Raise settlements, voyage afar, and uncover deeper truths.';
+  else if (unlocked === 1) nextHint = 'Craft a few objects over a day of living to feel deeper power.';
+  else if (unlocked === 2) nextHint = 'Spend days shaping the clearing — many creations and steady wakes open grand architecture.';
+  else if (unlocked === 3)
+    nextHint = 'Over several days, fill the land with lasting works and features, and voyage or study far to awaken.';
 
   return {
     epoch: def.epoch,

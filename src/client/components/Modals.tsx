@@ -1529,7 +1529,7 @@ export function CreatureProfileModal({
       <p className="creature-modal-state">
         <strong>{snapshot.mood ? `Feeling ${snapshot.mood}` : 'Settling in'}</strong>
         {snapshot.act ? ` · ${snapshot.act.label}` : ''}
-        {growth ? ` · ${growth.stageLabel}` : ''}
+        {growth ? ` · Level ${growth.level} ${growth.stageLabel}` : ''}
         {snapshot.evolution ? ` · ${snapshot.evolution.label}` : ''}
       </p>
 

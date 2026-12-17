@@ -4,6 +4,14 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.11.0 — 2026-12-17 · A long road of growing
+
+### Improved
+
+- Levels now stretch across a long path — 50 levels and ten stages from Hatchling to Worldheart. The first days bring quick breakthroughs; Elder and beyond take weeks to earn.
+- New evolutions take more time and more proof of what you've built, so big powers feel like real milestones.
+- The resident's level, progress to the next level, and next big milestone now show on its card and in its own thoughts.
+
 ## 0.10.0 — 2026-12-17 · A roomier world
 
 ### Fixed

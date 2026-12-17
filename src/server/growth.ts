@@ -2,7 +2,9 @@ import type { Db } from './db';
 import * as repo from './repo';
 import {
   GROWTH_STAGES,
+  LEVEL_CAP,
   SKILL_IDS,
+  levelProgress,
   SKILL_LABELS,
   type GrowthStage,
   type SkillId,
@@ -30,6 +32,7 @@ export function stageForXp(xp: number): {
   startXp: number;
   nextXp: number | null;
   nextLabel: string | null;
+  nextLevel: number | null;
 } {
   let current: (typeof GROWTH_STAGES)[number] = GROWTH_STAGES[0];
   let next: (typeof GROWTH_STAGES)[number] | null = null;
@@ -45,12 +48,14 @@ export function stageForXp(xp: number): {
     startXp: current.minXp,
     nextXp: next?.minXp ?? null,
     nextLabel: next?.label ?? null,
+    nextLevel: next?.minLevel ?? null,
   };
 }
 
 export function buildGrowthInfo(creature: CreatureRecord, skills: SkillMap, now = new Date()): GrowthInfo {
   const xp = totalSkillXp(skills);
   const stage = stageForXp(xp);
+  const progress = levelProgress(xp);
   const createdAt = Date.parse(creature.createdAt);
   const ageHours = Number.isFinite(createdAt) ? Math.max(0, (now.getTime() - createdAt) / 3_600_000) : 0;
   const skillList: SkillInfo[] = SKILL_IDS.map((id) => {
@@ -66,6 +71,12 @@ export function buildGrowthInfo(creature: CreatureRecord, skills: SkillMap, now 
     stageStartXp: stage.startXp,
     nextStageXp: stage.nextXp,
     nextStageLabel: stage.nextLabel,
+    level: progress.level,
+    levelCap: LEVEL_CAP,
+    nextLevelXp: progress.nextLevelXp,
+    xpIntoLevel: progress.intoLevel,
+    xpForLevelSpan: progress.span,
+    nextStageLevel: stage.nextLevel,
     ageHours,
     createdAt: creature.createdAt,
     skills: skillList,

@@ -144,7 +144,24 @@ function growthFormatting(input: WakeInput): string {
   const growth = input.growth;
   if (!growth) return '- (still becoming)';
   const skills = growth.skills.map((skill) => `${skill.label} Lv${skill.level}`).join(', ');
-  return `- Stage: ${growth.stageLabel} (${growth.ageHours < 1 ? 'just born' : `${Math.floor(growth.ageHours)} hours old`}); ${growth.xp} experience so far${growth.nextStageLabel ? `; next stage: ${growth.nextStageLabel} at ${growth.nextStageXp}` : '; fully grown'}. Skills: ${skills}`;
+  const age = growth.ageHours < 1 ? 'just born' : `${Math.floor(growth.ageHours)} hours old`;
+  return `- ${growthLine(growth)} (${age}; ${growth.xp} experience so far.) Skills: ${skills}`;
+}
+
+/** One honest sentence about where the resident stands on its long road of growing. */
+export function growthLine(growth: NonNullable<WakeInput['growth']>): string {
+  const parts = [`You are Level ${growth.level} (${growth.stageLabel})`];
+  if (growth.nextLevelXp !== null) {
+    parts.push(`${Math.max(0, growth.nextLevelXp - growth.xp)} xp to Level ${growth.level + 1}`);
+  } else {
+    parts.push(`the highest level, ${growth.levelCap}`);
+  }
+  if (growth.nextStageLabel && growth.nextStageLevel !== null) {
+    parts.push(`${growth.nextStageLabel} at Level ${growth.nextStageLevel}`);
+  } else {
+    parts.push('fully grown');
+  }
+  return `${parts.join('; ')}.`;
 }
 
 function featureLabel(f: NonNullable<WakeInput['worldFeatures']>[number]): string {

@@ -1456,7 +1456,7 @@ function ClearingScreen({
                 {snapshot.growth && (
                   <div style={{ marginTop: '6px' }}>
                     <span className="growth-chip">
-                      {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
+                      Level {snapshot.growth.level} · {snapshot.growth.stageLabel} · {formatAge(snapshot.growth.createdAt, clockNow)}
                     </span>
                   </div>
                 )}

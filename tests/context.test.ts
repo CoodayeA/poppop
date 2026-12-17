@@ -106,4 +106,19 @@ describe('capacity guidance in the wake prompt', () => {
     expect(prompts.system).toContain('Spots have limited room — check which spots are full');
     db.close();
   });
+
+  it('tells the resident its level and next growth milestone', () => {
+    const db = openMemoryDb();
+    const creature = repo.saveCreature(db, FALLBACK_IDENTITY);
+    repo.saveCreatureSkills(db, { noticing: 1398 });
+    const { prompts } = assembleWakeContext({
+      db,
+      config: testConfig(),
+      creature,
+      state: { place: creature.favoritePlace, mood: 'calm', weather: 'clear', watchers: 0 },
+    });
+    const all = `${prompts.system}\n${prompts.user}`;
+    expect(all).toContain('You are Level 10 (Young); 173 xp to Level 11; Grown at Level 14.');
+    db.close();
+  });
 });

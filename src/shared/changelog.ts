@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.10.0';
+export const APP_VERSION = '0.11.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,21 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.11.0',
+    date: '2026-12-17',
+    title: 'A long road of growing',
+    sections: [
+      {
+        label: 'Improved',
+        items: [
+          'Levels now stretch across a long path — 50 levels and ten stages from Hatchling to Worldheart. The first days bring quick breakthroughs; Elder and beyond take weeks to earn.',
+          "New evolutions take more time and more proof of what you've built, so big powers feel like real milestones.",
+          "The resident's level, progress to the next level, and next big milestone now show on its card and in its own thoughts.",
+        ],
+      },
+    ],
+  },
   {
     version: '0.10.0',
     date: '2026-12-17',

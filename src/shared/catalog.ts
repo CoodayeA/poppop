@@ -477,11 +477,63 @@ export const SKILL_LABELS: Record<SkillId, string> = {
   expression: 'Expression',
 };
 
+/** Highest level a resident can reach. */
+export const LEVEL_CAP = 50;
+
+/** Cumulative total skill XP needed to reach `level` (level 1 needs nothing). */
+export function xpForLevel(level: number): number {
+  const clamped = Math.min(LEVEL_CAP, Math.floor(Number.isFinite(level) ? level : 1));
+  if (clamped <= 1) return 0;
+  return Math.round(14 * Math.pow(clamped - 1, 2.05));
+}
+
+/** Highest level whose threshold `xp` has reached, capped at LEVEL_CAP. */
+export function levelForXp(xp: number): number {
+  const total = Number.isFinite(xp) ? Math.max(0, xp) : 0;
+  let level = 1;
+  while (level < LEVEL_CAP && xpForLevel(level + 1) <= total) level += 1;
+  return level;
+}
+
+/** Where `xp` sits inside its current level. At the cap, span is 1 and nextLevelXp is null. */
+export function levelProgress(xp: number): {
+  level: number;
+  intoLevel: number;
+  span: number;
+  nextLevelXp: number | null;
+} {
+  const total = Number.isFinite(xp) ? Math.max(0, xp) : 0;
+  const level = levelForXp(total);
+  const start = xpForLevel(level);
+  const nextLevelXp = level >= LEVEL_CAP ? null : xpForLevel(level + 1);
+  return {
+    level,
+    intoLevel: total - start,
+    span: nextLevelXp === null ? 1 : nextLevelXp - start,
+    nextLevelXp,
+  };
+}
+
+function growthStage<const Id extends string, const Label extends string>(
+  id: Id,
+  label: Label,
+  minLevel: number,
+): { id: Id; label: Label; minLevel: number; minXp: number } {
+  return { id, label, minLevel, minXp: xpForLevel(minLevel) };
+}
+
+/** Ten stages along the 50-level road; each stage begins at its first level's XP. */
 export const GROWTH_STAGES = [
-  { id: 'hatchling', label: 'Hatchling', minXp: 0 },
-  { id: 'young', label: 'Young', minXp: 30 },
-  { id: 'grown', label: 'Grown', minXp: 120 },
-  { id: 'elder', label: 'Elder', minXp: 400 },
+  growthStage('hatchling', 'Hatchling', 1),
+  growthStage('fledgling', 'Fledgling', 4),
+  growthStage('sprout', 'Sprout', 7),
+  growthStage('young', 'Young', 10),
+  growthStage('grown', 'Grown', 14),
+  growthStage('wanderer', 'Wanderer', 19),
+  growthStage('elder', 'Elder', 24),
+  growthStage('sage', 'Sage', 29),
+  growthStage('luminary', 'Luminary', 35),
+  growthStage('worldheart', 'Worldheart', 42),
 ] as const;
 
 export type GrowthStage = (typeof GROWTH_STAGES)[number]['id'];
