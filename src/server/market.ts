@@ -347,7 +347,7 @@ export function acceptMarketOffer(
   repo.addEvent(db, {
     ts,
     kind: 'market_trade',
-    summary: `${row.seller_name} and ${input.buyerName} swapped ${row.give_qty} ${GOOD_META[row.give_item as MarketGood].label} for ${row.want_qty} ${GOOD_META[row.want_item as MarketGood].label}.`,
+    summary: `${row.seller_name} and ${input.buyerName} swapped ${row.give_qty} ${GOOD_META[row.give_item as MarketGood]?.label ?? row.give_item} for ${row.want_qty} ${GOOD_META[row.want_item as MarketGood]?.label ?? row.want_item}.`,
     data: { offerId: row.id, seller: row.seller_key, buyer: input.buyerKey },
     source: 'world',
   });

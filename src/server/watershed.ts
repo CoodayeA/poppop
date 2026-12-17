@@ -208,7 +208,7 @@ export function applyMake(db: Db, req: MakeRequest, nowMs: number, creatureName:
     water.patches[part.patch] += part.contents;
     saveState(db, water, life);
     db.prepare('UPDATE world_parts SET removed_at = ?, contents = 0 WHERE id = ?').run(ts, part.id);
-    return { ok: true, summary: `${creatureName} took apart ${part.name}${part.contents ? `, tipping ${part.contents} drops onto ${PATCH_META[part.patch].name}` : ''}.` };
+    return { ok: true, summary: `${creatureName} took apart ${part.name}${part.contents ? `, tipping ${part.contents} drops onto ${PATCH_META[part.patch]?.name ?? part.patch}` : ''}.` };
   }
   if (parts.length >= MAX_PARTS) return { ok: false, summary: `${creatureName} had no room left for another part and left the idea as a sketch.` };
   const patch = PLACE_PATCH[req.at as PlaceId];
@@ -219,7 +219,7 @@ export function applyMake(db: Db, req: MakeRequest, nowMs: number, creatureName:
   const shape = req.kind === 'collector' ? req.shape ?? 'flat' : null;
   const result = db.prepare(`INSERT INTO world_parts (kind, patch, name, link_id, created_at, installed_at, shape)
     VALUES (?, ?, ?, ?, ?, ?, ?)`).run(req.kind, patch, req.name.slice(0, 40), link, ts, ts, shape);
-  return { ok: true, summary: `${creatureName} installed ${req.name}, a ${shape ? `${shape} ` : ''}${PART_META[req.kind].label}, on ${PATCH_META[patch].name} (part ${Number(result.lastInsertRowid)}).` };
+  return { ok: true, summary: `${creatureName} installed ${req.name}, a ${shape ? `${shape} ` : ''}${PART_META[req.kind]?.label ?? req.kind}, on ${PATCH_META[patch]?.name ?? 'the clearing'} (part ${Number(result.lastInsertRowid)}).` };
 }
 
 /** Writes a Wonder Book page with its prediction and baseline before anything is measured. */
@@ -255,7 +255,7 @@ export function describeWatershedForWake(db: Db, nowMs: number): string {
   const growth = (c: number) => (c >= 75 ? 'lush' : c >= 45 ? 'green' : c >= 20 ? 'thin' : 'parched');
   const levels = PATCH_IDS.map(id => `${PATCH_META[id].name} holds ${view.patches[id]} drops${id === 'pond' ? '' : ` and looks ${growth(view.cover[id])}`}`).join('; ');
   const parts = view.parts.length
-    ? view.parts.map(p => `- part ${p.id}: ${p.name} (${p.kind}) on ${PATCH_META[p.patch].name}${p.linkId ? `, linked to part ${p.linkId}` : ''}${p.shape ? `, ${p.shape}` : ''}${p.kind === 'vessel' ? `, holding ${p.contents}/${PART_META.vessel.capacity}` : ''}${p.active ? ', raised' : ''}`).join('\n')
+    ? view.parts.map(p => `- part ${p.id}: ${p.name} (${p.kind}) on ${PATCH_META[p.patch]?.name ?? p.patch}${p.linkId ? `, linked to part ${p.linkId}` : ''}${p.shape ? `, ${p.shape}` : ''}${p.kind === 'vessel' ? `, holding ${p.contents}/${PART_META.vessel.capacity}` : ''}${p.active ? ', raised' : ''}`).join('\n')
     : '- (you have not installed any working parts)';
   const open = listWonderPages(db, 6).filter(p => p.outcome === null)
     .map(p => `- waiting to check: "${p.question}" (${p.subjectLabel}, guessed ${p.expect})`).join('\n');

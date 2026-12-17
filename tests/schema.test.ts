@@ -15,11 +15,13 @@ describe('brain schema', () => {
     expect(parsed.replies).toEqual([]);
   });
 
-  it('rejects an empty plan and unknown place ids', () => {
+  it('rejects an empty plan and salvages unknown place ids', () => {
     expect(() => wakeResponseSchema.parse({ ...validWake(), plan: [] })).toThrow();
-    expect(() =>
-      wakeResponseSchema.parse({ ...validWake(), plan: [{ type: 'go_to', place: 'moon' }] }),
-    ).toThrow();
+    // A go_to an unknown place is dropped; with nothing left the wake fails so repair can run.
+    expect(() => wakeResponseSchema.parse({ ...validWake(), plan: [{ type: 'go_to', place: 'moon' }] })).toThrow();
+    expect(
+      wakeResponseSchema.parse({ ...validWake(), plan: [{ type: 'go_to', place: 'moon' }, { type: 'idle' }] }).plan,
+    ).toEqual([{ type: 'idle' }]);
   });
 
   it('accepts paint, write, build and project-start fields', () => {
@@ -87,12 +89,14 @@ describe('brain schema', () => {
   });
 
   it('still rejects empty required text but clamps optional text', () => {
-    expect(() =>
+    expect(() => wakeResponseSchema.parse({ ...validWake(), thought: '   ' })).toThrow();
+    // An optional block with empty required text is dropped rather than failing the wake.
+    expect(
       wakeResponseSchema.parse({
         ...validWake(),
         journal: { title: 'Later', body: '   ' },
-      }),
-    ).toThrow();
+      }).journal,
+    ).toBeUndefined();
     const parsed = wakeResponseSchema.parse({
       ...validWake(),
       memories: [{ text: 'm'.repeat(900), importance: 0.5 }],

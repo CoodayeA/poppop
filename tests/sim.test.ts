@@ -52,6 +52,37 @@ describe('plan resolution', () => {
     expect(resolved.acts.some((act) => act.type === 'walk' && act.place === 'old_tree')).toBe(true);
   });
 
+  it('survives an unknown current place, act place and project kind', () => {
+    const now = new Date('2026-12-14T12:00:00.000Z');
+    const strangeProject = { ...baseProject, kind: 'airship' } as unknown as Project;
+    const resolve = () =>
+      resolvePlan(
+        [
+          { type: 'go_to', place: 'moon' },
+          { type: 'idle', at: 'attic', duration: 30 },
+          { type: 'forage', at: 'cellar', duration: 30 },
+          { type: 'wander_to', x: 3, z: 3 },
+          { type: 'build', project_id: 1, duration: 30 },
+          { type: 'think', duration: 30 },
+        ] as unknown as Parameters<typeof resolvePlan>[0],
+        {
+          now,
+          currentPlace: 'old_place' as unknown as 'hollow',
+          maxPlanSeconds: 1200,
+          maxSleepSeconds: 28800,
+          projects: [strangeProject],
+        },
+      );
+    expect(resolve).not.toThrow();
+    const resolved = resolve();
+    expect(resolved.acts.length).toBeGreaterThan(0);
+    for (const act of resolved.acts) {
+      expect(act.label).toBeTruthy();
+      if (act.place) expect(PLACES[act.place]).toBeDefined();
+    }
+    expect(resolved.acts.some((act) => act.type === 'build')).toBe(false);
+  });
+
   it('clamps durations and caps awake time', () => {
     const now = new Date('2026-12-14T12:00:00.000Z');
     const resolved = resolvePlan(
