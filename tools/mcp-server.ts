@@ -10,6 +10,8 @@
  * stdout is reserved for protocol messages — diagnostics go to stderr.
  */
 
+import { APP_VERSION } from '../src/shared/changelog';
+
 export interface McpDeps {
   baseUrl: string;
   cookie?: string;
@@ -321,7 +323,7 @@ export async function handleMcpMessage(message: unknown, deps: McpDeps): Promise
       return reply({
         protocolVersion: '2024-11-05',
         capabilities: { tools: {} },
-        serverInfo: { name: 'poppop', version: '0.2.0' },
+        serverInfo: { name: 'poppop', version: APP_VERSION },
       });
     case 'notifications/initialized':
     case 'notifications/cancelled':

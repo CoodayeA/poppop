@@ -30,6 +30,7 @@ import type { UserRecord } from './hub-db';
 import * as repo from './repo';
 import type { Runtime } from './runtime';
 import type { CreatureRecord } from '../shared/types';
+import { APP_VERSION, CHANGELOG } from '../shared/changelog';
 
 const noteSchema = z.object({
   name: z.string().trim().max(24).optional().nullable(),
@@ -284,7 +285,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
     if (!rt) {
       return {
         ok: true,
-        version: '0.2.0',
+        version: APP_VERSION,
         deploymentMode: config.deploymentMode,
         status: 'onboarding',
         needsOnboarding: true,
@@ -295,7 +296,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
     }
     return {
       ok: true,
-      version: '0.2.0',
+      version: APP_VERSION,
       deploymentMode: config.deploymentMode,
       status: rt.getStatus(),
       needsOnboarding: false,
@@ -304,6 +305,9 @@ export async function buildApp(target: Runtime | ClearingManager) {
       eyes: { enabled: config.eyesEnabled, sidecar: Boolean(config.eyesServiceUrl) },
     };
   });
+
+  // Public release notes; the client bundles the same data, this is for other readers.
+  app.get('/api/whats-new', async () => ({ version: APP_VERSION, entries: CHANGELOG }));
 
   // Operator/agent control surface. Off unless DEV_API_ENABLED=1. Acts on the flagship clearing.
   if (config.devApiEnabled) {

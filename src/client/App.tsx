@@ -24,7 +24,9 @@ import {
   OfferingComposerModal,
   Toast,
   VisitorDetailModal,
+  WhatsNewModal,
 } from './components/Modals';
+import { APP_VERSION } from '../shared/changelog';
 import { AuthModal } from './components/AuthModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorldLoading } from './components/WorldLoading';
@@ -62,6 +64,15 @@ const MeadowPage = lazy(() => import('./pages/MeadowPage').then((m) => ({ defaul
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 const INTRO_KEY = 'poppop.intro.seen.v1';
+const WHATS_NEW_KEY = 'poppop.whatsnew.seen.v1';
+
+function readWhatsNewUnseen(): boolean {
+  try {
+    return window.localStorage.getItem(WHATS_NEW_KEY) !== APP_VERSION;
+  } catch {
+    return false;
+  }
+}
 
 type SelectedVisitor = { kind: 'note' | 'offering'; id: number } | null;
 
@@ -203,6 +214,8 @@ function ClearingScreen({
   const [viewPreset, setViewPreset] = useState<{ id: 'clearing' | 'underground' | 'cosmos' | 'wide'; seq: number } | null>(null);
   const [focusTarget, setFocusTarget] = useState<{ x: number; y: number; z: number; seq: number } | null>(null);
   const [showIntro, setShowIntro] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  const [whatsNewUnseen, setWhatsNewUnseen] = useState(readWhatsNewUnseen);
   const [toast, setToast] = useState<string | null>(null);
   const [clockNow, setClockNow] = useState(() => new Date());
 
@@ -490,6 +503,16 @@ function ClearingScreen({
     }
     if (!seen) setShowIntro(true);
   }, [creatureKey]);
+
+  const openWhatsNew = useCallback(() => {
+    setWhatsNewOpen(true);
+    setWhatsNewUnseen(false);
+    try {
+      window.localStorage.setItem(WHATS_NEW_KEY, APP_VERSION);
+    } catch {
+      // ignore storage failures
+    }
+  }, []);
 
   const dismissIntro = useCallback(() => {
     setShowIntro(false);
@@ -1628,11 +1651,26 @@ function ClearingScreen({
       )}
 
 
-      {snapshot && hasCreature && !panelOpen && !gazeMode && !activeDream && (
-        <button type="button" className="panel-toggle" onClick={() => setPanelOpen(true)} aria-label="Open field notes">
-          <NoteIcon width={16} height={16} />
-          Field notes
-        </button>
+      {snapshot && !panelOpen && !gazeMode && !activeDream && (
+        <div className="corner-pills">
+          <button
+            type="button"
+            className="whats-new-pill"
+            onClick={openWhatsNew}
+            aria-label={`What's new in v${APP_VERSION}${whatsNewUnseen ? ' (new)' : ''}`}
+            title="What's new"
+          >
+            <SparkleIcon width={14} height={14} />
+            <span>What’s new</span>
+            {whatsNewUnseen && <span className="whats-new-dot" aria-hidden="true" />}
+          </button>
+          {hasCreature && (
+            <button type="button" className="panel-toggle" onClick={() => setPanelOpen(true)} aria-label="Open field notes">
+              <NoteIcon width={16} height={16} />
+              Field notes
+            </button>
+          )}
+        </div>
       )}
 
       {snapshot && !activeDream && (
@@ -1655,6 +1693,7 @@ function ClearingScreen({
             ))}
             <button type="button" className="btn btn-paper dock-more" onClick={() => setMoreOpen(true)} title="More actions">
               <SparkleIcon width={16} height={16} />
+              {whatsNewUnseen && <span className="whats-new-dot dock-more-dot" aria-label="(something new)" />}
               <span className="label-full">More</span>
               <span className="label-short">More</span>
             </button>
@@ -1700,6 +1739,22 @@ function ClearingScreen({
                   {action.hint && <span className="more-sheet-hint">{action.hint}</span>}
                 </button>
               ))}
+            <button
+              type="button"
+              className="btn btn-paper more-sheet-item"
+              onClick={() => {
+                setMoreOpen(false);
+                openWhatsNew();
+              }}
+              title="See what was recently added, improved and fixed"
+            >
+              <SparkleIcon width={16} height={16} />
+              <span className="more-sheet-label">
+                What’s new
+                {whatsNewUnseen && <span className="whats-new-dot" aria-label="(new)" />}
+              </span>
+              <span className="more-sheet-hint">v{APP_VERSION}</span>
+            </button>
           </div>
           <div className="more-sheet-presence">
             <EyeIcon width={14} height={14} />
@@ -1832,6 +1887,7 @@ function ClearingScreen({
           onClose={() => setCreatureProfileOpen(false)}
         />
       )}
+      {whatsNewOpen && <WhatsNewModal onClose={() => setWhatsNewOpen(false)} />}
       {showIntro && snapshot && hasCreature && <IntroOverlay snapshot={snapshot} onDismiss={dismissIntro} />}
       {spawnOpen && (
         <div
