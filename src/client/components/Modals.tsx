@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import type { Artifact, BenchSession, Creation, Note, Offering, SketchSpec, SketchStroke, VisitorRequest, WorldSnapshot } from '../../shared/types';
+import type { Artifact, BenchSession, Creation, Note, Offering, SelfBond, SketchSpec, SketchStroke, VisitorRequest, WorldSnapshot } from '../../shared/types';
+import { BOND_TIERS, bondProgressLabel } from '../../shared/bonds';
 import type { CreationTrait, InstrumentTrait, LauncherTrait, TargetTrait, ToggleTrait } from '../../shared/interactive';
 import { creationVerbs, describeCreationState } from '../../shared/interactive';
 import {
@@ -535,6 +536,73 @@ export function OfferingComposerModal({
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+function formatVisitDate(iso: string): string {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return 'recently';
+  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
+export function BondModal({ selfBond, creatureName, onClose }: { selfBond: SelfBond; creatureName: string; onClose: () => void }) {
+  const titleId = useId();
+  const { tie, bond, wishes } = selfBond;
+  const visits = tie.interactionsCount;
+  const percent = Math.round(bond.progress * 100);
+  const progressLabel = bondProgressLabel(bond);
+
+  return (
+    <Modal onClose={onClose} labelledBy={titleId} sheet className="bond-modal">
+      <p className="kicker">Your thread with {creatureName}</p>
+      <h2 id={titleId} className="modal-title">
+        {bond.name}
+      </h2>
+      <div className="bond-pips" role="img" aria-label={`Bond level ${bond.level} of ${BOND_TIERS.length}`}>
+        {BOND_TIERS.map((tier) => (
+          <span key={tier.level} className={`bond-pip${tier.level <= bond.level ? ' is-lit' : ''}`} aria-hidden="true" />
+        ))}
+      </div>
+      <p className="modal-copy bond-perk">Right now: {bond.perk}</p>
+      {bond.nextName !== null && bond.nextMin !== null && (
+        <p className="bond-next">
+          Next — {bond.nextName} at {bond.nextMin} visit{bond.nextMin === 1 ? '' : 's'}: {bond.nextPerk}
+        </p>
+      )}
+      <div
+        className="bond-progress"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-valuetext={progressLabel}
+      >
+        <i style={{ width: `${percent}%` }} />
+      </div>
+      <p className="bond-progress-label">{progressLabel}</p>
+      <dl className="bond-stats">
+        <div>
+          <dt>Visits</dt>
+          <dd>{visits}</dd>
+        </div>
+        <div>
+          <dt>Wishes</dt>
+          <dd>{wishes.asked > 0 ? `${wishes.answered} of ${wishes.asked} answered` : 'None yet'}</dd>
+        </div>
+        <div>
+          <dt>Last visited</dt>
+          <dd>{formatVisitDate(tie.lastSeenAt)}</dd>
+        </div>
+      </dl>
+      {wishes.asked === 0 && (
+        <p className="bond-hint">You haven’t left a wish yet — {creatureName} would love to hear one when you’re ready.</p>
+      )}
+      <div className="form-actions">
+        <button type="button" className="btn btn-primary" onClick={onClose}>
+          Back to the clearing
+        </button>
+      </div>
     </Modal>
   );
 }

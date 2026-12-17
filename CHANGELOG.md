@@ -4,6 +4,18 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.17.0 — 2026-12-17 · A bond you build
+
+### Added
+
+- Tap “recognizes you” to open your bond card: watch your thread with the resident grow through five tiers, from A New Light to A Thread of Gold, each with a small perk.
+- The bond card shows your visits, how many of your wishes the resident has answered, and when you last stopped by.
+
+### Improved
+
+- The resident now thinks of its regulars by bond when it wakes, and greets familiar visitors by name.
+- Wishes from people the resident knows are marked as familiar, and it may answer those first when one sparks it.
+
 ## 0.16.0 — 2026-12-17 · A moment to grow
 
 ### Added

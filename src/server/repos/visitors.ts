@@ -16,6 +16,7 @@ import type {
   ResponseRecord,
   SketchSpec,
   VisitorRequest,
+  VisitorWishCounts,
 } from '../../shared/types';
 import { idOf } from './utils';
 
@@ -446,11 +447,25 @@ export function listVisitorRequests(db: Db, limit = 8, fulfilledLimit = 4): Visi
   return [...open, ...fulfilled].map(mapVisitorRequest);
 }
 
-export function listOpenVisitorRequests(db: Db, limit = 8): VisitorRequest[] {
+/**
+ * Server-only: open wishes paired with the requester's visitor key, for wake-time bond annotation.
+ * The key must never reach a snapshot, broadcast or prompt.
+ */
+export function listOpenVisitorRequestsWithKeys(db: Db, limit = 8): { request: VisitorRequest; visitorKey: string }[] {
   const rows = db
-    .prepare(`SELECT ${VISITOR_REQUEST_COLUMNS} FROM visitor_requests WHERE status = 'open' ORDER BY id DESC LIMIT ?`)
-    .all(limit) as unknown as VisitorRequestRow[];
-  return rows.map(mapVisitorRequest);
+    .prepare(`SELECT ${VISITOR_REQUEST_COLUMNS}, visitor_key FROM visitor_requests WHERE status = 'open' ORDER BY id DESC LIMIT ?`)
+    .all(limit) as unknown as (VisitorRequestRow & { visitor_key: string })[];
+  return rows.map((row) => ({ request: mapVisitorRequest(row), visitorKey: row.visitor_key }));
+}
+
+/** How many wishes one visitor key has made, and how many the resident has answered. */
+export function countVisitorWishes(db: Db, visitorKey: string): VisitorWishCounts {
+  const row = db
+    .prepare(
+      "SELECT COUNT(*) AS asked, COALESCE(SUM(CASE WHEN status = 'fulfilled' THEN 1 ELSE 0 END), 0) AS answered FROM visitor_requests WHERE visitor_key = ?",
+    )
+    .get(visitorKey) as { asked: number | bigint | null; answered: number | bigint | null } | undefined;
+  return { asked: Number(row?.asked ?? 0), answered: Number(row?.answered ?? 0) };
 }
 
 /** Marks an open wish answered. Returns the updated wish, or null when it is missing or already closed. */
