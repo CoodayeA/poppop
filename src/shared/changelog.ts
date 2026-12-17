@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.6.0';
+export const APP_VERSION = '0.7.0';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,23 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.7.0',
+    date: '2026-12-17',
+    title: 'A clearing with room to breathe',
+    sections: [
+      {
+        label: 'Fixed',
+        items: [
+          'Creations no longer pile on top of each other — new pieces are given room around their landmark, and crowded ones were gently spread out.',
+        ],
+      },
+      {
+        label: 'Improved',
+        items: ['Very large works are scaled gracefully to fit the clearing.'],
+      },
+    ],
+  },
   {
     version: '0.6.0',
     date: '2026-12-17',

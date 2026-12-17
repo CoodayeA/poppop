@@ -4,6 +4,16 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.7.0 — 2026-12-17 · A clearing with room to breathe
+
+### Fixed
+
+- Creations no longer pile on top of each other — new pieces are given room around their landmark, and crowded ones were gently spread out.
+
+### Improved
+
+- Very large works are scaled gracefully to fit the clearing.
+
 ## 0.6.0 — 2026-12-17 · Cities that can grow
 
 ### Added

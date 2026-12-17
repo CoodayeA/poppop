@@ -3,6 +3,7 @@ import { DateTime } from 'luxon';
 import type { Config } from './config';
 import type { Db } from './db';
 import { transactional } from './db';
+import { creationFootprintRadius, DEFAULT_FOOTPRINT_RADIUS, findFreePlacement, occupiedAt, relayoutCrowdedPlacements } from './placement';
 import * as repo from './repo';
 import { BudgetGuard } from './budget';
 import { RateLimiter } from './rate-limit';
@@ -600,6 +601,7 @@ export class Runtime {
   start(): void {
     if (this.started) return;
     this.started = true;
+    this.relayoutCrowdedCreations();
 
     const now = new Date();
     if (this.paused && repo.getMeta(this.db, 'administrative_paused_at') === null) {
@@ -824,6 +826,16 @@ export class Runtime {
       this.ipSaltCache = salt;
     }
     return createHash('sha256').update(`${this.ipSaltCache}:${ip}`).digest('hex').slice(0, 32);
+  }
+
+  /** One-time tidy on boot: spread out anchored creations whose footprints overlap. Idempotent. */
+  private relayoutCrowdedCreations(): void {
+    try {
+      const { moved } = relayoutCrowdedPlacements(this.db, { landRadius: repo.getWorldState(this.db).landRadius });
+      if (moved > 0) this.log(`relayout: moved ${moved} crowded creations`);
+    } catch (error) {
+      this.warn('relayout failed:', errorMessage(error));
+    }
   }
 
   private backfillLegacySkills(creature: CreatureRecord): void {
@@ -2478,6 +2490,9 @@ export class Runtime {
       worldX?: number;
       worldY?: number;
       worldZ?: number;
+      /** Kind/spec of the incoming piece, used to size its footprint. */
+      kind?: string;
+      spec?: unknown;
     },
     existing: Creation[],
   ): { anchor: CreationAnchor; x: number; z: number } {
@@ -2500,22 +2515,15 @@ export class Runtime {
     let offsetX = clamp(input.offsetX, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.cos(angle) * dist).toFixed(2)));
     let offsetZ = clamp(input.offsetZ, -MAX_CREATION_OFFSET, MAX_CREATION_OFFSET, Number((Math.sin(angle) * dist).toFixed(2)));
     const offsetY = clamp(input.offsetY, MIN_WORLD_Y, MAX_WORLD_Y);
-    const occupied = existing
-      .filter((c) => !c.anchor.freeCoords && c.anchor.place === place)
-      .map((c) => ({ x: c.anchor.offsetX, z: c.anchor.offsetZ }));
-    if (occupied.some((o) => Math.hypot(o.x - offsetX, o.z - offsetZ) < 0.9)) {
-      for (let step = 1; step <= 8; step += 1) {
-        const a = angle + step * 1.05;
-        const d = 1.6 + (step % 3) * 0.7;
-        const cx = Number((Math.cos(a) * d).toFixed(2));
-        const cz = Number((Math.sin(a) * d).toFixed(2));
-        if (!occupied.some((o) => Math.hypot(o.x - cx, o.z - cz) < 0.9)) {
-          offsetX = cx;
-          offsetZ = cz;
-          break;
-        }
-      }
-    }
+    // Give the piece room: nudge the chosen offset until its footprint clears its neighbours'.
+    const occupied = occupiedAt(existing, place);
+    const radius = input.kind || input.spec ? creationFootprintRadius({ kind: input.kind, spec: input.spec }) : DEFAULT_FOOTPRINT_RADIUS;
+    const spot = findFreePlacement(occupied, { x: offsetX, z: offsetZ }, radius, 16, {
+      base: PLACES[place].feature,
+      landRadius: repo.getWorldState(this.db).landRadius,
+    });
+    offsetX = spot.x;
+    offsetZ = spot.z;
     const base = PLACES[place].feature;
     return { anchor: { place, offsetX, offsetY, offsetZ }, x: base.x + offsetX, z: base.z + offsetZ };
   }
@@ -2582,7 +2590,7 @@ export class Runtime {
       collider: behaviorInputs.collider,
       state: null,
     });
-    const placement = this.resolvePlacementFields(input, existing);
+    const placement = this.resolvePlacementFields({ ...input, kind: 'object', spec }, existing);
     const actorName = sanitizeText(access.actorName || 'a visitor', 32) || 'a visitor';
     const source = input.source ?? access.source ?? 'visitor';
     const description = sanitizeText(
@@ -2757,7 +2765,10 @@ export class Runtime {
     if (existing.length >= MAX_ACTIVE_CREATIONS) {
       throw new HttpError(400, 'clearing_full', 'The clearing is full of creations right now.');
     }
-    const placement = this.resolvePlacementFields({ place: record.anchor.place, offsetX: record.anchor.offsetX + 0.8, offsetZ: record.anchor.offsetZ + 0.8 }, existing);
+    const placement = this.resolvePlacementFields(
+      { place: record.anchor.place, offsetX: record.anchor.offsetX + 0.8, offsetZ: record.anchor.offsetZ + 0.8, kind: record.kind, spec: record.data },
+      existing,
+    );
     const anchor = record.anchor.freeCoords
       ? { ...record.anchor, offsetX: record.anchor.offsetX + 0.8, offsetZ: record.anchor.offsetZ + 0.8 }
       : placement.anchor;

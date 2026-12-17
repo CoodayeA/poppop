@@ -259,6 +259,11 @@ export function updateCreationRecord(db: Db, id: number, input: {
   return getCreationRecord(db, id);
 }
 
+/** Nudge an anchored creation within its landmark frame without creating a content version. */
+export function updateCreationAnchorOffsets(db: Db, id: number, offsetX: number, offsetZ: number): void {
+  db.prepare("UPDATE creations SET anchor_x = ?, anchor_z = ? WHERE id = ? AND status = 'active'").run(offsetX, offsetZ, id);
+}
+
 /** Persist runtime state (scores, on/off, ammo, cooldown) without creating a content version. */
 export function updateCreationStateRecord(db: Db, id: number, state: Record<string, unknown>): void {
   db.prepare('UPDATE creations SET state_json = ? WHERE id = ?').run(JSON.stringify(state), id);
