@@ -1528,6 +1528,34 @@ textarea:focus-visible {
   padding: 12px 22px;
 }
 
+.intro-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 2;
+  min-width: 44px;
+  min-height: 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 0;
+  background: rgba(72, 99, 71, 0.1);
+  color: var(--ink-soft);
+  font-size: 1.45rem;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease;
+}
+
+.intro-close:hover {
+  background: rgba(72, 99, 71, 0.18);
+  color: var(--ink);
+}
+
 /* Toast ------------------------------------------------------------------- */
 
 .toast {
@@ -6401,7 +6429,7 @@ textarea:focus-visible {
 
 @media (max-height: 680px) {
   .intro-backdrop {
-    padding: 12px;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
   }
 
   .intro-card {
@@ -6432,6 +6460,218 @@ textarea:focus-visible {
 
   .intro-points {
     margin: 10px 0 8px;
+  }
+}
+
+/* Mobile UX polish: readable intro, balanced top nav, crisp dock & More sheet */
+@media (max-width: 720px) {
+  .bottom-bar {
+    bottom: max(10px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .action-buttons {
+    background: rgba(251, 246, 234, 0.97) !important;
+  }
+
+  .action-buttons .btn,
+  .action-buttons .btn-paper,
+  .action-buttons .btn-primary {
+    min-height: 56px;
+    font-size: 0.78rem;
+    font-weight: 650;
+    line-height: 1.15;
+  }
+
+  .action-buttons .btn-paper {
+    color: var(--ink);
+  }
+
+  .action-buttons .dock-notes {
+    color: var(--moss-deep);
+  }
+
+  .more-sheet-item {
+    min-height: 48px;
+    font-size: 0.875rem;
+    color: var(--ink);
+    border-color: rgba(58, 49, 36, 0.16);
+  }
+
+  .more-sheet-label {
+    font-size: 0.875rem;
+  }
+
+  .more-sheet-hint {
+    font-size: 0.78rem;
+    color: var(--ink-soft);
+  }
+}
+
+@media (max-width: 520px) {
+  .top-nav {
+    gap: 6px !important;
+    padding: 4px;
+    justify-content: space-between;
+    mask-image: none;
+    -webkit-mask-image: none;
+    overflow-x: hidden;
+  }
+
+  .top-nav .nav-pill {
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    text-align: center;
+    min-height: 44px;
+    font-size: 13px !important;
+    padding: 0 8px !important;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .top-nav .nav-badge {
+    margin-left: 4px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    flex: none;
+  }
+
+  .has-top-nav .masthead {
+    top: calc(max(10px, env(safe-area-inset-top)) + 58px);
+  }
+
+  .intro-backdrop {
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  }
+
+  .intro-card {
+    padding: 28px 20px 20px;
+    border-radius: 24px;
+    max-height: min(
+      92dvh,
+      calc(100dvh - max(12px, env(safe-area-inset-top)) - max(12px, env(safe-area-inset-bottom)))
+    );
+  }
+
+  .intro-close {
+    top: 10px;
+    right: 10px;
+  }
+
+  .intro-scroll {
+    padding-bottom: 6px;
+  }
+
+  .intro-title {
+    margin: 6px 0 10px;
+    font-size: clamp(1.85rem, 8.2vw, 2.35rem);
+    line-height: 1.05;
+  }
+
+  .intro-copy {
+    font-size: 0.94rem;
+    line-height: 1.5;
+    margin-bottom: 10px;
+  }
+
+  .intro-card .trait-row {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .intro-card .trait-chip {
+    font-size: 0.8125rem;
+    padding: 5px 11px;
+  }
+
+  .intro-birth-quote {
+    margin: 10px 0 8px;
+    padding: 12px 14px;
+    font-size: 0.95rem;
+    line-height: 1.55;
+  }
+
+  .intro-first-thought {
+    margin: 6px 0 10px;
+    font-size: 0.82rem;
+    line-height: 1.5;
+  }
+
+  .intro-points {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin: 14px 0 12px;
+    font-size: 0.82rem;
+  }
+
+  .intro-points span {
+    justify-content: center;
+    min-height: 40px;
+    padding: 8px 10px;
+    line-height: 1.25;
+  }
+
+  .intro-points span svg {
+    flex: none;
+  }
+
+  .intro-points span:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+    justify-self: center;
+    padding-inline: 16px;
+  }
+
+  .intro-btn {
+    flex: none;
+    width: 100%;
+    min-height: 48px;
+    margin-top: 12px;
+    padding: 12px 20px;
+    font-size: 0.94rem;
+  }
+}
+
+@media (max-width: 520px) and (max-height: 680px) {
+  .intro-card {
+    padding: 20px 18px 16px;
+  }
+
+  .intro-title {
+    margin: 4px 0 8px;
+    font-size: clamp(1.75rem, 7vw, 2.1rem);
+  }
+
+  .intro-birth-quote {
+    margin: 8px 0 6px;
+    padding: 10px 12px;
+  }
+
+  .intro-points {
+    margin: 10px 0 8px;
+  }
+}
+
+@media (max-width: 360px) {
+  .top-nav {
+    left: 8px;
+    right: 8px;
+    gap: 4px !important;
+    padding: 3px;
+  }
+
+  .top-nav .nav-pill {
+    min-height: 44px;
+    font-size: 12px !important;
+    padding: 0 4px !important;
+  }
+
+  .action-buttons .btn,
+  .action-buttons .btn-paper,
+  .action-buttons .btn-primary {
+    font-size: 0.75rem;
   }
 }
 

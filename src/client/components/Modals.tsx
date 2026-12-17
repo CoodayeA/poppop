@@ -1215,6 +1215,9 @@ export function IntroOverlay({
   return (
     <div className="intro-backdrop" role="dialog" aria-modal="true" aria-labelledby="intro-title">
       <div className="intro-card">
+        <button type="button" className="intro-close" onClick={onDismiss} aria-label="Close intro">
+          ×
+        </button>
         <div className="intro-scroll">
         <div className="intro-mark" aria-hidden="true">
           <LeafMark width={30} height={30} />
