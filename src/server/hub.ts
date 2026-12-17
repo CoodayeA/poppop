@@ -7,11 +7,30 @@ export interface HubClient {
   terminate?: () => void;
 }
 
+/**
+ * Minimum time a pinged client gets to pong before a sweep may treat it as dead. Guards against
+ * a hub being swept twice in quick succession (e.g. the same hub reached via two lists in one
+ * timer tick): the second sweep must not kill clients whose pong simply hasn't arrived yet.
+ */
+export const PONG_GRACE_MS = 5_000;
+
+export interface HubOptions {
+  /** Clock override for tests. */
+  now?: () => number;
+}
+
 export class Hub {
   private clients = new Set<HubClient>();
   private silentClients = new Set<HubClient>();
   private alive = new WeakMap<HubClient, boolean>();
+  /** When each client was last pinged by sweepLiveness. */
+  private pingedAt = new WeakMap<HubClient, number>();
   private wisps = new Map<HubClient, VisitorWisp>();
+  private readonly now: () => number;
+
+  constructor(opts: HubOptions = {}) {
+    this.now = opts.now ?? Date.now;
+  }
 
   add(client: HubClient, opts: { silent?: boolean } = {}): void {
     this.clients.add(client);
@@ -61,8 +80,15 @@ export class Hub {
     }
   }
 
-  /** Sweeps stale sockets that missed the previous ping interval. Returns true if any non-silent client dropped. */
+  /**
+   * Sweeps stale sockets that missed the previous ping interval. Returns true if any non-silent client dropped.
+   *
+   * Invariant: a client is only terminated for liveness if it was pinged at least PONG_GRACE_MS ago and has
+   * not ponged (markAlive) since. A client pinged more recently than that is left alone — neither killed nor
+   * re-pinged — so back-to-back sweeps within one tick are harmless. Closed sockets are always removed.
+   */
   sweepLiveness(): boolean {
+    const now = this.now();
     let watcherDropped = false;
     for (const client of this.clients) {
       if (client.readyState !== 1) {
@@ -71,6 +97,8 @@ export class Hub {
         continue;
       }
       if (this.alive.get(client) === false) {
+        const pingedAt = this.pingedAt.get(client);
+        if (pingedAt !== undefined && now - pingedAt < PONG_GRACE_MS) continue; // pong still in flight
         if (!this.silentClients.has(client)) watcherDropped = true;
         this.remove(client);
         try {
@@ -81,6 +109,7 @@ export class Hub {
         continue;
       }
       this.alive.set(client, false);
+      this.pingedAt.set(client, now);
       try {
         client.ping?.();
       } catch {

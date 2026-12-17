@@ -4,6 +4,12 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.5.1 — 2026-12-17 · Staying connected
+
+### Fixed
+
+- Visitors no longer get dropped and reconnected every half minute — the clearing stays live and watching feels steady.
+
 ## 0.5.0 — 2026-12-17 · Things stay as you left them
 
 ### Improved
