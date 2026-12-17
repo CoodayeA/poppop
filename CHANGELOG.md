@@ -4,6 +4,13 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.9.1 — 2026-12-17 · Nothing hidden at the edges
+
+### Fixed
+
+- Open panels and release notes now show a soft fade at the bottom whenever there's more below — and the fade clears when you reach the end.
+- A clearer scrollbar makes long notes and release notes easy to scroll.
+
 ## 0.9.0 — 2026-12-17 · A tidier, clearer clearing
 
 ### Fixed

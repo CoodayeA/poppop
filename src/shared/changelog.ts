@@ -1,7 +1,7 @@
 // User-facing release notes. Shared by the server (/api/health, /api/whats-new) and the
 // client's "What's new" sheet. Newest entry first; keep CHANGELOG.md at the repo root in sync.
 
-export const APP_VERSION = '0.9.0';
+export const APP_VERSION = '0.9.1';
 
 export interface ChangelogSection {
   label: 'Added' | 'Improved' | 'Fixed';
@@ -17,6 +17,20 @@ export interface ChangelogEntry {
 }
 
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    version: '0.9.1',
+    date: '2026-12-17',
+    title: 'Nothing hidden at the edges',
+    sections: [
+      {
+        label: 'Fixed',
+        items: [
+          "Open panels and release notes now show a soft fade at the bottom whenever there's more below — and the fade clears when you reach the end.",
+          'A clearer scrollbar makes long notes and release notes easy to scroll.',
+        ],
+      },
+    ],
+  },
   {
     version: '0.9.0',
     date: '2026-12-17',

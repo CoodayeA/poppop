@@ -593,53 +593,64 @@ textarea:focus-visible {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 18px 14px 40px 20px;
-  --fade-bg: #f8f2e7;
+  scrollbar-gutter: stable;
+  padding: 18px 10px 40px 20px;
 }
 
 .tab-body::-webkit-scrollbar {
-  width: 6px;
+  width: 10px;
 }
 
 .tab-body::-webkit-scrollbar-track {
   margin: 6px 0 22px;
   border-radius: 999px;
-  background: rgba(82, 69, 50, 0.07);
+  background: rgba(82, 69, 50, 0.1);
 }
 
 .tab-body::-webkit-scrollbar-thumb {
-  background: rgba(96, 80, 56, 0.4);
+  background: rgba(82, 66, 44, 0.62);
+  border: 2px solid transparent;
+  background-clip: padding-box;
   border-radius: 999px;
+  min-height: 36px;
 }
 
 .tab-body::-webkit-scrollbar-thumb:hover {
-  background: rgba(96, 80, 56, 0.58);
+  background: rgba(70, 56, 36, 0.8);
+  background-clip: padding-box;
 }
 
 @supports not selector(::-webkit-scrollbar) {
   .tab-body {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(96, 80, 56, 0.4) rgba(82, 69, 50, 0.07);
+    scrollbar-width: auto;
+    scrollbar-color: rgba(82, 66, 44, 0.62) rgba(82, 69, 50, 0.1);
   }
 }
 
-/* Non-interactive fade pinned to a scroller's bottom edge while more content sits below. */
-.scroll-fade::after {
-  content: '';
-  position: sticky;
-  bottom: 0;
-  z-index: 1;
-  display: block;
-  height: 44px;
-  margin-top: -44px;
-  background: linear-gradient(to bottom, transparent, var(--fade-bg, #fbf6ec) 88%);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.2s ease;
+/*
+ * Bottom-edge fade while more content sits below (`.more-below` from useMoreBelow). The mask is on
+ * the scroller itself because its box doesn't scroll, so the fade stays pinned to the visible bottom
+ * edge; a second, solid layer over the right-hand scrollbar gutter keeps the scrollbar unfaded.
+ */
+.scroll-fade {
+  --scrollbar-size: 10px;
 }
 
-.scroll-fade.more-below::after {
-  opacity: 1;
+.scroll-fade.more-below {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent), linear-gradient(#000, #000);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 44px), transparent), linear-gradient(#000, #000);
+  -webkit-mask-size: 100% 100%, var(--scrollbar-size) 100%;
+  mask-size: 100% 100%, var(--scrollbar-size) 100%;
+  -webkit-mask-position: 0 0, 100% 0;
+  mask-position: 0 0, 100% 0;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .scroll-fade {
+    --scrollbar-size: 16px;
+  }
 }
 
 .tab-content {
@@ -7120,10 +7131,10 @@ textarea:focus-visible {
   flex: 1 1 auto;
   min-height: 0;
   margin-right: -20px;
-  padding: 10px 14px 28px 0;
+  padding: 10px 10px 28px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  --fade-bg: #fbf6ec;
+  scrollbar-gutter: stable;
 }
 
 .whats-new-scroll:focus-visible {
@@ -7133,28 +7144,31 @@ textarea:focus-visible {
 }
 
 .whats-new-scroll::-webkit-scrollbar {
-  width: 6px;
+  width: 10px;
 }
 
 .whats-new-scroll::-webkit-scrollbar-track {
   margin: 8px 0 24px;
   border-radius: 999px;
-  background: rgba(82, 69, 50, 0.08);
+  background: rgba(82, 69, 50, 0.1);
 }
 
 .whats-new-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  background-clip: padding-box;
   border-radius: 999px;
-  background: rgba(96, 80, 56, 0.42);
+  background-color: rgba(82, 66, 44, 0.62);
+  min-height: 36px;
 }
 
 .whats-new-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(96, 80, 56, 0.6);
+  background-color: rgba(70, 56, 36, 0.8);
 }
 
 @supports not selector(::-webkit-scrollbar) {
   .whats-new-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(96, 80, 56, 0.42) rgba(82, 69, 50, 0.08);
+    scrollbar-width: auto;
+    scrollbar-color: rgba(82, 66, 44, 0.62) rgba(82, 69, 50, 0.1);
   }
 }
 
@@ -7260,7 +7274,7 @@ textarea:focus-visible {
 
   .whats-new-scroll {
     margin-right: -12px;
-    padding: 10px 8px calc(24px + env(safe-area-inset-bottom)) 0;
+    padding: 10px 4px calc(24px + env(safe-area-inset-bottom)) 0;
   }
 }
 
