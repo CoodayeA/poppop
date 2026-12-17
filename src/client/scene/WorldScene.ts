@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PatchGrowth, WaterParts } from './water-parts';
 import { HomeDecor } from './home-decor';
 import { PocketKiteMesh } from './pet';
+import { createGlowSprite, disposeGlowSprite } from './pulse-fx';
 import { DreamWorldView } from './dream-world';
 import { ClearingWildlife } from './wildlife';
 import { PondLanternsMesh } from './pond-lanterns';
@@ -215,7 +216,8 @@ export class WorldScene {
   private readonly creationById = new Map<number, Creation>();
   private readonly entityMeshes = new Map<number, { mesh: THREE.Mesh; target: THREE.Vector3 }>();
   private readonly burstParticles: { mesh: THREE.Mesh; vx: number; vy: number; vz: number; life: number; maxLife: number }[] = [];
-  private readonly liveLights: { light: THREE.PointLight; life: number; maxLife: number; intensity: number }[] = [];
+  // Creation `light` fx are additive glow sprites, not PointLights (see pulse-fx.ts).
+  private readonly liveGlows: { sprite: THREE.Sprite; life: number; maxLife: number; opacity: number; size: number }[] = [];
   private readonly creationReactions = new Map<number, { kind: 'hit' | 'fire'; reaction: string; t: number; duration: number }>();
   private armedCreationId: number | null = null;
   private aimDrag: { creationId: number; startX: number; startY: number; pull: number; yaw: number; pitch: number } | null = null;
@@ -306,16 +308,20 @@ export class WorldScene {
   }
 
   private spawnLiveLight(x: number, y: number, z: number, color: string, intensity: number): void {
-    // A new light changes the light count, recompiling every lit shader mid-play.
+    // Glow sprite instead of a PointLight: changing the light count recompiles every lit shader.
     if (this.lowSpec) return;
-    while (this.liveLights.length >= 4) {
-      const old = this.liveLights.shift();
-      if (old) this.scene.remove(old.light);
+    while (this.liveGlows.length >= 4) {
+      const old = this.liveGlows.shift();
+      if (old) disposeGlowSprite(old.sprite);
     }
-    const light = new THREE.PointLight(color, intensity, 9, 2);
-    light.position.set(x, y, z);
-    this.scene.add(light);
-    this.liveLights.push({ light, life: 0.9, maxLife: 0.9, intensity });
+    const strength = THREE.MathUtils.clamp(intensity / 1.8, 0.35, 2);
+    const sprite = createGlowSprite(color);
+    if (!sprite) return;
+    const size = 2.6 + strength * 1.6;
+    sprite.position.set(x, y, z);
+    sprite.scale.setScalar(size);
+    this.scene.add(sprite);
+    this.liveGlows.push({ sprite, life: 0.9, maxLife: 0.9, opacity: Math.min(1, 0.55 + strength * 0.3), size });
   }
 
   private reactCreation(id: number, kind: 'hit' | 'fire', reaction = 'wobble'): void {
@@ -1557,15 +1563,17 @@ export class WorldScene {
       particle.mesh.rotation.y += dt * 3;
       (particle.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(1, particle.life / particle.maxLife);
     }
-    for (let i = this.liveLights.length - 1; i >= 0; i -= 1) {
-      const entry = this.liveLights[i];
+    for (let i = this.liveGlows.length - 1; i >= 0; i -= 1) {
+      const entry = this.liveGlows[i];
       entry.life -= dt;
       if (entry.life <= 0) {
-        this.scene.remove(entry.light);
-        this.liveLights.splice(i, 1);
+        disposeGlowSprite(entry.sprite);
+        this.liveGlows.splice(i, 1);
         continue;
       }
-      entry.light.intensity = entry.intensity * (entry.life / entry.maxLife);
+      const t = entry.life / entry.maxLife;
+      entry.sprite.material.opacity = entry.opacity * t;
+      entry.sprite.scale.setScalar(entry.size * (1 + (1 - t) * 0.35));
     }
     this.guestCreature?.update(this.elapsed, dt);
     if (this.dreamWorld.isOpen()) {
@@ -2163,8 +2171,8 @@ export class WorldScene {
       (particle.mesh.material as THREE.Material).dispose();
     }
     this.burstParticles.length = 0;
-    for (const entry of this.liveLights) this.scene.remove(entry.light);
-    this.liveLights.length = 0;
+    for (const entry of this.liveGlows) disposeGlowSprite(entry.sprite);
+    this.liveGlows.length = 0;
     if (this.aimLine) {
       this.scene.remove(this.aimLine);
       this.aimLine.geometry.dispose();
