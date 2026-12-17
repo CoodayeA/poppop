@@ -5,7 +5,7 @@ import { creationVerbs, describeCreationState } from '../../shared/interactive';
 import { BIOMES, MAX_SKETCH_POINTS, MAX_SKETCH_STROKES, OFFERING_IDS, OFFERINGS, PLACES, SKETCH_COLORS, type OfferingId } from '../../shared/catalog';
 import { deleteCreation, editCreation, endBenchSession, interactCreation, postNote, postOffering, remixCreation, sendBenchMessage } from '../lib/api';
 import { capitalize, formatDateTime, formatRelative } from '../lib/format';
-import { CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
+import { BenchIcon, CloseIcon, EyeIcon, GiftIcon, LeafMark, NoteIcon } from './Icons';
 
 interface ModalProps {
   children: ReactNode;
@@ -1212,6 +1212,15 @@ export function IntroOverlay({
 
   const creature = snapshot.creature;
   const biome = snapshot.biome ? BIOMES[snapshot.biome] : null;
+  const stageLabel = snapshot.growth?.stageLabel;
+  const ageMs = creature ? Date.now() - Date.parse(creature.createdAt) : 0;
+  const kicker = !creature
+    ? 'a small world with a life of its own'
+    : !(ageMs >= 86_400_000)
+      ? 'just hatched in the clearing'
+      : stageLabel
+        ? `${stageLabel.toLowerCase()} of the clearing`
+        : 'resident of the clearing';
   return (
     <div className="intro-backdrop" role="dialog" aria-modal="true" aria-labelledby="intro-title">
       <div className="intro-card">
@@ -1229,7 +1238,7 @@ export function IntroOverlay({
             ))}
           </div>
         )}
-        <p className="kicker">{creature ? 'just hatched in the clearing' : 'a small world with a life of its own'}</p>
+        <p className="kicker">{kicker}</p>
         <h2 id="intro-title" className="intro-title">
           {creature ? `Meet ${creature.name}` : 'PopPop'}
         </h2>
@@ -1263,7 +1272,7 @@ export function IntroOverlay({
             <NoteIcon width={18} height={18} /> leave a note
           </span>
           <span>
-            <GiftIcon width={18} height={18} /> sit at the tea bench
+            <BenchIcon width={18} height={18} /> sit at the tea bench
           </span>
         </div>
         </div>
