@@ -4,6 +4,7 @@ import { PLACES, type BiomeId, type NudgeKind, type PlaceId } from '../../shared
 import type { WorldState } from '../../shared/types';
 import { canvasTexture, disposeObject3D, flatStandard, luminanceNoiseTexture, mulberry32, pick } from './utils';
 import { LivingPond } from './living-pond';
+import { createPulseFx, disposePulseFx, updatePulseFx, type PulseFx } from './pulse-fx';
 import type { SkyState } from '../../shared/world-clock';
 
 interface BiomeTheme {
@@ -284,8 +285,9 @@ export class Environment {
   private readonly nightLights: NightLight[] = [];
   private readonly ripples: Ripple[] = [];
   private readonly floaters: Floater[] = [];
-  private readonly nudgePulses: { ring: THREE.Mesh; light: THREE.PointLight | null; life: number }[] = [];
-  // Low-power devices skip transient pulse lights: a changing light count forces shader recompiles.
+  // Click/event pulses are unlit ring + halo (see pulse-fx.ts): never add lights here at runtime.
+  private readonly nudgePulses: PulseFx[] = [];
+  // Low-power devices get the ring only (no additive halo overdraw).
   private readonly lowPower: boolean;
   private easelMaterial: THREE.MeshStandardMaterial | null = null;
   private easelTexture: THREE.Texture | null = null;
@@ -1446,22 +1448,11 @@ export class Environment {
   }
 
   triggerPulseAt(x: number, z: number, colorHex = '#f5df9c'): void {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.35, 0.52, 24),
-      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.set(x, 0.18, z);
-    this.root.add(ring);
-
-    let light: THREE.PointLight | null = null;
-    if (!this.lowPower) {
-      light = new THREE.PointLight(colorHex, 3.2, 10, 1.5);
-      light.position.set(x, 1.5, z);
-      this.root.add(light);
-    }
-
-    this.nudgePulses.push({ ring, light, life: 1 });
+    // No PointLight: a changing light count recompiles every lit shader (a lag spike per click).
+    const pulse = createPulseFx(x, z, colorHex, { halo: !this.lowPower });
+    this.root.add(pulse.ring);
+    if (pulse.halo) this.root.add(pulse.halo);
+    this.nudgePulses.push(pulse);
   }
 
   triggerNudge(kind: NudgeKind): void {
@@ -1546,18 +1537,11 @@ export class Environment {
       const pulse = this.nudgePulses[i];
       pulse.life -= dt * 0.45;
       if (pulse.life <= 0) {
-        this.root.remove(pulse.ring);
-        if (pulse.light) this.root.remove(pulse.light);
-        pulse.ring.geometry.dispose();
-        (pulse.ring.material as THREE.Material).dispose();
+        disposePulseFx(pulse);
         this.nudgePulses.splice(i, 1);
         continue;
       }
-      const progress = 1 - pulse.life;
-      const scale = 1 + progress * 4.5;
-      pulse.ring.scale.set(scale, scale, 1);
-      (pulse.ring.material as THREE.MeshBasicMaterial).opacity = pulse.life * 0.85;
-      if (pulse.light) pulse.light.intensity = pulse.life * 3.2;
+      updatePulseFx(pulse);
     }
     for (const ripple of this.ripples) {
       const t = ((elapsed * ripple.speed + ripple.phase) % 1 + 1) % 1;
@@ -1587,6 +1571,9 @@ export class Environment {
 
   dispose(): void {
     if (this.easelTexture) this.easelTexture.dispose();
+    // Detach pulses first so disposeObject3D below doesn't free the shared glow texture.
+    for (const pulse of this.nudgePulses) disposePulseFx(pulse);
+    this.nudgePulses.length = 0;
     this.scene.remove(this.root);
     disposeObject3D(this.root);
   }
