@@ -47,6 +47,8 @@ interface WorldCanvasProps {
   liveEvent?: { data: CreationLiveEvent; seq: number } | null;
   onAimPreview?: (aim: AimPreview | null) => void;
   onAimRelease?: (aim: AimPreview) => void;
+  /** An editable creation was dragged to a new spot; return (or resolve) false to snap it back to its snapshot spot. */
+  onMoveCreation?: (id: number, point: { x: number; z: number }) => boolean | void | Promise<boolean>;
 }
 
 export function WorldCanvas({
@@ -89,6 +91,7 @@ export function WorldCanvas({
   liveEvent = null,
   onAimPreview,
   onAimRelease,
+  onMoveCreation,
 }: WorldCanvasProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<WorldScene | null>(null);
@@ -112,6 +115,7 @@ export function WorldCanvas({
     onSpawnPoint,
     onAimPreview,
     onAimRelease,
+    onMoveCreation,
   });
   callbacksRef.current = {
     onSelectNote,
@@ -133,6 +137,7 @@ export function WorldCanvas({
     onSpawnPoint,
     onAimPreview,
     onAimRelease,
+    onMoveCreation,
   };
   const [sceneState, setSceneState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const gazeRef = useRef<GazeMode | null>(gaze);
@@ -166,6 +171,7 @@ export function WorldCanvas({
         onSpawnPoint: (point) => callbacksRef.current.onSpawnPoint?.(point),
         onAimPreview: (aim) => callbacksRef.current.onAimPreview?.(aim),
         onAimRelease: (aim) => callbacksRef.current.onAimRelease?.(aim),
+        onMoveCreation: (id, point) => callbacksRef.current.onMoveCreation?.(id, point),
         onReady: () => setSceneState('ready'),
       });
       sceneRef.current = scene;

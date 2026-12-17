@@ -25,6 +25,22 @@ import { Creature } from './creature';
 import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectileMesh, buildProjectsGroup } from './props';
 import { buildWorldFeaturesGroup } from './world-features';
 import { createBlobShadow, disposeObject3D, selectVisibleLights } from './utils';
+import {
+  IDLE,
+  anchorWorldPosition,
+  creationYaw,
+  diffCreations,
+  dragDropPoint,
+  dragReducer,
+  faceCenterYaw,
+  isRealMove,
+  placeCreationEntry,
+  type CreationKey,
+  type DragEffect,
+  type DragEvent,
+  type DragState,
+  type GroundPoint,
+} from './creation-drag';
 import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } from './overhead';
 import { HOME_CAMERA, HOME_ORIGIN, HOME_TARGET, HomeInterior } from './home';
 import { localHourFloat } from '../lib/format';
@@ -54,6 +70,8 @@ export interface WorldSceneCallbacks {
   onAimPreview?: (aim: AimPreview | null) => void;
   /** Released pull on a launcher: the app sends the authoritative fire interaction. */
   onAimRelease?: (aim: AimPreview) => void;
+  /** An editable creation was dragged to a new ground spot. Return (or resolve) false to snap it back. */
+  onMoveCreation?: (id: number, point: GroundPoint) => boolean | void | Promise<boolean>;
   /** Fired once after the scene has rendered its first frame. */
   onReady?: () => void;
 }
@@ -88,6 +106,17 @@ interface PointerDown {
   button: number;
 }
 
+/** Scene-side bookkeeping for a press/carry; the phase lives in the `dragReducer` state. */
+interface CreationCarry {
+  /** Pre-drag position and yaw of the creation's root, restored on cancel. */
+  origin: THREE.Vector3;
+  yaw: number;
+  /** Creation root minus the grab point on its ground plane, so it doesn't jump to the pointer. */
+  grabOffset: GroundPoint;
+  drop: GroundPoint | null;
+  controlsWereEnabled: boolean;
+}
+
 const FEATURE_VERBS: Record<WorldFeature['kind'], string> = {
   island: 'raised an island',
   cavern: 'dug a cavern',
@@ -97,13 +126,8 @@ const FEATURE_VERBS: Record<WorldFeature['kind'], string> = {
 };
 
 function creationPosition(creation: Creation): THREE.Vector3 {
-  const place = PLACES[creation.anchor.place];
-  const free = creation.anchor.freeCoords;
-  return new THREE.Vector3(
-    free ? creation.anchor.offsetX : (place?.feature.x ?? 0) + creation.anchor.offsetX,
-    creation.anchor.offsetY ?? 0,
-    free ? creation.anchor.offsetZ : (place?.feature.z ?? 0) + creation.anchor.offsetZ,
-  );
+  const { x, y, z } = anchorWorldPosition(creation.anchor);
+  return new THREE.Vector3(x, y, z);
 }
 
 function creatureSignature(snapshot: WorldSnapshot): string {
@@ -159,7 +183,6 @@ export class WorldScene {
   private projectsGroup: THREE.Group | null = null;
   private projectsSig = '';
   private creationsGroup: THREE.Group | null = null;
-  private creationsSig = '';
   private creationAnimate: ((elapsed: number, dt: number) => void) | null = null;
   private worldFeaturesGroup: THREE.Group | null = null;
   private worldFeaturesSig = '';
@@ -224,6 +247,14 @@ export class WorldScene {
   private aimLine: THREE.Line | null = null;
   private aimMarker: THREE.Mesh | null = null;
   private lastAim: AimPreview | null = null;
+  private dragState: DragState = IDLE;
+  private dragCarry: CreationCarry | null = null;
+  /** Per-creation keys from the last build, so a move repositions instead of rebuilding. */
+  private creationKeys: Map<number, CreationKey> | null = null;
+  /** Yaw kept through a drop for pieces whose facing came from their old place anchor. */
+  private readonly keptYaw = new Map<number, number>();
+  /** Creations this viewer just dropped: their version bump is a move, not a "reworked" moment. */
+  private readonly locallyMoved = new Map<number, number>();
 
   /** When active, the next ground click reports a conjure placement point instead of selecting. */
   setSpawnPicking(picking: boolean): void {
@@ -235,6 +266,7 @@ export class WorldScene {
   setArmedCreation(id: number | null): void {
     if (this.armedCreationId === id) return;
     if (this.aimDrag) this.cancelAimDrag();
+    this.resetCreationDrag();
     this.armedCreationId = id;
     if (this.gazeMode === null) this.controls.enabled = true;
     this.renderer.domElement.style.cursor = id !== null ? 'crosshair' : '';
@@ -368,13 +400,7 @@ export class WorldScene {
   }
 
   private creationWorldPoint(creation: Creation): THREE.Vector3 {
-    const place = PLACES[creation.anchor.place];
-    const free = creation.anchor.freeCoords;
-    return new THREE.Vector3(
-      free ? creation.anchor.offsetX : (place?.feature.x ?? 0) + creation.anchor.offsetX,
-      creation.anchor.offsetY ?? 0,
-      free ? creation.anchor.offsetZ : (place?.feature.z ?? 0) + creation.anchor.offsetZ,
-    );
+    return creationPosition(creation);
   }
 
   private updateAimFromPointer(clientX: number, clientY: number): void {
@@ -651,6 +677,7 @@ export class WorldScene {
     dom.addEventListener('pointerup', this.handlePointerUp);
     dom.addEventListener('pointermove', this.handlePointerMove);
     dom.addEventListener('pointerleave', this.handlePointerLeave);
+    dom.addEventListener('pointercancel', this.handlePointerCancel);
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
 
@@ -895,26 +922,18 @@ export class WorldScene {
     }
 
     // Atelier creations: glowing frames for web pieces, primitive sculptures for 3D objects.
-    const creationsSig = JSON.stringify(
-      snapshot.creations.map((creation) => [
-        creation.id,
-        creation.version,
-        creation.kind,
-        creation.title,
-        creation.accent,
-        creation.anchor,
-        // spec is excluded: creation.version bumps on every content change.
-      ]),
-    );
-    if (creationsSig !== this.creationsSig) {
-      this.creationsSig = creationsSig;
+    // A move only repositions the moved groups; adds, removals and reworks rebuild the group.
+    const diff = diffCreations(this.creationsGroup ? this.creationKeys : null, snapshot.creations);
+    if (diff.type === 'rebuild') {
+      this.creationKeys = diff.keys;
       if (this.creationsGroup) {
         this.scene.remove(this.creationsGroup);
         disposeObject3D(this.creationsGroup);
         this.creationsGroup = null;
         this.creationAnimate = null;
       }
-      const built = buildCreationsGroup(snapshot.creations);
+      for (const id of this.keptYaw.keys()) if (!diff.keys.has(id)) this.keptYaw.delete(id);
+      const built = buildCreationsGroup(snapshot.creations, this.keptYaw);
       this.creationsGroup = built.group;
       this.creationAnimate = built.animate;
       this.scene.add(this.creationsGroup);
@@ -925,6 +944,25 @@ export class WorldScene {
     }
     // Keep toggle state fresh even when the geometry did not change.
     for (const creation of snapshot.creations) this.creationById.set(creation.id, creation);
+    this.dispatchDrag({ type: 'snapshot', editable: (id) => this.creationById.get(id)?.canEdit === true });
+    if (diff.type === 'rebuild') {
+      this.reattachCarry();
+    } else if (diff.type === 'reposition') {
+      this.creationKeys = diff.keys;
+      const carried = this.dragCreationId();
+      for (const id of diff.ids) {
+        if (id === carried && this.dragCarry) {
+          // Moved under us (someone else, or our own echo): a cancel now returns it there.
+          const creation = this.creationById.get(id);
+          if (creation) {
+            this.dragCarry.origin.copy(creationPosition(creation));
+            this.dragCarry.yaw = creationYaw(creation, this.keptYaw.get(id));
+          }
+          continue;
+        }
+        this.syncCreationPosition(id);
+      }
+    }
     if (snapshot.entities) this.setEntities(snapshot.entities);
 
     // Shaped terrain, islands, underground caverns, and cosmos features.
@@ -1052,7 +1090,7 @@ export class WorldScene {
       const previous = this.seenCreations.get(creation.id);
       if (announce && previous === undefined) {
         this.highlight(creationPosition(creation), `${name} made “${creation.title}”`, creation.accent || accent);
-      } else if (announce && previous !== undefined && creation.version > previous) {
+      } else if (announce && previous !== undefined && creation.version > previous && !this.consumeLocalMove(creation.id)) {
         this.highlight(creationPosition(creation), `${name} reworked “${creation.title}”`, creation.accent || accent);
       }
       this.seenCreations.set(creation.id, creation.version);
@@ -1118,6 +1156,7 @@ export class WorldScene {
   /** Steps through the Hollow's door into the room inside. */
   enterHome(): void {
     if (this.inside || this.gazeMode !== null) return;
+    this.resetCreationDrag();
     this.inside = true;
     this.cameraFly = null;
     this.outsideView = { camera: this.camera.position.clone(), target: this.controls.target.clone() };
@@ -1171,6 +1210,7 @@ export class WorldScene {
   setCameraMode(mode: CameraMode): void {
     if (this.gazeMode !== null || this.dreamWorld.isOpen() || this.inside) return;
     if (mode === this.cameraMode) return;
+    this.resetCreationDrag();
     this.cameraMode = mode;
     this.keysDown.clear();
     this.walkDragLast = null;
@@ -1329,6 +1369,7 @@ export class WorldScene {
 
   /** Used by the headless screenshot pipeline. In gaze mode the camera is fixed and the UI is hidden. */
   setGazeMode(mode: GazeMode | null): void {
+    this.resetCreationDrag();
     if (mode !== null) this.leaveHome();
     this.gazeMode = mode;
     // Headless software-GL captures: shadow-map rendering every frame is the main cost.
@@ -2001,9 +2042,10 @@ export class WorldScene {
     }
   }
 
-  private isPointerOverInteractive(clientX: number, clientY: number): boolean {
+  /** First interactive thing under the pointer, the same one a click there would pick. */
+  private interactiveAt(clientX: number, clientY: number): { kind: string; id: number } | null {
     const clickables = this.currentClickables();
-    if (clickables.length === 0) return false;
+    if (clickables.length === 0) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(
       ((clientX - rect.left) / rect.width) * 2 - 1,
@@ -2011,7 +2053,264 @@ export class WorldScene {
     );
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(clickables, true);
-    return hits.some((hit) => this.findInteractive(hit.object) !== null);
+    for (const hit of hits) {
+      const interactive = this.findInteractive(hit.object);
+      if (interactive) return interactive;
+    }
+    return null;
+  }
+
+  private hoverCursor(clientX: number, clientY: number): string {
+    const interactive = this.interactiveAt(clientX, clientY);
+    if (!interactive) return 'grab';
+    if (interactive.kind === 'creation' && this.canDragCreations() && this.creationById.get(interactive.id)?.canEdit === true) {
+      return 'grab';
+    }
+    return 'pointer';
+  }
+
+  // -------------------------------------------------------------------------
+  // drag & drop for editable creations
+
+  private canDragCreations(): boolean {
+    return (
+      this.gazeMode === null &&
+      !this.inside &&
+      !this.dreamWorld.isOpen() &&
+      !this.spawnPicking &&
+      this.armedCreationId === null &&
+      this.creationsGroup !== null
+    );
+  }
+
+  private creationEntry(id: number): THREE.Object3D | null {
+    if (!this.creationsGroup) return null;
+    for (const child of this.creationsGroup.children) {
+      if (child.userData?.kind === 'creation' && child.userData?.id === id) return child;
+    }
+    return null;
+  }
+
+  /** Ground hit for the pointer on the horizontal plane at height y. */
+  private groundPointAt(clientX: number, clientY: number, y: number): GroundPoint | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1,
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hitPt = new THREE.Vector3();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -y);
+    return this.raycaster.ray.intersectPlane(plane, hitPt) ? { x: hitPt.x, z: hitPt.z } : null;
+  }
+
+  /** The editable creation a press would pick up, with its carry bookkeeping. */
+  private prepareCarry(event: PointerEvent): { creationId: number; carry: CreationCarry } | null {
+    if (event.button !== 0 || !this.canDragCreations()) return null;
+    const interactive = this.interactiveAt(event.clientX, event.clientY);
+    if (interactive?.kind !== 'creation') return null;
+    if (this.creationById.get(interactive.id)?.canEdit !== true) return null;
+    const entry = this.creationEntry(interactive.id);
+    if (!entry) return null;
+    const grab = this.groundPointAt(event.clientX, event.clientY, entry.position.y);
+    if (!grab) return null;
+    return {
+      creationId: interactive.id,
+      carry: {
+        origin: entry.position.clone(),
+        yaw: entry.rotation.y,
+        grabOffset: { x: entry.position.x - grab.x, z: entry.position.z - grab.z },
+        drop: null,
+        controlsWereEnabled: this.controls.enabled,
+      },
+    };
+  }
+
+  private dragCreationId(): number | null {
+    const state = this.dragState;
+    return state.phase === 'candidate' || state.phase === 'active' ? state.creationId : null;
+  }
+
+  /** Run one pointer/key event through the drag state machine and apply what it asks for. */
+  private dispatchDrag(event: DragEvent, pointer?: { x: number; y: number }, prepared?: CreationCarry): DragEffect {
+    const before = this.dragState;
+    const { state, effect } = dragReducer(before, event);
+    this.dragState = state;
+    const creationId = before.phase === 'candidate' || before.phase === 'active' ? before.creationId : null;
+    const dom = this.renderer.domElement;
+    const capture = (pointerId: number, on: boolean) => {
+      try {
+        if (on) dom.setPointerCapture?.(pointerId);
+        else dom.releasePointerCapture?.(pointerId);
+      } catch {
+        // ignore capture failures
+      }
+    };
+    switch (effect) {
+      case 'candidate':
+        // Orbit keeps its pointer (so a second finger can still pinch) but doesn't turn the
+        // camera under a finger that is about to carry a creation.
+        this.dragCarry = prepared ?? null;
+        this.controls.enableRotate = false;
+        break;
+      case 'abandon':
+      case 'click':
+        this.dragCarry = null;
+        this.controls.enableRotate = true;
+        break;
+      case 'promote':
+        if (this.dragCarry && state.phase === 'active') {
+          this.dragCarry.controlsWereEnabled = this.controls.enabled;
+          this.controls.enabled = false;
+          this.pointerDown = null;
+          this.walkDragLast = null;
+          capture(state.pointerId, true);
+          dom.style.cursor = 'grabbing';
+          if (pointer) this.moveCarry(pointer.x, pointer.y);
+        }
+        break;
+      case 'move':
+        if (pointer) this.moveCarry(pointer.x, pointer.y);
+        dom.style.cursor = 'grabbing';
+        break;
+      case 'commit': {
+        if (pointer) this.moveCarry(pointer.x, pointer.y);
+        const carry = this.endCarry(before, true);
+        if (carry && creationId !== null) this.commitDrop(creationId, carry);
+        break;
+      }
+      case 'cancel':
+        this.endCarry(before, true, true);
+        break;
+      case 'cancel-hold':
+        // The button is still down: keep the capture so its release reaches us and ends the hold,
+        // and don't let the rest of that press spin the camera.
+        this.endCarry(before, false, true);
+        this.controls.enableRotate = false;
+        this.pointerDown = null;
+        this.walkDragLast = null;
+        break;
+      case 'release-hold':
+        if (before.phase === 'held') capture(before.pointerId, false);
+        this.controls.enableRotate = true;
+        break;
+      default:
+        break;
+    }
+    return effect;
+  }
+
+  private moveCarry(clientX: number, clientY: number): void {
+    const carry = this.dragCarry;
+    const id = this.dragCreationId();
+    if (!carry || id === null) return;
+    const entry = this.creationEntry(id);
+    if (!entry) return;
+    const hit = this.groundPointAt(clientX, clientY, carry.origin.y);
+    if (!hit) return;
+    carry.drop = dragDropPoint(hit, carry.grabOffset);
+    // y stays as it was: dropping onto an island or raised ground doesn't lift the piece (no
+    // terrain snapping yet), and the server keeps offsetY for worldX/worldZ moves.
+    entry.position.set(carry.drop.x, carry.origin.y, carry.drop.z);
+    // Web frames keep facing the clearing as they're carried, so the drop doesn't swing them round.
+    if (this.creationById.get(id)?.kind === 'web') entry.rotation.y = faceCenterYaw(carry.drop.x, carry.drop.z);
+  }
+
+  /** Stop carrying: restore controls (and capture/cursor when it was active); optionally put it back. */
+  private endCarry(was: DragState, releaseCapture: boolean, putBack = false): CreationCarry | null {
+    const carry = this.dragCarry;
+    this.dragCarry = null;
+    this.controls.enableRotate = true;
+    if (!carry || was.phase !== 'active') return carry;
+    this.controls.enabled = carry.controlsWereEnabled;
+    if (releaseCapture) {
+      try {
+        this.renderer.domElement.releasePointerCapture?.(was.pointerId);
+      } catch {
+        // ignore release failures
+      }
+    }
+    this.renderer.domElement.style.cursor = 'grab';
+    if (putBack) {
+      const entry = this.creationEntry(was.creationId);
+      entry?.position.copy(carry.origin);
+      if (entry) entry.rotation.y = carry.yaw;
+    }
+    return carry;
+  }
+
+  private resetCreationDrag(): void {
+    this.dispatchDrag({ type: 'reset' });
+  }
+
+  private commitDrop(id: number, carry: CreationCarry): void {
+    const entry = this.creationEntry(id);
+    if (!isRealMove({ x: carry.origin.x, z: carry.origin.z }, carry.drop)) {
+      entry?.position.copy(carry.origin);
+      if (entry) entry.rotation.y = carry.yaw;
+      return;
+    }
+    const drop = carry.drop;
+    this.locallyMoved.set(id, Date.now());
+    const creation = this.creationById.get(id);
+    // A place-anchored piece becomes free-coord when moved; keep the way it faced.
+    if (creation && creation.kind !== 'web' && entry) this.keptYaw.set(id, entry.rotation.y);
+    const result = this.callbacks.onMoveCreation?.(id, drop);
+    if (result === false) {
+      this.rejectMove(id);
+    } else if (result instanceof Promise) {
+      result.then(
+        (ok) => {
+          if (!ok) this.rejectMove(id);
+        },
+        () => this.rejectMove(id),
+      );
+    }
+  }
+
+  /** A drop was refused or failed: forget it and put the mesh where the snapshot says. */
+  private rejectMove(id: number): void {
+    if (this.disposed) return;
+    this.locallyMoved.delete(id);
+    this.keptYaw.delete(id);
+    this.syncCreationPosition(id);
+  }
+
+  /**
+   * Move a creation's existing group to its snapshot anchor (and facing) without rebuilding
+   * anything. Leaves a creation that is being carried alone.
+   */
+  syncCreationPosition(id: number): void {
+    if (this.dragCreationId() === id) return;
+    const creation = this.creationById.get(id);
+    const entry = this.creationEntry(id);
+    if (!creation || !entry) return;
+    placeCreationEntry(entry, creation, this.keptYaw.get(id));
+  }
+
+  /** The creations group was rebuilt mid-drag: keep carrying the new group. */
+  private reattachCarry(): void {
+    const id = this.dragCreationId();
+    const carry = this.dragCarry;
+    if (id === null || !carry) return;
+    const entry = this.creationEntry(id);
+    if (!entry) {
+      this.resetCreationDrag();
+      return;
+    }
+    carry.origin = entry.position.clone();
+    carry.yaw = entry.rotation.y;
+    if (this.dragState.phase === 'active' && carry.drop) {
+      entry.position.set(carry.drop.x, carry.origin.y, carry.drop.z);
+      if (this.creationById.get(id)?.kind === 'web') entry.rotation.y = faceCenterYaw(carry.drop.x, carry.drop.z);
+    }
+  }
+
+  private consumeLocalMove(id: number): boolean {
+    const at = this.locallyMoved.get(id);
+    if (at === undefined) return false;
+    this.locallyMoved.delete(id);
+    return Date.now() - at < 20_000;
   }
 
   private handlePointerDown = (event: PointerEvent): void => {
@@ -2051,8 +2350,26 @@ export class WorldScene {
         }
       }
     }
+    const phase = this.dragState.phase;
+    const prepared = phase === 'idle' || phase === 'held' ? this.prepareCarry(event) : null;
+    const effect = this.dispatchDrag(
+      {
+        type: 'down',
+        pointerId: event.pointerId,
+        button: event.button,
+        x: event.clientX,
+        y: event.clientY,
+        creationId: prepared?.creationId ?? null,
+        allowed: prepared !== null,
+      },
+      undefined,
+      prepared?.carry,
+    );
+    // A second finger while carrying is ignored.
+    if (effect === 'consume') return;
+    const candidate = effect === 'candidate';
     this.pointerDown = { x: event.clientX, y: event.clientY, button: event.button };
-    if (this.cameraMode === 'walk' && event.button === 0) {
+    if (this.cameraMode === 'walk' && event.button === 0 && !candidate) {
       this.walkDragLast = { x: event.clientX, y: event.clientY };
     }
   };
@@ -2077,6 +2394,13 @@ export class WorldScene {
       if (aim) this.callbacks.onAimRelease?.(aim);
       return;
     }
+    const dragEffect = this.dispatchDrag({ type: 'up', pointerId: event.pointerId }, { x: event.clientX, y: event.clientY });
+    if (dragEffect === 'commit' || dragEffect === 'consume') {
+      // A carried creation drops here; the click pick is suppressed for this press.
+      this.pointerDown = null;
+      this.walkDragLast = null;
+      return;
+    }
     const down = this.pointerDown;
     this.pointerDown = null;
     this.walkDragLast = null;
@@ -2090,6 +2414,11 @@ export class WorldScene {
       this.updateAimFromPointer(event.clientX, event.clientY);
       return;
     }
+    const dragEffect = this.dispatchDrag(
+      { type: 'move', pointerId: event.pointerId, x: event.clientX, y: event.clientY, buttons: event.buttons },
+      { x: event.clientX, y: event.clientY },
+    );
+    if (dragEffect === 'promote' || dragEffect === 'move' || dragEffect === 'consume') return;
     if (this.cameraMode === 'walk' && this.walkDragLast && event.buttons === 1) {
       const dx = event.clientX - this.walkDragLast.x;
       const dy = event.clientY - this.walkDragLast.y;
@@ -2109,19 +2438,27 @@ export class WorldScene {
     const { clientX, clientY } = event;
     requestAnimationFrame(() => {
       this.hoverQueued = false;
-      if (this.disposed) return;
-      this.renderer.domElement.style.cursor = this.isPointerOverInteractive(clientX, clientY) ? 'pointer' : 'grab';
+      if (this.disposed || this.dragState.phase === 'active') return;
+      this.renderer.domElement.style.cursor = this.hoverCursor(clientX, clientY);
     });
   };
 
   private handlePointerLeave = (): void => {
     this.walkDragLast = null;
-    this.renderer.domElement.style.cursor = 'grab';
+    // A captured carry keeps receiving events outside the canvas; leave its cursor alone.
+    if (this.dragState.phase !== 'active') this.renderer.domElement.style.cursor = 'grab';
+  };
+
+  private handlePointerCancel = (event: PointerEvent): void => {
+    this.dispatchDrag({ type: 'cancel', pointerId: event.pointerId });
+    this.pointerDown = null;
+    this.walkDragLast = null;
   };
 
   private handleKeyDown = (event: KeyboardEvent): void => {
     const tag = (event.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (event.key === 'Escape' && this.dispatchDrag({ type: 'escape' }) !== 'pass') return;
     const key = event.key.toLowerCase();
     if (this.cameraMode === 'walk' && ['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
       this.keysDown.add(key);
@@ -2148,6 +2485,7 @@ export class WorldScene {
     dom.removeEventListener('pointerup', this.handlePointerUp);
     dom.removeEventListener('pointermove', this.handlePointerMove);
     dom.removeEventListener('pointerleave', this.handlePointerLeave);
+    dom.removeEventListener('pointercancel', this.handlePointerCancel);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
     this.controls.dispose();

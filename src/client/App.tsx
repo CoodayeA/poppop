@@ -35,6 +35,8 @@ import { LiveState } from './lib/live';
 import { PLACES } from '../shared/catalog';
 import { recordSighting } from './lib/sightings';
 import { mergeLiveSnapshot } from './lib/world-snapshot';
+import { movePatch, type GroundPoint } from './scene/creation-drag';
+import { overlayPendingMoves, resolveMoveFailure, settleMoveSuccess, shouldToastMove, type PendingMoves } from './lib/creation-moves';
 import { noteSnapshotReceived } from './lib/world-sky';
 import { POND_SPECIES, type PondSpecies } from '../shared/pond';
 import {
@@ -42,6 +44,7 @@ import {
   getMe,
   getMeadow,
   getWorld,
+  editCreation,
   interactCreation,
   introduceNeighbor,
   launchPondLantern,
@@ -226,6 +229,12 @@ function ClearingScreen({
   // omit per-viewer `canEdit`, so keep edit rights for our own fresh creations between the
   // HTTP response and the next personalized read.
   const ownedCreationIds = useRef<Set<number>>(new Set());
+  // Drops still waiting on their PATCH: a broadcast built before the save must not snap them back.
+  const pendingMoves = useRef<PendingMoves>(new Map());
+  const moveToken = useRef(0);
+  const lastMoveToastAt = useRef(0);
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
   const gotSnapshot = useRef(false);
   const toastTimer = useRef<number | null>(null);
   const introShownFor = useRef<string | null>(null);
@@ -254,6 +263,7 @@ function ClearingScreen({
     setArmedCreationId(null);
     setAimPreview(null);
     ownedCreationIds.current = new Set();
+    pendingMoves.current.clear();
   }, [slug]);
 
   useEffect(() => {
@@ -292,7 +302,10 @@ function ClearingScreen({
         gotSnapshot.current = true;
         const viewer = viewerRef.current;
         setSnapshot(previous => {
-          const merged = mergeLiveSnapshot(previous, message.data, viewer ? { id: viewer.id, username: viewer.username } : null);
+          let merged = mergeLiveSnapshot(previous, message.data, viewer ? { id: viewer.id, username: viewer.username } : null);
+          if (pendingMoves.current.size > 0) {
+            merged = { ...merged, creations: overlayPendingMoves(merged.creations, pendingMoves.current) };
+          }
           if (ownedCreationIds.current.size === 0 || merged.creationEditPolicy === 'owner_only') return merged;
           return {
             ...merged,
@@ -608,6 +621,56 @@ function ClearingScreen({
         : prev,
     );
   }, []);
+
+  // The scene already shows the creation where it was dropped, so nothing is written to the
+  // snapshot up front (that would rebuild every creation twice). Resolves false when the scene
+  // should snap the mesh back to the snapshot's position.
+  const handleMoveCreation = useCallback(
+    (id: number, drop: GroundPoint): boolean | Promise<boolean> => {
+      const creation = snapshotRef.current?.creations.find((item) => item.id === id);
+      if (!creation) return false;
+      if (creation.canEdit !== true) {
+        notify('Only its maker or the clearing’s caretaker can move that.');
+        return false;
+      }
+      const previousAnchor = creation.anchor;
+      const token = ++moveToken.current;
+      pendingMoves.current.set(id, { drop, token, savedVersion: null });
+      return editCreation(id, movePatch(drop), slug).then(
+        (updated) => {
+          const current = snapshotRef.current?.creations.find((item) => item.id === id);
+          if (!settleMoveSuccess(pendingMoves.current, id, token, updated.version, current?.version)) return true;
+          handleCreationEdited(updated);
+          const now = Date.now();
+          if (shouldToastMove(now, lastMoveToastAt.current)) {
+            lastMoveToastAt.current = now;
+            notify(`Moved “${updated.title || creation.title}”.`);
+          }
+          return true;
+        },
+        (caught) => {
+          const current = snapshotRef.current?.creations.find((item) => item.id === id);
+          const outcome = resolveMoveFailure(pendingMoves.current, id, token, current, previousAnchor);
+          if (outcome.action === 'ignore') return true;
+          if (outcome.action === 'revert') {
+            setSnapshot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    creations: prev.creations.map((item) =>
+                      item.id === id && item.anchor === current?.anchor ? { ...item, anchor: outcome.anchor } : item,
+                    ),
+                  }
+                : prev,
+            );
+          }
+          notify(caught instanceof Error ? caught.message : 'Could not move that.');
+          return false;
+        },
+      );
+    },
+    [handleCreationEdited, notify, slug],
+  );
 
   const handleCreationCreated = useCallback((created: Creation) => {
     if (created.canEdit) ownedCreationIds.current.add(created.id);
@@ -1125,6 +1188,7 @@ function ClearingScreen({
         liveEvent={liveCreationEvent}
         onAimPreview={setAimPreview}
         onAimRelease={handleAimRelease}
+        onMoveCreation={handleMoveCreation}
         visitors={visitors}
         waveEvent={waveEvent}
         onMinimapUpdate={(state) => {

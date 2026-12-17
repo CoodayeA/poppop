@@ -4,6 +4,7 @@ import type { Artifact, Creation, Note, ObjectCreationSpec, Offering, Project } 
 import type { ProjectileSpec } from '../../shared/interactive';
 import { OFFERINGS, PLACES, PROJECT_KINDS, type PlaceId } from '../../shared/catalog';
 import { canvasTexture, flatStandard, mulberry32, pick } from './utils';
+import { anchorWorldPosition, creationYaw } from './creation-drag';
 
 const gltfLoader = new GLTFLoader();
 
@@ -933,38 +934,31 @@ function buildWebInstallation(creation: Creation): THREE.Group {
   return group;
 }
 
-export function buildCreationsGroup(creations: Creation[]): {
+export function buildCreationsGroup(
+  creations: Creation[],
+  /** Yaw the scene kept through a drag, by creation id (see `creationYaw`). */
+  keptYaw?: ReadonlyMap<number, number>,
+): {
   group: THREE.Group;
   animate: (elapsed: number, dt: number) => void;
 } {
   const group = new THREE.Group();
   const animations: CreationAnimationEntry[] = [];
   for (const creation of creations) {
-    const place = PLACES[creation.anchor.place];
-    const x = creation.anchor.freeCoords
-      ? creation.anchor.offsetX
-      : (place?.feature.x ?? 0) + creation.anchor.offsetX;
-    const y = creation.anchor.offsetY ?? 0;
-    const z = creation.anchor.freeCoords
-      ? creation.anchor.offsetZ
-      : (place?.feature.z ?? 0) + creation.anchor.offsetZ;
+    const { x, y, z } = anchorWorldPosition(creation.anchor);
     let entry: THREE.Group;
     if (creation.kind === 'web') {
       entry = buildWebInstallation(creation);
-      entry.position.set(x, y, z);
-      entry.rotation.y = faceCenterRotation(x, z);
     } else if (creation.kind === 'mesh') {
       entry = new THREE.Group();
       entry.userData = { kind: 'creation', id: creation.id };
-      entry.position.set(x, y, z);
-      if (!creation.anchor.freeCoords) entry.rotation.y = faceCenterRotation(x, z);
       loadMeshInto(entry, creation);
     } else {
       entry = creation.spec ? buildObjectCreation(creation.spec, creation, animations) : new THREE.Group();
-      entry.position.set(x, y, z);
-      // Place-anchored pieces face the clearing like everything else; free-coord builds keep authored axes.
-      if (!creation.anchor.freeCoords) entry.rotation.y = faceCenterRotation(x, z);
     }
+    entry.position.set(x, y, z);
+    // Web frames and place-anchored pieces face the clearing; free-coord builds keep authored axes.
+    entry.rotation.y = creationYaw(creation, keptYaw?.get(creation.id));
     group.add(entry);
   }
   return {
