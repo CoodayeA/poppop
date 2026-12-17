@@ -23,7 +23,7 @@ import { lineOfSightClear, objectInView } from './visibility';
 import { Creature } from './creature';
 import { buildCreationsGroup, buildNest, buildNotesGroup, buildOfferingsGroup, buildProjectileMesh, buildProjectsGroup } from './props';
 import { buildWorldFeaturesGroup } from './world-features';
-import { createBlobShadow, disposeObject3D } from './utils';
+import { createBlobShadow, disposeObject3D, selectVisibleLights } from './utils';
 import { CompanionOverhead, CreatureOverhead, MadeHighlight, OverheadLayer } from './overhead';
 import { HOME_CAMERA, HOME_ORIGIN, HOME_TARGET, HomeInterior } from './home';
 import { localHourFloat } from '../lib/format';
@@ -306,6 +306,8 @@ export class WorldScene {
   }
 
   private spawnLiveLight(x: number, y: number, z: number, color: string, intensity: number): void {
+    // A new light changes the light count, recompiling every lit shader mid-play.
+    if (this.lowSpec) return;
     while (this.liveLights.length >= 4) {
       const old = this.liveLights.shift();
       if (old) this.scene.remove(old.light);
@@ -477,7 +479,10 @@ export class WorldScene {
   private elapsed = 0;
   private raf = 0;
   private disposed = false;
-  private readonly basePixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  /** Phones, few-core machines and very dense screens: smaller buffers, no IBL, fewer point lights. */
+  private readonly lowSpec: boolean;
+  private readonly basePixelRatio: number;
+  private readonly pointLightBudget: number;
   private baseShadowSize = 2048;
   private qualityTier = 0;
   private frameEmaMs = 16;
@@ -492,6 +497,13 @@ export class WorldScene {
     private readonly container: HTMLElement,
     private readonly callbacks: WorldSceneCallbacks,
   ) {
+    const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const lowCores = (navigator.hardwareConcurrency ?? 8) <= 4;
+    const dpr = window.devicePixelRatio || 1;
+    this.lowSpec = coarsePointer || lowCores || dpr >= 3;
+    this.basePixelRatio = this.lowSpec ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
+    this.pointLightBudget = this.lowSpec ? 3 : 8;
+
     // Gaze captures read the canvas back directly (compositor screenshots starve under swiftshader).
     const gazeCapture = new URLSearchParams(window.location.search).has('gaze');
     this.renderer = new THREE.WebGLRenderer({
@@ -512,14 +524,17 @@ export class WorldScene {
     this.scene.fog = new THREE.Fog(0xcfdde0, 52, 240);
 
     // Soft image-based lighting so water/glass/metal accents have something to reflect.
-    // Kept subtle: the flat-shaded toy look goes muddy at full intensity.
-    try {
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-      this.scene.environmentIntensity = 0.32;
-      pmrem.dispose();
-    } catch (error) {
-      console.warn('[poppop] environment lighting unavailable:', error);
+    // Kept subtle: the flat-shaded toy look goes muddy at full intensity. Skipped on low-spec
+    // devices, where the PMREM bake stalls the first frame.
+    if (!this.lowSpec) {
+      try {
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+        this.scene.environmentIntensity = 0.32;
+        pmrem.dispose();
+      } catch (error) {
+        console.warn('[poppop] environment lighting unavailable:', error);
+      }
     }
 
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 700);
@@ -548,8 +563,6 @@ export class WorldScene {
     this.sunLight = new THREE.DirectionalLight(0xfff1cf, 2.4);
     this.sunLight.position.set(-12, 21, 14);
     this.sunLight.castShadow = true;
-    const coarsePointer = window.matchMedia?.('(pointer: coarse)').matches ?? false;
-    const lowCores = (navigator.hardwareConcurrency ?? 8) <= 4;
     this.baseShadowSize = coarsePointer || lowCores ? 1024 : 2048;
     this.sunLight.shadow.mapSize.set(this.baseShadowSize, this.baseShadowSize);
     this.sunLight.shadow.camera.left = -17;
@@ -611,7 +624,7 @@ export class WorldScene {
       this.scene.add(cShadow);
       this.cloudShadows.push({ mesh: cShadow, speed: 0.42 + i * 0.16, baseZ: -6 + i * 6 });
     }
-    this.env = new Environment(this.scene);
+    this.env = new Environment(this.scene, { lowPower: this.lowSpec });
     this.home = new HomeInterior(this.scene);
     this.rebuildClickables();
 
@@ -636,6 +649,7 @@ export class WorldScene {
     window.addEventListener('keyup', this.handleKeyUp);
 
     this.applyTimeStyle();
+    this.applyLightBudget();
     this.loop();
   }
 
@@ -667,6 +681,7 @@ export class WorldScene {
         biome: snapshot.biome ?? 'meadow',
         seedKey: snapshot.slug ?? 'home',
         worldState: ws,
+        lowPower: this.lowSpec,
       });
       const shadowHalf = Math.max(17, (ws?.landRadius ?? 14) + 6);
       this.sunLight.shadow.camera.left = -shadowHalf;
@@ -1014,6 +1029,9 @@ export class WorldScene {
       act: this.actType,
     });
 
+    // Rebuilt environment, creations and features may have brought new point lights.
+    this.applyLightBudget();
+
     // Force a time recompute on the next frame if the timezone changed.
     this.hourAccumulator = 1;
   }
@@ -1098,6 +1116,7 @@ export class WorldScene {
     this.cameraFly = null;
     this.outsideView = { camera: this.camera.position.clone(), target: this.controls.target.clone() };
     this.home.setVisible(true);
+    this.applyLightBudget();
     this.camera.position.copy(HOME_ORIGIN).add(HOME_CAMERA);
     this.controls.target.copy(HOME_ORIGIN).add(HOME_TARGET);
     this.setControlLimits(true);
@@ -1110,6 +1129,7 @@ export class WorldScene {
     if (!this.inside) return;
     this.inside = false;
     this.home.setVisible(false);
+    this.applyLightBudget();
     const hollow = PLACES.hollow.feature;
     this.camera.position.copy(this.outsideView?.camera ?? new THREE.Vector3(hollow.x + 6, 6, hollow.z + 9));
     this.controls.target.copy(this.outsideView?.target ?? new THREE.Vector3(hollow.x, 1, hollow.z));
@@ -1290,6 +1310,7 @@ export class WorldScene {
 
   setVisitors(wisps: VisitorWisp[]): void {
     this.visitorWisps.sync(wisps);
+    this.applyLightBudget();
   }
 
   triggerVisitorWaveAt(x: number, z: number): void {
@@ -1781,6 +1802,27 @@ export class WorldScene {
   // -------------------------------------------------------------------------
   // picking
 
+  /**
+   * Caps the point lights three.js will compile into shaders. Only lights that would actually
+   * render count (hidden home/dream groups are skipped); lights this budget hid earlier are
+   * reconsidered so a rebuild that drops strong lights lets weaker ones back on.
+   */
+  private applyLightBudget(): void {
+    const lights: THREE.PointLight[] = [];
+    const visit = (obj: THREE.Object3D): void => {
+      const light = obj as THREE.PointLight;
+      if (light.isPointLight) {
+        if (light.visible || light.userData.lightBudgetHidden === true) lights.push(light);
+        return;
+      }
+      if (!obj.visible) return;
+      for (const child of obj.children) visit(child);
+    };
+    visit(this.scene);
+    const kept = new Set(selectVisibleLights(lights, this.pointLightBudget));
+    for (const light of lights) light.userData.lightBudgetHidden = !kept.has(light);
+  }
+
   private rebuildClickables(): void {
     const list: THREE.Object3D[] = [
       this.env.benchGroup,
@@ -1856,6 +1898,7 @@ export class WorldScene {
       }
       this.controls.update();
     }
+    this.applyLightBudget();
   }
 
   ringDreamChime(): void {
