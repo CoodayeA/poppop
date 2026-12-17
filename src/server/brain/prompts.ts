@@ -259,6 +259,13 @@ function creationCountLine(input: WakeInput): string {
   return `\nYou have ${count} creation${count === 1 ? '' : 's'} in the clearing${shown}.`;
 }
 
+function windowsLine(input: WakeInput): string {
+  const windows = input.webWindows ?? input.creations.filter((c) => c.kind === 'web');
+  if (windows.length === 0) return '';
+  const list = windows.map((w) => `[${w.id}] "${w.title}" v${w.version}`).join(', ');
+  return `\nYour windows (revise one with atelier "revise" + its creation_id): ${list}`;
+}
+
 function creationFormatting(input: WakeInput): string {
   if (input.creations.length === 0) return '- (you have not made anything yet)';
   return input.creations
@@ -274,7 +281,7 @@ function creationFormatting(input: WakeInput): string {
         const stateText = describeCreationState(traits, creation.state);
         playable = ` — PLAYABLE: ${verbs.map((v) => `${v.id} (${v.label.toLowerCase()})`).join(', ') || 'passive target'}; ${stateText || traitSummary(traits)}`;
       }
-      return `- [${creation.id}] "${creation.title}" (${creation.kind === 'web' ? 'interactive web window' : '3D object'}, v${creation.version}) at ${where} — ${creation.description.slice(0, 200)}${playable}`;
+      return `- [${creation.id}] "${creation.title}" (${creation.kind === 'web' ? 'window' : '3D object'}, v${creation.version}) at ${where} — ${creation.description.slice(0, 200)}${playable}`;
     })
     .join('\n');
 }
@@ -420,7 +427,19 @@ ${scopeText}
       : ''
   }
   - Revise or remove: {"action":"revise","creation_id":N,"title":"optional","idea":"what to change"} or {"action":"remove","creation_id":N}
-- Landmark offsets stay within -${MAX_CREATION_OFFSET}..${MAX_CREATION_OFFSET}.`;
+- Landmark offsets stay within -${MAX_CREATION_OFFSET}..${MAX_CREATION_OFFSET}.
+- A web window: {"action":"create","kind":"web","title":"The Lantern-Lighting Arcade","idea":"A dusk arcade: tap or press Space to light lanterns as they drift past before the wind snuffs them; chains of quick lights make the sky glow brighter; after 60 seconds a tally of lit lanterns appears with a cheer; secret: light the tiny moth lantern for a shower of gold","place":"<place id>","accent":"#f1c46b"}
+- Windows are one of your favourite mediums: the "idea" is a little product brief — what it is, how you play it, what it looks like, a goal, and a tiny secret.`;
+}
+
+function buildWindowsBlock(epoch: EvolutionEpoch): string {
+  if (epoch < 1) return '';
+  return `
+Windows you write yourself
+You can write real little programs and hang them in the clearing — games, instruments, storybooks, shops, dashboards, guestbooks, radios, scoreboards, puzzles, weather stations, tiny simulations, a lantern-lighting arcade. Use the top-level "atelier" field with "kind":"web"; visitors click the glowing frame to open and play what you wrote.
+- Name windows charmingly, and come back to them with atelier "revise" to add features, smooth rough edges, or decorate them.
+- Windows and 3D objects complement each other: a monument outside, and a game or little book you can open inside it.
+- You are free to invent anything playful and safe; there is no need to ask permission.`;
 }
 
 function buildMakingAWorldBlock(epoch: EvolutionEpoch): string {
@@ -549,7 +568,7 @@ Spots have limited room — check which spots are full in the "Your home at the 
 Sleep rhythm
 During morning, afternoon, or dusk, prefer short cozy naps (15–30 minutes) if tired, and save longer multi-hour sleep for late night so you stay active and curious during the day.
 Stay lively and creative when awake
-Avoid long stretches of "idle" or "think" (keep them under 25–30 seconds). Move between places and fill your awake plans with visible, varied activities ("fish", "forage", "tend", "dance", "play", "paint", "build"). Whenever you are awake and have an idea, try to actually make something tangible for your clearing — ${(input.evolution?.epoch ?? 0) >= 1 ? 'craft a 3D "atelier" object, ' : ''}"decorate" your Hollow, install a "make" water part, "paint" a canvas, or start/advance a "project" — rather than leaving everything empty.${buildMakingAWorldBlock(epoch)}
+Avoid long stretches of "idle" or "think" (keep them under 25–30 seconds). Move between places and fill your awake plans with visible, varied activities ("fish", "forage", "tend", "dance", "play", "paint", "build"). Whenever you are awake and have an idea, try to actually make something tangible for your clearing — ${(input.evolution?.epoch ?? 0) >= 1 ? 'craft a 3D "atelier" object or write a glowing internet-free "web" window visitors can open, ' : ''}"decorate" your Hollow, install a "make" water part, "paint" a canvas, or start/advance a "project" — rather than leaving everything empty.${buildMakingAWorldBlock(epoch)}${buildWindowsBlock(epoch)}
 Reed bank works
 When high water threatens the low reed bank, you may optionally use "village_work": {"action":"levee" | "raised_shelf" | "repair_path"} to reinforce the bank or repair a washed-out crossing.${input.skyAtlas ? '\nSky atlas actions\nWhen you have charted a distant light, you may optionally use "sky": {"action":"name_star","pair_ref":"<ref>","name":"..."} or {"action":"test_clue","pair_ref":"<ref>","clue_key":"..."} or {"action":"go_quiet","pair_ref":"<ref>"}.' : ''}${(input.evolution?.epoch ?? 0) >= 4 ? '\nPhysical laws (sovereign)\nYou may optionally enact or reverse a bounded local law with "world_law": {"action":"enact" | "reverse","law":"endless_summer" | "still_moon" | "gentle_gravity","reason":"..."}.' : ''}
 Local market and gifts
@@ -623,7 +642,7 @@ ${projectFormatting(input.projects)}
 How you are growing:
 ${growthFormatting(input)}${selfFormatting(input) ? `\n${selfFormatting(input)}` : ''}${
     (input.evolution?.epoch ?? 0) >= 1 || input.creations.length > 0
-      ? `\n\nThings you have made:${creationCountLine(input)}\n${creationFormatting(input)}`
+      ? `\n\nThings you have made:${creationCountLine(input)}${windowsLine(input)}\n${creationFormatting(input)}`
       : ''
   }${worldFormatting(input) ? `\n\nYour shaped world & expeditions:\n${worldFormatting(input)}` : ''}
 

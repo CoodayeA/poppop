@@ -222,6 +222,10 @@ export function assembleWakeContext(params: {
     maxSleepSeconds: config.maxSleepSeconds,
     creations,
     creationCount: creationsAll.length,
+    webWindows: creationsAll
+      .filter((c) => c.kind === 'web')
+      .slice(0, 12)
+      .map((c) => ({ id: c.id, title: c.title, version: c.version })),
     library,
     growth,
     gazeFrames,

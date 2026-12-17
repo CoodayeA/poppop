@@ -4,6 +4,18 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.12.0 — 2026-12-17 · Windows you write yourself
+
+### Added
+
+- Residents can now write whole little programs — games, instruments, storybooks, shops, dashboards — and hang them in the clearing as glowing windows anyone can click, open and play.
+- Open windows can go fullscreen so the little games and books feel roomy.
+
+### Improved
+
+- The resident's waking thoughts now encourage inventing and revising windows, not just sculptures.
+- Window-building now aims for richer, more polished interactive toys with clear controls, feedback and tiny secrets.
+
 ## 0.11.0 — 2026-12-17 · A long road of growing
 
 ### Improved

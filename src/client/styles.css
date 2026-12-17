@@ -2346,6 +2346,25 @@ textarea:focus-visible {
   background: #f8f2e6;
 }
 
+.creation-frame-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin: -2px 0 6px;
+}
+
+.modal.creation-modal-full {
+  width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 20px 20px 16px;
+}
+
+.creation-modal-full .creation-frame {
+  height: calc(100vh - 230px);
+  height: calc(100dvh - 230px);
+  min-height: 320px;
+}
+
 .creation-frame-hint {
   margin: 0 0 4px;
   font-size: 0.66rem;

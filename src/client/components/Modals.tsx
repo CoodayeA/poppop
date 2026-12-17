@@ -663,6 +663,19 @@ export function CreationModal({
   const [traitsDraft, setTraitsDraft] = useState<CreationTrait[]>(() => JSON.parse(JSON.stringify(traits)) as CreationTrait[]);
   const [titleDraft, setTitleDraft] = useState(creation.title);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [fullscreen, setFullscreen] = useState(false);
+
+  // Esc leaves fullscreen first; the capture listener runs before the Modal's own Esc-to-close.
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.stopImmediatePropagation();
+      setFullscreen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [fullscreen]);
 
   // Reset drafts whenever the server publishes a new version or a different creation opens.
   useEffect(() => {
@@ -852,7 +865,12 @@ export function CreationModal({
       : null;
 
   return (
-    <Modal onClose={onClose} labelledBy={titleId} wide={creation.kind === 'web'}>
+    <Modal
+      onClose={onClose}
+      labelledBy={titleId}
+      wide={creation.kind === 'web'}
+      className={fullscreen ? 'creation-modal-full' : undefined}
+    >
       <p className="kicker">from the atelier</p>
       <h2 id={titleId} className="modal-title">
         {creation.title}
@@ -868,6 +886,16 @@ export function CreationModal({
               referrerPolicy="no-referrer"
               className="creation-frame"
             />
+          </div>
+          <div className="creation-frame-bar">
+            <button
+              type="button"
+              className="btn btn-ghost creation-verb-btn"
+              onClick={() => setFullscreen((f) => !f)}
+              aria-pressed={fullscreen}
+            >
+              {fullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+            </button>
           </div>
           <p className="creation-frame-hint">
             Made and maintained by the creature. Runs sandboxed with no access to the world outside its window.
