@@ -71,7 +71,7 @@ export interface WorldSceneCallbacks {
   /** Released pull on a launcher: the app sends the authoritative fire interaction. */
   onAimRelease?: (aim: AimPreview) => void;
   /** An editable creation was dragged to a new ground spot. Return (or resolve) false to snap it back. */
-  onMoveCreation?: (id: number, point: GroundPoint) => boolean | void | Promise<boolean>;
+  onMoveCreation?: (id: number, point: GroundPoint, yaw?: number) => boolean | void | Promise<boolean>;
   /** Fired once after the scene has rendered its first frame. */
   onReady?: () => void;
 }
@@ -2255,8 +2255,10 @@ export class WorldScene {
     this.locallyMoved.set(id, Date.now());
     const creation = this.creationById.get(id);
     // A place-anchored piece becomes free-coord when moved; keep the way it faced.
-    if (creation && creation.kind !== 'web' && entry) this.keptYaw.set(id, entry.rotation.y);
-    const result = this.callbacks.onMoveCreation?.(id, drop);
+    const keptFacing = creation && creation.kind !== 'web' && entry ? entry.rotation.y : undefined;
+    if (keptFacing !== undefined) this.keptYaw.set(id, keptFacing);
+    // Saved with the move so the facing survives a reload (web frames always face the centre).
+    const result = this.callbacks.onMoveCreation?.(id, drop, keptFacing);
     if (result === false) {
       this.rejectMove(id);
     } else if (result instanceof Promise) {

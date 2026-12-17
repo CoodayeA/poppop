@@ -580,6 +580,12 @@ describe('creation ownership, permissions and direct APIs', () => {
       expect(patched.json().title).toBe('Longband');
       expect(patched.json().version).toBe(2);
 
+      const turned = await app.inject({ method: 'PATCH', url: `/api/creations/${creation.id}`, payload: { worldX: 3, worldZ: -2, yaw: 7 } });
+      expect(turned.statusCode).toBe(200);
+      expect(turned.json().anchor).toMatchObject({ offsetX: 3, offsetZ: -2, freeCoords: true, yaw: Math.round((7 - 2 * Math.PI) * 1000) / 1000 });
+      const badYaw = await app.inject({ method: 'PATCH', url: `/api/creations/${creation.id}`, payload: { yaw: 'north' } });
+      expect(badYaw.statusCode).toBe(400);
+
       const fired = await app.inject({
         method: 'POST',
         url: `/api/creations/${creation.id}/interact`,

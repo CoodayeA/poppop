@@ -4,6 +4,13 @@ User-facing release notes for PopPop, newest first. The same entries power the i
 **What's new** sheet and `GET /api/whats-new` — the source of truth is
 [`src/shared/changelog.ts`](src/shared/changelog.ts); keep this file in sync with it.
 
+## 0.5.0 — 2026-12-17 · Things stay as you left them
+
+### Improved
+
+- Creations you move keep facing the way you turned them — even after a reload.
+- Moving a creation again keeps the way it was facing instead of swinging it back.
+
 ## 0.4.0 — 2026-12-17 · A world you can rearrange
 
 ### Added

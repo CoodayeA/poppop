@@ -214,6 +214,17 @@ export interface CreateCreationInput {
   source?: string;
 }
 
+/** Wrap a yaw into (-PI, PI], rounded to 3 decimals; non-finite -> undefined. */
+export function normalizeYaw(yaw: number | undefined): number | undefined {
+  if (typeof yaw !== 'number' || !Number.isFinite(yaw)) return undefined;
+  const turn = Math.PI * 2;
+  let wrapped = yaw - turn * Math.floor(yaw / turn);
+  if (wrapped > Math.PI) wrapped -= turn;
+  const rounded = Math.round(wrapped * 1000) / 1000;
+  if (rounded <= -Math.PI) return Math.round((rounded + turn) * 1000) / 1000;
+  return rounded === 0 ? 0 : rounded;
+}
+
 export interface EditCreationInput {
   title?: string;
   description?: string;
@@ -224,11 +235,14 @@ export interface EditCreationInput {
     offsetY?: number;
     offsetZ?: number;
     freeCoords?: boolean;
+    yaw?: number;
   };
   /** Direct world-coordinate shorthand (sets freeCoords). */
   worldX?: number;
   worldY?: number;
   worldZ?: number;
+  /** Facing in radians; wins over anchor.yaw. Alone, it turns the creation without moving it. */
+  yaw?: number;
   spec?: ObjectCreationSpec;
   traits?: unknown;
   parts?: unknown;
@@ -2638,6 +2652,13 @@ export class Runtime {
         freeCoords,
       };
     }
+    // Facing: a supplied yaw wins; explicitly re-anchoring to a landmark without one drops the
+    // stored facing (faces the clearing again); otherwise a move or yaw-less edit keeps it.
+    const { yaw: _staleYaw, ...placement } = anchor;
+    const suppliedYaw = normalizeYaw(patch.yaw ?? patch.anchor?.yaw);
+    const clearYaw = suppliedYaw === undefined && !hasWorld && patch.anchor?.freeCoords === false;
+    const yaw = clearYaw ? undefined : suppliedYaw ?? record.anchor.yaw;
+    anchor = yaw === undefined ? placement : { ...placement, yaw };
 
     let data = record.data;
     if (patch.spec) {
@@ -2663,6 +2684,7 @@ export class Runtime {
         source: record.source,
         note: `Edited by ${sanitizeText(access.actorName, 32)}`,
         ts,
+        clearYaw,
       });
       if (next) {
         repo.addEvent(this.db, {

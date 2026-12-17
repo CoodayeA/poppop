@@ -176,8 +176,11 @@ const creationEditSchema = z.object({
       offsetY: z.number().min(MIN_WORLD_Y).max(MAX_WORLD_Y).optional(),
       offsetZ: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
       freeCoords: z.boolean().optional(),
+      yaw: z.number().finite().optional(),
     })
     .optional(),
+  /** Facing in radians (normalized to (-PI, PI] on save). */
+  yaw: z.number().finite().optional(),
   worldX: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
   worldY: z.number().min(MIN_WORLD_Y).max(MAX_WORLD_Y).optional(),
   worldZ: z.number().min(-MAX_WORLD_COORD).max(MAX_WORLD_COORD).optional(),
@@ -797,6 +800,7 @@ export async function buildApp(target: Runtime | ClearingManager) {
             worldX: parsed.data.worldX,
             worldY: parsed.data.worldY,
             worldZ: parsed.data.worldZ,
+            yaw: parsed.data.yaw,
             spec: parsed.data.spec,
             traits: parsed.data.traits,
             parts: parsed.data.parts,

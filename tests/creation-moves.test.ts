@@ -29,6 +29,14 @@ function creation(version: number, anchor: CreationAnchor = original): Creation 
 }
 
 describe('pending creation moves', () => {
+  it('shows a pending drop with the facing it was dropped with', () => {
+    const pending: PendingMoves = new Map([[5, { drop, yaw: 1.2345, token: 1, savedVersion: null }]]);
+    expect(overlayPendingMoves([creation(3)], pending)[0].anchor).toEqual({ ...atDrop, yaw: 1.235 });
+    // Without a yaw the overlay anchor is unchanged from before.
+    const plain: PendingMoves = new Map([[5, { drop, token: 1, savedVersion: null }]]);
+    expect(overlayPendingMoves([creation(3)], plain)[0].anchor).toEqual(atDrop);
+  });
+
   it('holds a drop over stale broadcasts until one carries the saved version', () => {
     const pending: PendingMoves = new Map([[5, { drop, token: 1, savedVersion: null }]]);
     // In flight: a broadcast built before the save keeps showing the drop.

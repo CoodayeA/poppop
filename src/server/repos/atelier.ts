@@ -44,6 +44,7 @@ type CreationDbRow = {
   anchor_y?: number;
   anchor_z: number;
   free_coords?: number;
+  anchor_yaw?: number | null;
   data: string;
   version: number;
   status: string;
@@ -81,6 +82,7 @@ function mapCreationRecord(row: CreationDbRow): CreationRecord {
       offsetY: row.anchor_y ?? 0,
       offsetZ: row.anchor_z,
       freeCoords: row.free_coords === 1,
+      ...(typeof row.anchor_yaw === 'number' ? { yaw: row.anchor_yaw } : {}),
     },
     data: row.data,
     version: row.version,
@@ -95,6 +97,11 @@ function mapCreationRecord(row: CreationDbRow): CreationRecord {
     updatedAt: row.updated_at,
     deletedAt: row.deleted_at,
   };
+}
+
+/** NULL in the anchor_yaw column means "no stored facing". */
+function anchorYawColumn(anchor: CreationAnchor): number | null {
+  return typeof anchor.yaw === 'number' && Number.isFinite(anchor.yaw) ? anchor.yaw : null;
 }
 
 export interface CreationWriteInput {
@@ -118,6 +125,7 @@ export function createCreationRecord(db: Db, input: CreationWriteInput): Creatio
   const ts = input.ts ?? new Date().toISOString();
   const offsetY = input.anchor.offsetY ?? 0;
   const freeCoords = input.anchor.freeCoords ? 1 : 0;
+  const anchorYaw = anchorYawColumn(input.anchor);
   const createdBy = input.createdBy ?? 'pop';
   const source = input.source ?? 'atelier';
   const traitsJson = JSON.stringify(input.traits ?? []);
@@ -125,8 +133,8 @@ export function createCreationRecord(db: Db, input: CreationWriteInput): Creatio
   const colliderJson = input.collider ? JSON.stringify(input.collider) : null;
   const stateJson = JSON.stringify(input.state ?? {});
   const result = db.prepare(
-    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, data, version, status, created_by, source, traits_json, parts_json, collider_json, state_json, behavior_version, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    `INSERT INTO creations (kind, title, description, accent, anchor_place, anchor_x, anchor_y, anchor_z, free_coords, anchor_yaw, data, version, status, created_by, source, traits_json, parts_json, collider_json, state_json, behavior_version, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'active', ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
   ).run(
     input.kind,
     input.title,
@@ -137,6 +145,7 @@ export function createCreationRecord(db: Db, input: CreationWriteInput): Creatio
     offsetY,
     input.anchor.offsetZ,
     freeCoords,
+    anchorYaw,
     input.data,
     createdBy,
     source,
@@ -186,6 +195,8 @@ export function updateCreationRecord(db: Db, id: number, input: {
   state?: Record<string, unknown>;
   note?: string | null;
   ts?: string;
+  /** Drop the stored facing instead of keeping it when the anchor carries no yaw. */
+  clearYaw?: boolean;
 }): CreationRecord | null {
   const existing = getCreationRecord(db, id);
   if (!existing || existing.status !== 'active') return null;
@@ -193,6 +204,8 @@ export function updateCreationRecord(db: Db, id: number, input: {
   const version = existing.version + 1;
   const offsetY = input.anchor.offsetY ?? 0;
   const freeCoords = input.anchor.freeCoords ? 1 : 0;
+  // A yaw-less anchor (e.g. PopPop reworking a creation) keeps the stored facing unless told to clear it.
+  const anchorYaw = anchorYawColumn(input.anchor) ?? (input.clearYaw ? null : anchorYawColumn(existing.anchor));
   const traits = input.traits ?? existing.traits;
   const parts = input.parts ?? existing.parts;
   const collider = input.collider !== undefined ? input.collider : existing.collider;
@@ -201,7 +214,7 @@ export function updateCreationRecord(db: Db, id: number, input: {
   const partsJson = JSON.stringify(parts);
   const colliderJson = collider ? JSON.stringify(collider) : null;
   db.prepare(
-    `UPDATE creations SET title = ?, description = ?, accent = ?, anchor_place = ?, anchor_x = ?, anchor_y = ?, anchor_z = ?, free_coords = ?, data = ?, version = ?, traits_json = ?, parts_json = ?, collider_json = ?, state_json = ?, updated_at = ? WHERE id = ?`,
+    `UPDATE creations SET title = ?, description = ?, accent = ?, anchor_place = ?, anchor_x = ?, anchor_y = ?, anchor_z = ?, free_coords = ?, anchor_yaw = ?, data = ?, version = ?, traits_json = ?, parts_json = ?, collider_json = ?, state_json = ?, updated_at = ? WHERE id = ?`,
   ).run(
     input.title,
     input.description,
@@ -211,6 +224,7 @@ export function updateCreationRecord(db: Db, id: number, input: {
     offsetY,
     input.anchor.offsetZ,
     freeCoords,
+    anchorYaw,
     input.data,
     version,
     traitsJson,
