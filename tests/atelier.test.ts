@@ -11,7 +11,10 @@ import type { Identity, ReflectionResponse, WakeResponse } from '../src/shared/t
 import { MAX_OBJECT_SHAPES } from '../src/shared/catalog';
 import { FALLBACK_IDENTITY } from '../src/server/brain/fallback';
 import { buildApp } from '../src/server/server';
-import { makeRuntime } from './helpers';
+import { makeRuntime, testConfig, validIdentity } from './helpers';
+import { AtelierRunner } from '../src/server/runners/atelier-runner';
+import type { BudgetCheck, BudgetGuard, BudgetReason } from '../src/server/budget';
+import type { LiveAtelierState } from '../src/shared/types';
 
 const html = '<!doctype html><html lang="en"><body><h1>Hello</h1><script>document.title="hi"</script></body></html>';
 
@@ -247,7 +250,7 @@ describe('growth', () => {
 });
 
 class AtelierBrain implements Brain {
-  readonly mode = 'mock' as const;
+  readonly mode: Brain['mode'] = 'mock';
   readonly model = 'atelier-test';
   calls = 0;
   async genesis(): Promise<{ data: Identity; usage: { inputTokens: number; outputTokens: number } }> {
@@ -425,6 +428,238 @@ describe('runtime atelier integration', () => {
       expect(runtime.getSnapshot().proposals).toHaveLength(0);
     } finally {
       runtime.stop();
+      db.close();
+    }
+  });
+});
+
+class LiveAtelierBrain extends AtelierBrain {
+  override readonly mode: Brain['mode'] = 'live';
+  builds = 0;
+  override async streamBuild(
+    input: { title: string },
+    onDelta: (delta: string) => void,
+  ): Promise<{ data: string; usage: { inputTokens: number; outputTokens: number } }> {
+    this.builds += 1;
+    return super.streamBuild(input, onDelta);
+  }
+}
+
+/** Budget stub: refuses the first `refusals` checks with a resumeAt `resumeInMs` ahead. */
+function scriptedBudget(refusals: number, resumeInMs: number, reason: BudgetReason = 'hourly') {
+  let remaining = refusals;
+  let pending = 0;
+  const stub = {
+    checks: 0,
+    check(now: Date = new Date()): BudgetCheck {
+      stub.checks += 1;
+      if (remaining > 0) {
+        remaining -= 1;
+        return { allowed: false, reason, resumeAt: new Date(now.getTime() + resumeInMs) };
+      }
+      return { allowed: true };
+    },
+    beginCall(now: Date = new Date()): boolean {
+      if (!stub.check(now).allowed) return false;
+      pending += 1;
+      return true;
+    },
+    endCall(): void {
+      pending = Math.max(0, pending - 1);
+    },
+    get pending() {
+      return pending;
+    },
+  };
+  return stub;
+}
+
+function makeAtelierRunner(budget: ReturnType<typeof scriptedBudget>) {
+  const db = openMemoryDb();
+  repo.saveCreature(db, validIdentity());
+  const brain = new LiveAtelierBrain();
+  const states: LiveAtelierState[] = [];
+  const logs: unknown[][] = [];
+  const usage: string[] = [];
+  const runner = new AtelierRunner({
+    config: testConfig(),
+    db,
+    brain,
+    budget: budget as unknown as BudgetGuard,
+    recordUsage: (kind) => usage.push(kind),
+    recordErrorUsage: (kind) => usage.push(`error:${kind}`),
+    broadcastSnapshot: () => undefined,
+    broadcastAtelier: (state) => states.push({ ...state }),
+    captureGaze: async () => undefined,
+    log: (...args) => logs.push(args),
+    warn: (...args) => logs.push(args),
+  });
+  return { db, brain, runner, states, logs, usage };
+}
+
+const budgetRequest = {
+  action: 'create' as const,
+  kind: 'web' as const,
+  title: 'A patient lantern',
+  idea: 'A window that glows once the budget reopens.',
+  place: 'garden' as const,
+};
+
+describe('atelier budget deferral', () => {
+  afterEach(() => vi.useRealTimers());
+
+  it('rests until the budget reopens and then finishes the build', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const budget = scriptedBudget(1, 1000);
+    const { db, brain, runner, states, logs, usage } = makeAtelierRunner(budget);
+    try {
+      runner.enqueue(budgetRequest);
+      await flush(0);
+      expect(runner.getLiveState()?.status).toBe('thinking');
+      expect(runner.getLiveState()?.message).toContain('resting until the model budget reopens');
+      expect(brain.builds).toBe(0);
+      expect(usage).toEqual([]);
+      const sessionId = runner.getLiveState()?.sessionId;
+
+      // The retry waits at least 5s even though resumeAt is only ~1s away.
+      await flush(4000);
+      expect(brain.builds).toBe(0);
+      await flush(1500);
+
+      expect(runner.getLiveState()?.status).toBe('done');
+      expect(runner.getLiveState()?.sessionId).toBe(sessionId);
+      expect(brain.builds).toBe(1);
+      expect(usage).toEqual(['atelier']);
+      expect(budget.pending).toBe(0);
+      expect(states.some((state) => state.status === 'error')).toBe(false);
+      expect(logs).toEqual([]);
+      expect(repo.listCreationRecords(db, { limit: 10 })).toHaveLength(1);
+    } finally {
+      runner.stop();
+      db.close();
+    }
+  });
+
+  it('gives up with the hourly budget error after two deferrals', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const budget = scriptedBudget(10, 60_000);
+    const { db, brain, runner, logs, usage } = makeAtelierRunner(budget);
+    try {
+      runner.enqueue(budgetRequest);
+      await flush(0);
+      for (let i = 0; i < 2; i += 1) {
+        expect(runner.getLiveState()?.status).toBe('thinking');
+        await flush(61_000);
+      }
+      expect(budget.checks).toBe(3);
+      expect(runner.getLiveState()?.status).toBe('error');
+      expect(runner.getLiveState()?.message).toBe('The atelier has no budget left for this hour.');
+      expect(logs).toEqual([['atelier:', 'The atelier has no budget left for this hour.']]);
+      expect(brain.builds).toBe(0);
+      expect(usage).toEqual([]);
+      expect(repo.listCreationRecords(db, { limit: 10 })).toHaveLength(0);
+      await flush(600_000);
+      expect(budget.checks).toBe(3);
+    } finally {
+      runner.stop();
+      db.close();
+    }
+  });
+
+  it('defers when the reservation races the budget check', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const budget = scriptedBudget(0, 0);
+    const realBegin = budget.beginCall.bind(budget);
+    let raced = false;
+    budget.beginCall = (now?: Date) => {
+      if (!raced) {
+        raced = true;
+        return false;
+      }
+      return realBegin(now);
+    };
+    const { db, brain, runner, logs } = makeAtelierRunner(budget);
+    try {
+      runner.enqueue(budgetRequest);
+      await flush(0);
+      expect(runner.getLiveState()?.status).toBe('thinking');
+      expect(brain.builds).toBe(0);
+      await flush(5500);
+      expect(runner.getLiveState()?.status).toBe('done');
+      expect(brain.builds).toBe(1);
+      expect(logs).toEqual([]);
+    } finally {
+      runner.stop();
+      db.close();
+    }
+  });
+
+  it('fails fast without retrying when the daily call budget is spent', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const budget = scriptedBudget(10, 60_000, 'daily-calls');
+    const { db, brain, runner, logs, usage } = makeAtelierRunner(budget);
+    try {
+      runner.enqueue(budgetRequest);
+      await flush(0);
+      expect(runner.getLiveState()?.status).toBe('error');
+      expect(runner.getLiveState()?.message).toBe('The atelier has no budget left today.');
+      expect(runner.getLiveState()?.finishedAt).not.toBeNull();
+      expect(logs).toEqual([['atelier:', 'The atelier has no budget left today.']]);
+      await flush(600_000);
+      expect(budget.checks).toBe(1);
+      expect(brain.builds).toBe(0);
+      expect(usage).toEqual([]);
+    } finally {
+      runner.stop();
+      db.close();
+    }
+  });
+
+  it('fails fast with the token wording when the daily token budget is spent', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const budget = scriptedBudget(10, 60_000, 'daily-tokens');
+    const { db, runner } = makeAtelierRunner(budget);
+    try {
+      runner.enqueue(budgetRequest);
+      await flush(0);
+      expect(runner.getLiveState()?.status).toBe('error');
+      expect(runner.getLiveState()?.message).toBe("The atelier has reached today's token budget.");
+      await flush(600_000);
+      expect(budget.checks).toBe(1);
+    } finally {
+      runner.stop();
+      db.close();
+    }
+  });
+
+  it('stop() while parked clears the retry and closes the session as failed', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-14T12:00:00.000Z'));
+    const budget = scriptedBudget(1, 1000);
+    const { db, brain, runner, states, logs } = makeAtelierRunner(budget);
+    try {
+      runner.enqueue(budgetRequest);
+      await flush(0);
+      expect(runner.getLiveState()?.status).toBe('thinking');
+      const sessionId = runner.getLiveState()?.sessionId;
+      runner.stop();
+      const live = runner.getLiveState();
+      expect(live?.sessionId).toBe(sessionId);
+      expect(live?.status).toBe('error');
+      expect(live?.finishedAt).not.toBeNull();
+      expect(states.at(-1)?.status).toBe('error');
+      expect(states.at(-1)?.finishedAt).not.toBeNull();
+      expect(logs).toEqual([['atelier:', 'stopped while waiting for the budget window']]);
+      await flush(60_000);
+      expect(budget.checks).toBe(1);
+      expect(brain.builds).toBe(0);
+      expect(runner.getLiveState()?.status).toBe('error');
+    } finally {
       db.close();
     }
   });
